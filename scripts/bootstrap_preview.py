@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Forward explicit preview paths to the shared generator without implicit README writes."""
+"""Forward explicit preview paths to the shared generator without implicit README writes.
+
+Why Python: Local previews need a portable driver before the native CLI has been compiled.
+"""
 
 from __future__ import annotations
 
@@ -32,7 +35,8 @@ def main() -> int:
         "generate",
         "--offline",
         "--root",
-        str(args.root.resolve()),
+        # WHY: The CLI checks the original root and each ancestor against the host symlink policy.
+        str(args.root),
         "--config",
         args.config,
         "--fallback-snapshot",

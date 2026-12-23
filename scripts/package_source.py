@@ -1,5 +1,7 @@
-#!/usr/bin/env python3
-"""Create a deterministic, source-only ZIP using an explicit path/type allowlist."""
+"""Create a deterministic, source-only ZIP using an explicit path/type allowlist.
+
+Why Python: The source archive must be reproducible without installing a Rust toolchain.
+"""
 
 from __future__ import annotations
 
@@ -126,19 +128,30 @@ def source_files(root: Path) -> list[Path]:
     return sorted(selected, key=lambda path: path.relative_to(root).as_posix())
 
 
+def check_destinations(output: Path, sources: list[Path]) -> None:
+    """Reject either publication target if its path or file identity aliases a source."""
+    for target in (output, output.with_suffix(output.suffix + ".sha256")):
+        if target.is_symlink():
+            raise ValueError("archive destinations must not be symlinks")
+
+        # WHY: Resolved spelling covers parent aliases. Existing names can also alias
+        # through case folding or hard links, which only file identity can distinguish.
+        try:
+            identity = target.stat()
+        except FileNotFoundError:
+            continue
+
+        if any(os.path.samestat(identity, source.stat()) for source in sources):
+            raise ValueError(f"archive must not overwrite a source file: {target}")
+
+
 def package(root: Path, output: Path) -> str:
     """Atomically publish a normalized archive and sidecar after integrity checks."""
     root = root.resolve()
-    output = output.absolute()
-    if (
-        output.is_symlink()
-        or output.with_suffix(output.suffix + ".sha256").is_symlink()
-    ):
-        raise ValueError("archive destinations must not be symlinks")
-
+    # WHY: Resolve only the parent so the final symlink remains visible to the guard.
+    output = output.parent.resolve() / output.name
     paths = source_files(root)
-    if output in paths:
-        raise ValueError("archive must not overwrite a source file")
+    check_destinations(output, paths)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(

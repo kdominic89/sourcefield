@@ -132,6 +132,9 @@ fn prepare_export(
         capture.imports.push(input);
     }
 
+    // The exported capture must fit the same limits on its next offline replay.
+    crate::imports::validate_capture(&capture)?;
+
     // All retained manifests participate in validation, but their facts never become authored copies.
     let (_, layout) =
         sourcefield_core::compose_organizations(&consumer, &manifests, &resolved.layout)?;
@@ -354,6 +357,11 @@ fn split_with_lookup(
         let local_id = local_id(scope, &project.id);
         let key = format!("project:{scope}/{local_id}");
         let original = format!("project:{}", project.id);
+
+        if let Some(handles) = consumer.presentation.curves.remove(&original) {
+            consumer.presentation.curves.insert(key.clone(), handles);
+        }
+
         let anchor = consumer
             .layout
             .overrides
@@ -520,6 +528,10 @@ fn split_with_lookup(
     });
 
     let manifest = OrganizationManifest {
+        icon: domain
+            .icon
+            .as_ref()
+            .map(|icon| icon_references.get(icon).unwrap_or(icon).clone()),
         icons,
         schema_version: sourcefield_core::CONFIG_SCHEMA_VERSION,
         id: domain.id.clone(),
@@ -565,6 +577,13 @@ fn extract_icons(
         .iter()
         .filter(|project| project.domain == scope)
         .filter_map(|project| project.icon.as_deref())
+        .chain(
+            config
+                .domains
+                .iter()
+                .filter(|item| item.id == scope)
+                .filter_map(|domain| domain.icon.as_deref()),
+        )
         .filter(|key| !key.starts_with("builtin:"))
         .collect::<BTreeSet<_>>();
 
@@ -609,19 +628,26 @@ fn extract_icons(
         }
 
         consumer.icons.remove(key);
-        let shared = consumer
+        let remaining = consumer
             .projects
-            .iter()
-            .any(|project| project.domain != scope && project.icon.as_deref() == Some(key));
+            .iter_mut()
+            .filter(|item| item.domain != scope)
+            .filter_map(|item| item.icon.as_mut())
+            .chain(
+                consumer
+                    .domains
+                    .iter_mut()
+                    .filter(|item| item.id != scope)
+                    .filter_map(|item| item.icon.as_mut()),
+            );
+        let mut shared = remaining.filter(|icon| icon.as_str() == key).peekable();
 
-        if shared {
+        if shared.peek().is_some() {
             let local = personal_icon_key(&consumer.icons, authored_local, definition);
             consumer.icons.insert(local.clone(), definition.clone());
 
-            for project in &mut consumer.projects {
-                if project.domain != scope && project.icon.as_deref() == Some(key) {
-                    project.icon = Some(local.clone());
-                }
+            for icon in shared {
+                icon.clone_from(&local);
             }
         }
     }
@@ -1277,6 +1303,10 @@ mod tests {
             .overrides
             .insert(project_key.clone(), project.anchor);
         config.layout.radii.insert(project_key.clone(), 47.0);
+        config.presentation.curves.insert(
+            project_key.clone(),
+            sourcefield_core::ConnectionControls::Cubic([[1190.0, 395.0], [1140.0, 370.0]]),
+        );
         config
             .layout
             .weights
@@ -1300,6 +1330,13 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         assert!(!consumer.layout.overrides.contains_key(&project_key));
         assert!(!consumer.layout.radii.contains_key(&project_key));
+        assert!(!consumer.presentation.curves.contains_key(&project_key));
+        assert!(
+            consumer
+                .presentation
+                .curves
+                .contains_key(&project_key.replacen("project:", "project:sample-labs/", 1))
+        );
         assert_eq!(
             consumer
                 .layout
@@ -1309,5 +1346,48 @@ mod tests {
         );
         assert!(!consumer.layout.weights.contains_key(&project_key));
         assert!(!consumer.layout.overrides.contains_key(&publication_key));
+    }
+
+    #[test]
+    fn extraction_scopes_shared_hub_art_without_moving_layout_into_the_manifest() {
+        // Arrange
+        let mut config = config();
+        let artwork = serde_json::from_value(serde_json::json!({
+            "radius": 72,
+            "layers": [{"elements": [{
+                "geometry": {"shape": "circle", "center": [0, 0], "radius": 72}
+            }]}]
+        }))
+        .unwrap();
+
+        config.icons.insert("hub".into(), artwork);
+        config.domains[1].icon = Some("hub".into());
+        config
+            .layout
+            .radii
+            .insert("domain:sample-labs".into(), 72.0);
+        config.presentation.curves.insert(
+            "domain:sample-labs".into(),
+            sourcefield_core::ConnectionControls::Cubic([[700.0, 530.0], [1000.0, 490.0]]),
+        );
+
+        // Act
+        let (manifest, consumer) = split(&config, "sample-labs").unwrap();
+        let (resolved, _) =
+            compose_organizations(&consumer, &[manifest], &Default::default()).unwrap();
+        let state = build_state(&resolved, &Snapshot::default(), "fixture").unwrap();
+
+        // Assert
+        let node = state
+            .nodes
+            .iter()
+            .find(|node| node.id == "domain:sample-labs")
+            .unwrap();
+
+        assert_eq!(node.icon.as_deref(), Some("sample-labs/hub"));
+        assert_eq!(node.radius, 72.0);
+        assert!(consumer.presentation.curves.contains_key(&node.id));
+        assert!(!consumer.icons.contains_key("hub"));
+        assert!(state.icons.contains_key("sample-labs/hub"));
     }
 }

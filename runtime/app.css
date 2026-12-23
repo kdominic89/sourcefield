@@ -906,6 +906,64 @@ because shrinking long package labels makes a graph unreadable. */
 
 }
 
+/* Full icons supply their own bounded layers instead of inheriting node ornaments. */
+#profile-view .icon-orbit {
+  animation: icon-orbit 58s linear infinite;
+  transform-origin: 0 0;
+}
+
+#profile-view .icon-orbit.reverse {
+  animation-direction: reverse;
+}
+
+#profile-view .icon-signal-wave {
+  animation: icon-signal-wave 6s ease-in-out infinite;
+}
+
+#profile-view .icon-pulse {
+  animation: icon-pulse 6s ease-in-out infinite;
+}
+
+#profile-view .icon-spark {
+  animation: icon-spark 6s ease-in-out infinite;
+}
+
+#profile-view .icon-weight {
+  animation: icon-weight 6s ease-in-out infinite;
+}
+
+#profile-view .icon-drift {
+  animation: icon-drift 6s linear infinite;
+}
+
+@keyframes icon-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes icon-signal-wave {
+  0%, 100% { opacity: .18; }
+  45% { opacity: 1; }
+}
+
+@keyframes icon-pulse {
+  0%, 100% { opacity: .25; }
+  50% { opacity: .85; }
+}
+
+@keyframes icon-spark {
+  0%, 100% { opacity: .36; }
+  45% { opacity: 1; }
+}
+
+@keyframes icon-weight {
+  0%, 100% { stroke-width: 1.3; }
+  45% { stroke-width: 2.6; }
+}
+
+@keyframes icon-drift {
+  to { stroke-dashoffset: -96.8; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #profile-view .rotate, #profile-view .flow, #profile-view .pulse, #profile-view .signal,
   #profile-view .icon-signal {
@@ -935,4 +993,14 @@ because shrinking long package labels makes a graph unreadable. */
 #profile-context a {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #profile-view .icon-orbit, #profile-view .icon-signal-wave, #profile-view .icon-pulse,
+  #profile-view .icon-spark, #profile-view .icon-weight, #profile-view .icon-drift {
+    animation: none !important;
+  }
+  #profile-view .icon-signal {
+    animation: none !important;
+  }
 }

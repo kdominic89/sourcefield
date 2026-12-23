@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sourcefield_tools.artifacts import digest_file
+from sourcefield_tools.presentation import validate_projection
 from sourcefield_tools.runtime import MAX_FILE_BYTES, RUNTIME_FILES
 from sourcefield_tools.workflow_policy import validate_workflows
 
@@ -164,6 +165,7 @@ def validate_approved_profile(config: dict[str, Any], contract: dict[str, Any]) 
         if actual_packages != set(contract["packages"]):
             fail("editorial contract package identities differ")
 
+
 def approved_discovered_package(package: dict[str, Any], config: dict[str, Any]) -> bool:
     """Bind a discovered ID to its own publication family's verified registry owner."""
     observed_owner = (package.get("owner") or "").casefold()
@@ -241,6 +243,14 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
         if edge.get("from") not in id_set or edge.get("to") not in id_set:
             fail(f"edge references unknown node: {edge}")
 
+    authored = config.get("presentation", {})
+    presentation = state.get("presentation", {})
+    if presentation.get("curves", {}) != authored.get("curves", {}):
+        fail("state curve controls differ from configuration")
+
+    if state.get("icons", {}) != config.get("icons", {}):
+        fail("state icon catalog differs from configuration")
+
     expected_packages = {
         p["id"] for publication in config.get("publications", []) for p in publication.get("packages", [])
     }
@@ -262,10 +272,19 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
     if state.get("stats", {}).get("package_count") != len(expected_packages):
         fail("state package_count is incorrect")
 
-    expected_core_nodes = {f"project:{item['id']}" for item in config.get("projects", [])}
-    missing = expected_core_nodes - id_set
-    if missing:
-        fail("state misses core nodes: " + ", ".join(sorted(missing)))
+    by_id = {node["id"]: node for node in nodes}
+    radii = config.get("layout", {}).get("radii", {})
+    for kind in ("domain", "project"):
+        for item in config.get(f"{kind}s", []):
+            key = f"{kind}:{item['id']}"
+            if key not in by_id:
+                fail(f"state misses core nodes: {key}")
+
+            if by_id[key].get("icon") != item.get("icon"):
+                fail(f"state icon selection differs for {key}")
+
+            if kind == "domain" and key in radii and by_id[key]["radius"] != radii[key]:
+                fail(f"state hub radius differs for {key}")
 
     return state
 
@@ -315,7 +334,16 @@ def validate_svg_payload(raw: str) -> None:
         "use",
     }
 
+    ids = set()
     for element in tree.iter():
+        identifier = element.get("id")
+        if identifier is not None:
+            # Repeated art references cannot share per-instance clips and gradients.
+            if identifier in ids:
+                fail("duplicate SVG ID")
+
+            ids.add(identifier)
+
         tag = local_name(element.tag)
         if tag not in allowed or not element.tag.startswith("{http://www.w3.org/2000/svg}"):
             fail(f"forbidden SVG element: {tag}")
@@ -362,6 +390,10 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
     assets = assets or root / "assets"
     state = load_json(assets / "profile-state.json")
     namespace = "{http://www.w3.org/2000/svg}"
+    presentation = state.get("presentation", {})
+    orbital = (presentation.get("curves")
+               or any(icon.get("layers") for icon in state.get("icons", {}).values()))
+
     for name in SVG_FILES:
         path = assets / name
         raw = path.read_text(encoding="utf-8")
@@ -385,6 +417,9 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
             fail(f"{name} requires accessible title and description")
 
         validate_svg_payload(raw)
+        if orbital:
+            validate_projection(tree, state, motion=not name.endswith("static.svg"))
+
         motion = "<animate" in raw or "@keyframes" in raw
         if name.endswith("static.svg") and motion:
             fail("sourcefield.static.svg must be motion-free")
@@ -547,10 +582,12 @@ def write_report(
             "",
             "## Verification boundary",
             "",
-            "This command checks artifact structure and selected source policies only. "
-            "It does not execute JavaScript, compile Rust, validate archive integrity, or prove "
-            "browser behavior. scripts/verify.sh enforces native checks; scripts/build-wasm.sh "
-            "builds the release WebAssembly module.",
+            (
+                "This command checks artifact structure and selected source policies only. "
+                "It does not execute JavaScript, compile Rust, validate archive integrity, or prove "
+                "browser behavior. scripts/verify.sh enforces native checks. "
+                "scripts/build-wasm.sh builds the release WebAssembly module."
+            ),
             "",
         ]
     )

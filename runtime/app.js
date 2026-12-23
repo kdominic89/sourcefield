@@ -573,6 +573,8 @@ function edgeAlpha(edge) {
 
 /** Assign visual weights by semantic kind rather than specific project identity. */
 function nodeSize(node) {
+    if (Number.isFinite(node.radius) && node.radius > 0) return node.radius;
+
     switch (node.kind) {
         case 'project': return 25;
         case 'publication': return 34;
@@ -638,7 +640,7 @@ function hitTest(x, y) {
 
     for (let index = 0; index < app.nodes.length; index++) {
         const node = app.nodes[index];
-        if (nodeAlpha(node) < .08 || node.kind === 'domain') continue;
+        if (nodeAlpha(node) < .08 || (node.kind === 'domain' && !node.icon)) continue;
 
         const dx = app.positions[index * 2] - pointer.x;
         const dy = app.positions[index * 2 + 1] - pointer.y;
@@ -1209,6 +1211,10 @@ function parseProfileSvg(source) {
     }
 
     for (const element of [svg, ...svg.querySelectorAll('*')]) {
+        if (element.dataset?.iconSeconds != null || element.dataset?.iconDelay != null) {
+            iconAnimationTiming(element);
+        }
+
         if (element.localName === 'style') {
             element.remove();
             continue;
@@ -1248,6 +1254,13 @@ function configureProfileAnimations(svg, baseSeconds) {
         const target = animation.effect.target;
         let duration;
 
+        if (['icon-orbit', 'icon-signal-wave', 'icon-pulse', 'icon-spark', 'icon-weight', 'icon-drift']
+            .includes(animation.animationName)) {
+            animation.effect.updateTiming(iconAnimationTiming(target));
+            continue;
+        }
+
+
         switch (animation.animationName) {
             case 'orbit':
                 duration = target.classList.contains('scan') ? 24 : baseSeconds + 26;
@@ -1285,6 +1298,20 @@ function configureProfileAnimations(svg, baseSeconds) {
 
         animation.effect.updateTiming({ duration: duration * 1000 });
     }
+}
+
+/** Admit bounded numeric timing only; CSS declarations never cross the authored-data boundary. */
+function iconAnimationTiming(target) {
+    const seconds = target.dataset.iconSeconds;
+    const delay = target.dataset.iconDelay;
+    const numeric = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+    if (!numeric.test(seconds ?? '') || !numeric.test(delay ?? '') ||
+        Number(seconds) < 1 || Number(seconds) > 300 || Number(delay) < -300 || Number(delay) > 0) {
+        throw new Error('Invalid icon animation timing');
+    }
+
+    return { duration: Number(seconds) * 1000, delay: Number(delay) * 1000 };
 }
 
 /** Load the canonical renderer rather than maintaining a second factual layout. */
@@ -1542,6 +1569,10 @@ function validateState(state) {
 
     for (const node of state.nodes) {
         if (!node || typeof node.id !== 'string' || identifiers.has(node.id) ||
+            (node.icon != null && (!isText(node.icon) ||
+                !(['builtin:sourcefield', 'builtin:database-safe'].includes(node.icon) ||
+                    Object.hasOwn(state.icons ?? {}, node.icon)))) ||
+            (node.radius != null && (!Number.isFinite(node.radius) || node.radius <= 0)) ||
             (node.surface_label != null && !isText(node.surface_label)) ||
             (node.summary != null && !isText(node.summary)) ||
             (node.scope != null && !isText(node.scope)) || (node.kind != null && !isText(node.kind)) ||

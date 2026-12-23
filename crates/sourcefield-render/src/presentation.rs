@@ -111,3 +111,71 @@ impl Presentation {
         Some((x, domain.y + (251.0 - origin) * self.scale))
     }
 }
+
+/// Select a single heading treatment for the entire field.
+pub(super) enum Headings<'a> {
+    /// Preserve established coordinates for existing profiles.
+    Floating,
+    /// Break the rule around each centered heading.
+    Divider(Vec<Heading<'a>>),
+    /// The existing hub captions already identify the groups.
+    Hidden,
+}
+
+/// A break in the header rule, centered on its hub in normalized design coordinates.
+pub(super) struct Heading<'a> {
+    pub hub: &'a Node,
+    pub center: f32,
+    pub half_width: f32,
+    pub label: String,
+}
+
+/// Reserve the divider for orbital headings. The project field can extend upward into
+/// the legacy floating labels. Stacked or crowded hubs already have their own captions.
+pub(super) fn headings<'a>(state: &ProfileState, domains: &[&'a Node]) -> Headings<'a> {
+    if !domains.iter().any(|hub| hub.icon.is_some()) {
+        return Headings::Floating;
+    }
+
+    if domains.len() == 1 && state.profile.variant == ProfileVariant::Organization {
+        return Headings::Hidden;
+    }
+
+    let scale = state.canvas.width as f32 / 1800.0;
+    let mut start = 64.0;
+    let mut headings = Vec::with_capacity(domains.len());
+
+    for hub in domains {
+        let label = heading_label(hub);
+        let center = hub.x / scale;
+        // Reserve one monospace cell per ASCII glyph and a full em for fallback fonts.
+        let half_width = 18.0
+            + label
+                .chars()
+                .map(|c| if c.is_ascii() { 5.2 } else { 8.0 })
+                .sum::<f32>();
+
+        if center - half_width < start + 24.0 || center + half_width > 1712.0 {
+            return Headings::Hidden;
+        }
+
+        start = center + half_width;
+        headings.push(Heading {
+            hub,
+            center,
+            half_width,
+            label,
+        });
+    }
+
+    Headings::Divider(headings)
+}
+
+/// Keep the same scope terminology in both header styles.
+pub(super) fn heading_label(domain: &Node) -> String {
+    if domain.scope.as_deref() == Some("organization") {
+        domain.label.to_uppercase()
+    } else {
+        "PERSONAL PROJECTS".to_string()
+    }
+}

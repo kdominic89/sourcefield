@@ -70,11 +70,17 @@ fn validate_configuration(
 ) -> Result<(), ValidationError> {
     crate::validate_icon_catalog(&config.icons)?;
 
-    for icon in config
+    let selected = config
         .projects
         .iter()
-        .filter_map(|project| project.icon.as_deref())
-    {
+        .filter_map(|project| project.icon.as_deref());
+    let hubs = config
+        .domains
+        .iter()
+        .filter_map(|domain| domain.icon.as_deref());
+    let icons = selected.chain(hubs);
+
+    for icon in icons.clone() {
         if matches!(references, ValidationPhase::Authored)
             && crate::resolve_icon(&config.icons, icon).is_none()
             && let Some((namespace, _)) = icon.split_once('/')
@@ -88,11 +94,7 @@ fn validate_configuration(
 
     crate::validate_icon_usage(
         &config.icons,
-        config
-            .projects
-            .iter()
-            .filter_map(|project| project.icon.as_deref())
-            .filter(|icon| crate::resolve_icon(&config.icons, icon).is_some()),
+        icons.filter(|icon| crate::resolve_icon(&config.icons, icon).is_some()),
     )?;
     crate::xml_text::validate(config)?;
 
@@ -286,6 +288,24 @@ fn validate_configuration(
         }
 
         anchor(domain.anchor, config)?;
+        let radius = config.domain_radius(domain);
+
+        if let Some(icon) = &domain.icon {
+            if crate::resolve_icon(&config.icons, icon).is_some() {
+                crate::orbital::validate_hub(&config.icons, icon)?;
+            }
+
+            crate::orbital::validate_disk(
+                domain.anchor,
+                radius,
+                config.render.width,
+                config.render.height,
+            )?;
+        } else if radius != crate::DOMAIN_RADIUS {
+            return Err(ValidationError::InvalidValue(
+                "custom radius requires a layered hub".into(),
+            ));
+        }
     }
 
     for technology in &config.technologies {
@@ -452,6 +472,16 @@ fn validate_configuration(
         }
     }
 
+    for (id, curve) in &config.presentation.curves {
+        curve.validate(id, config.render.width, config.render.height)?;
+
+        if matches!(references, ValidationPhase::Resolved) && !ids.contains(id) {
+            return Err(ValidationError::InvalidValue(format!(
+                "unknown curve target: {id}"
+            )));
+        }
+    }
+
     crate::surface_labels::validate_surface_labels(config)?;
 
     Ok(())
@@ -475,10 +505,24 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
             crate::repository_captions::validate_materialized(caption)?;
         }
 
-        if node.icon.is_some() && node.kind != NodeKind::Project {
-            return Err(ValidationError::InvalidValue(
-                "icon references are supported only on project nodes".into(),
-            ));
+        if let Some(key) = &node.icon {
+            match node.kind {
+                NodeKind::Domain => {
+                    crate::orbital::validate_hub(&state.icons, key)?;
+                    crate::orbital::validate_disk(
+                        [node.x, node.y],
+                        node.radius,
+                        state.canvas.width,
+                        state.canvas.height,
+                    )?;
+                }
+                NodeKind::Project => {}
+                _ => {
+                    return Err(ValidationError::InvalidValue(
+                        "icon references are supported only on project nodes and hubs".into(),
+                    ));
+                }
+            }
         }
     }
 
@@ -551,6 +595,8 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
             safe_url(url)?;
         }
     }
+
+    crate::orbital::validate_routes(state)?;
 
     for edge in &state.edges {
         if !node_ids.contains(&edge.from) {

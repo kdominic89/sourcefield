@@ -169,6 +169,9 @@ pub struct RenderConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DomainConfig {
+    /// Optional complete orbital motif, including its own rings and satellites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Optional repository count policy and text for this ownership domain.
     // Omission preserves legacy serialized inputs and their semantic identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -726,7 +729,7 @@ pub struct Node {
     /// Optional resolved repository caption, supported only on ownership-domain nodes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_caption: Option<String>,
-    /// Optional project icon key resolved against the shared state catalog and built-ins.
+    /// Optional project or domain icon key resolved against the shared state catalog and built-ins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     /// Approved stack labels in display order, distinct from implementation graph edges.
@@ -822,6 +825,9 @@ pub struct Edge {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresentationConfig {
+    /// Optional absolute Bezier handles keyed by the target domain or project node ID.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub curves: std::collections::BTreeMap<String, crate::ConnectionControls>,
     /// Primary technology labels in authored display order.
     #[serde(default)]
     pub main_stack: Vec<String>,

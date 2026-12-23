@@ -104,7 +104,7 @@ pub fn build_prepared_state(
     for domain in &config.domains {
         nodes.push(Node {
             repository_caption: crate::repository_captions::resolve(config, domain, snapshot),
-            icon: None,
+            icon: domain.icon.clone(),
             display_stack: Vec::new(),
             label_prefix: None,
             id: format!("domain:{}", domain.id),
@@ -114,7 +114,7 @@ pub fn build_prepared_state(
             domain: Some(domain.id.clone()),
             x: domain.anchor[0],
             y: domain.anchor[1],
-            radius: crate::DOMAIN_RADIUS,
+            radius: config.domain_radius(domain),
             weight: 1.0,
             summary: domain_summary(config, &domain.id),
             details: Vec::new(),
@@ -137,14 +137,16 @@ pub fn build_prepared_state(
 
     for project in &config.projects {
         let project_id = format!("project:{}", project.id);
+        let (title, prefix, _) = crate::orbital::project_title(config, project);
+
         nodes.push(Node {
             repository_caption: None,
             icon: project.icon.clone(),
             display_stack: project.display_stack.clone(),
-            label_prefix: project.label_prefix.clone(),
+            label_prefix: prefix.map(str::to_owned),
             id: project_id.clone(),
             label: project.label.clone(),
-            surface_label: project.surface_label.clone(),
+            surface_label: title.to_owned(),
             kind: NodeKind::Project,
             domain: Some(project.domain.clone()),
             x: project.anchor[0],

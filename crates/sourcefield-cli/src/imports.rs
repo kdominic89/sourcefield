@@ -14,7 +14,10 @@ use sourcefield_core::{
     parse_organization,
 };
 
-const MANIFEST_LIMIT: usize = 256 * 1024;
+// A canonical catalog with per-package geometry expands when TOML emits nested tables.
+// Keep the original aggregate budget so many small imports cannot multiply peak memory.
+const MANIFEST_LIMIT: usize = 1024 * 1024;
+const TOTAL_MANIFEST_LIMIT: usize = 8 * 1024 * 1024;
 const IMPORT_LIMIT: usize = 32;
 const CAPTURE_SCHEMA: u32 = 1;
 const GITHUB_API: &str = "https://api.github.com/";
@@ -126,6 +129,7 @@ async fn resolve_at(
     let mut manifests = Vec::with_capacity(config.imports.len());
     let mut ids = BTreeSet::new();
 
+    let mut budget = TOTAL_MANIFEST_LIMIT;
     for import in &config.imports {
         ensure!(ids.insert(&import.id), "duplicate organization import ID");
 
@@ -188,6 +192,8 @@ async fn resolve_at(
             "local development imports cannot be published"
         );
 
+        charge_manifest(&mut budget, &input.manifest)?;
+
         let manifest = parse_organization(&input.manifest)
             .map_err(|_| anyhow::anyhow!("invalid canonical organization manifest"))?;
 
@@ -245,8 +251,21 @@ async fn resolve_at(
     })
 }
 
+/// Charge original UTF-8 bytes before parsing the next catalog.
+fn charge_manifest(remaining: &mut usize, text: &str) -> Result<()> {
+    ensure!(
+        text.len() <= MANIFEST_LIMIT,
+        "captured manifest exceeds size limit"
+    );
+    *remaining = remaining
+        .checked_sub(text.len())
+        .context("combined organization manifests exceed size limit")?;
+
+    Ok(())
+}
+
 /// Check capture bounds before cloning payloads or interpreting their contents.
-fn validate_capture(capture: &ImportCapture) -> Result<()> {
+pub(super) fn validate_capture(capture: &ImportCapture) -> Result<()> {
     ensure!(
         capture.schema_version == CAPTURE_SCHEMA,
         "unsupported import capture schema"
@@ -258,12 +277,10 @@ fn validate_capture(capture: &ImportCapture) -> Result<()> {
 
     let mut ids = BTreeSet::new();
 
+    let mut budget = TOTAL_MANIFEST_LIMIT;
     for input in &capture.imports {
         ensure!(ids.insert(&input.id), "duplicate captured import ID");
-        ensure!(
-            input.manifest.len() <= MANIFEST_LIMIT,
-            "captured manifest exceeds size limit"
-        );
+        charge_manifest(&mut budget, &input.manifest)?;
     }
 
     Ok(())
@@ -639,6 +656,38 @@ mod tests {
             digest: digest(MANIFEST),
             manifest: MANIFEST.into(),
         }
+    }
+
+    #[test]
+    fn expanded_artwork_fits_a_single_manifest() {
+        // Arrange
+        let mut budget = TOTAL_MANIFEST_LIMIT;
+        let catalog = "a".repeat(MANIFEST_LIMIT);
+
+        // Act
+        let result = charge_manifest(&mut budget, &catalog);
+
+        // Assert
+        assert!(result.is_ok());
+        assert_eq!(budget, TOTAL_MANIFEST_LIMIT - MANIFEST_LIMIT);
+    }
+
+    #[test]
+    fn aggregate_manifest_overflow_does_not_consume_the_remaining_budget() {
+        // Arrange
+        let mut budget = 5;
+
+        // Act
+        let result = charge_manifest(&mut budget, "abcdef");
+
+        // Assert
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("combined organization")
+        );
+        assert_eq!(budget, 5);
     }
 
     fn options<'a>(

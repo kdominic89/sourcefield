@@ -15,6 +15,16 @@ pub(super) fn render(
     p: Palette,
     motion: bool,
 ) {
+    let icon = node
+        .icon
+        .as_deref()
+        .and_then(|id| sourcefield_core::resolve_icon(&state.icons, id));
+
+    if let Some(full) = icon.filter(|definition| definition.is_full()) {
+        icons::render(output, node, full, radius, p, motion);
+        return;
+    }
+
     if node.kind == NodeKind::Domain {
         if node.scope.as_deref() == Some("organization") {
             organization(output, node, radius, state, p);
@@ -37,11 +47,6 @@ pub(super) fn render(
          fill=\"none\" stroke=\"{color}\" stroke-opacity=\".4\" stroke-dasharray=\"34 120\"/></g>",
         (radius - 8.0).max(1.0)
     );
-
-    let icon = node
-        .icon
-        .as_deref()
-        .and_then(|id| sourcefield_core::resolve_icon(&state.icons, id));
 
     if icon.is_none() && node.visual.as_deref() == Some("finance") {
         vault(output, color, p);

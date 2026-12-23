@@ -28,6 +28,7 @@ pub enum Theme {
 /// Semantic colors keep light-theme text independent of decorative opacity.
 #[derive(Clone, Copy)]
 struct Palette {
+    theme: Theme,
     background: &'static str,
     secondary: &'static str,
     surface: &'static str,
@@ -47,6 +48,7 @@ impl Theme {
     fn palette(self) -> Palette {
         match self {
             Self::Dark => Palette {
+                theme: self,
                 background: "#050911",
                 secondary: "#0c1222",
                 surface: "#0d1425",
@@ -61,6 +63,7 @@ impl Theme {
                 blue: "#7acfff",
             },
             Self::Light => Palette {
+                theme: self,
                 background: "#f5f7fc",
                 secondary: "#e9eef8",
                 surface: "#ffffff",
@@ -94,19 +97,46 @@ pub struct PreparedPresentation<'a> {
     state: &'a ProfileState,
     nodes: BTreeMap<&'a str, &'a Node>,
     packages: PackageIndex<'a>,
+    domains: Vec<&'a Node>,
+    ownership: Vec<&'a sourcefield_core::Edge>,
+    ports: BTreeMap<(&'a str, &'a str), f64>,
+    headings: presentation::Headings<'a>,
     policy: Presentation,
 }
 
 impl<'a> PreparedPresentation<'a> {
     /// Prepare a validated state for repeated rendering without rebuilding its node index.
     pub fn new(state: &'a ProfileState) -> Self {
+        let nodes = state
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node))
+            .collect();
+
+        let mut domains = state
+            .nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::Domain && node.show_in_readme)
+            .collect::<Vec<_>>();
+
+        domains.sort_by(|a, b| a.x.total_cmp(&b.x));
+
+        // Sorting and angular fitting depend only on the graph, never on theme or motion.
+        let mut ownership = state
+            .edges
+            .iter()
+            .filter(|edge| edge.show_in_readme && edge.kind == EdgeKind::Contains)
+            .collect::<Vec<_>>();
+
+        ownership.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+
         Self {
             state,
-            nodes: state
-                .nodes
-                .iter()
-                .map(|node| (node.id.as_str(), node))
-                .collect(),
+            ownership,
+            ports: departure_ports(state, &domains, &nodes),
+            headings: presentation::headings(state, &domains),
+            domains,
+            nodes,
             packages: PackageIndex::new(&state.packages),
             policy: Presentation::new(state),
         }
@@ -122,7 +152,6 @@ impl<'a> PreparedPresentation<'a> {
 fn render_prepared(prepared: &PreparedPresentation<'_>, theme: Theme, motion: bool) -> String {
     let state = prepared.state;
     let policy = &prepared.policy;
-    let nodes = &prepared.nodes;
     let palette = theme.palette();
     let mut output = String::with_capacity(48_000);
     let width = state.canvas.width;
@@ -160,9 +189,9 @@ fn render_prepared(prepared: &PreparedPresentation<'_>, theme: Theme, motion: bo
         );
     }
 
-    header(&mut output, state, palette);
+    header(&mut output, prepared, palette);
     output.push_str("</g>");
-    field(&mut output, state, nodes, palette, policy, motion);
+    field(&mut output, prepared, palette, motion);
     let _ = write!(output, r#"<g transform="scale({scale} {scale})">"#);
     publications(&mut output, prepared, palette);
     let footer_offset = policy.footer_offset;
@@ -245,6 +274,7 @@ fn definitions(output: &mut String, p: Palette, motion: bool, state: &ProfileSta
     }
 
     if motion {
+        icons::layer_motion_styles(output, state);
         let duration = seconds.max(12);
         let orbit = duration + 26;
 
@@ -296,7 +326,9 @@ fn definitions(output: &mut String, p: Palette, motion: bool, state: &ProfileSta
 }
 
 /// Layout chrome uses normalized design coordinates so canvas resizing cannot clip its footer.
-fn header(output: &mut String, state: &ProfileState, p: Palette) {
+fn header(output: &mut String, prepared: &PreparedPresentation<'_>, p: Palette) {
+    let state = prepared.state;
+
     text(
         output,
         (64.0, 56.0),
@@ -365,25 +397,39 @@ fn header(output: &mut String, state: &ProfileState, p: Palette) {
         );
     }
 
-    path(output, "M64 194H1736", p.grid, ".45", "");
+    if let presentation::Headings::Divider(headings) = &prepared.headings {
+        let mut start = 64.0;
+
+        for heading in headings {
+            let end = heading.center - heading.half_width;
+
+            path(output, &format!("M{start} 199H{end}"), p.grid, ".55", "");
+            text(
+                output,
+                (heading.center, 204.0),
+                &heading.label,
+                16,
+                node_color(heading.hub, p),
+                "middle",
+                "mono",
+            );
+            start = heading.center + heading.half_width;
+        }
+
+        path(output, &format!("M{start} 199H1736"), p.grid, ".55", "");
+    } else {
+        path(output, "M64 194H1736", p.grid, ".45", "");
+    }
 }
 
 /// Draw ownership relationships using the same coordinates exposed to browser selection.
-fn field(
-    output: &mut String,
-    state: &ProfileState,
-    nodes: &BTreeMap<&str, &Node>,
-    p: Palette,
-    policy: &Presentation,
-    motion: bool,
-) {
-    let scale = state.canvas.width as f32 / 1800.0;
+fn field(output: &mut String, prepared: &PreparedPresentation<'_>, p: Palette, motion: bool) {
+    let state = prepared.state;
+    let policy = &prepared.policy;
+    let domains = &prepared.domains;
+    let nodes = &prepared.nodes;
+    let scale = policy.scale;
     let organization_profile = matches!(policy.curve, OwnershipCurve::Sweeping);
-    let domains_count = state
-        .nodes
-        .iter()
-        .filter(|node| node.kind == NodeKind::Domain && node.show_in_readme)
-        .count();
 
     for domain in state
         .nodes
@@ -393,20 +439,37 @@ fn field(
         let color = node_color(domain, p);
         let organization = domain.scope.as_deref() == Some("organization");
 
-        if let Some(position) = policy.heading(domain, domains_count, state.canvas.width) {
-            let heading = if organization {
-                domain.label.to_uppercase()
-            } else {
-                "PERSONAL PROJECTS".to_string()
-            };
-
-            text(output, position, &heading, 11, color, "start", "mono");
+        if matches!(prepared.headings, presentation::Headings::Floating)
+            && let Some(position) = policy.heading(domain, domains.len(), state.canvas.width)
+        {
+            text(
+                output,
+                position,
+                &presentation::heading_label(domain),
+                11,
+                color,
+                "start",
+                "mono",
+            );
         }
 
         let gradient = if organization { "amber" } else { "mint" };
-        let center_y = domain.y + policy.orbit_y_offset * scale;
-        let [glow_x, glow_y] = policy.glow;
-        let [orbit_x, orbit_y] = policy.orbit;
+        let center_y = if domain.icon.is_some() {
+            domain.y
+        } else {
+            domain.y + policy.orbit_y_offset * scale
+        };
+        let full = domain.icon.is_some();
+        let [glow_x, glow_y] = if full && organization_profile {
+            [845.0, 411.0]
+        } else {
+            policy.glow
+        };
+        let [orbit_x, orbit_y] = match (full, organization_profile, organization) {
+            (true, true, _) => [676.0, 313.0],
+            (true, false, true) => [362.0, 318.0],
+            _ => policy.orbit,
+        };
         let opacity = policy.orbit_opacity;
 
         let _ = write!(
@@ -429,15 +492,8 @@ fn field(
         }
     }
 
-    let mut domains = state
-        .nodes
-        .iter()
-        .filter(|node| node.kind == NodeKind::Domain && node.show_in_readme)
-        .collect::<Vec<_>>();
+    let ports = &prepared.ports;
 
-    domains.sort_by(|a, b| a.x.total_cmp(&b.x));
-
-    let ports = departure_ports(state, &domains, nodes);
     for pair in domains.windows(2) {
         let left = pair[0];
         let right = pair[1];
@@ -453,21 +509,18 @@ fn field(
                 xml(&right.id)
             );
 
-            path(output, &d, "url(#bridge-gradient)", ".20", "");
-            path(output, &d, "url(#bridge-gradient)", ".65", "flow");
+            if left.icon.is_some() || right.icon.is_some() {
+                orbital_edge(output, &d, "url(#bridge-gradient)", true);
+            } else {
+                path(output, &d, "url(#bridge-gradient)", ".20", "");
+                path(output, &d, "url(#bridge-gradient)", ".65", "flow");
+            }
+
             output.push_str("</g>");
         }
     }
 
-    let mut edges = state
-        .edges
-        .iter()
-        .filter(|edge| edge.show_in_readme && edge.kind == EdgeKind::Contains)
-        .collect::<Vec<_>>();
-
-    edges.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
-
-    for edge in edges {
+    for edge in &prepared.ownership {
         let (Some(from), Some(to)) = (nodes.get(edge.from.as_str()), nodes.get(edge.to.as_str()))
         else {
             continue;
@@ -495,7 +548,10 @@ fn field(
             xml(&edge.to)
         );
 
-        let color = if organization_profile && to.visual.as_deref() == Some("hierarchy") {
+        let artwork = full_icon(state, to);
+        let color = if let Some(icon) = artwork {
+            icons::accent(to, icon, p)
+        } else if organization_profile && to.visual.as_deref() == Some("hierarchy") {
             p.mint
         } else {
             node_color(from, p)
@@ -503,8 +559,13 @@ fn field(
 
         let [base_opacity, flow_opacity] = policy.edge_opacity;
 
-        path(output, &d, color, base_opacity, "");
-        path(output, &d, color, flow_opacity, "flow");
+        if artwork.is_some() {
+            orbital_edge(output, &d, color, false);
+        } else {
+            path(output, &d, color, base_opacity, "");
+            path(output, &d, color, flow_opacity, "flow");
+        }
+
         output.push_str("</g>");
     }
 
@@ -542,6 +603,14 @@ fn departure_ports<'a>(
             neighbors.push(pair[1]);
         }
 
+        // An explicitly routed field has no automatic ports to fit.
+        if neighbors
+            .iter()
+            .all(|node| state.presentation.curves.contains_key(&node.id))
+        {
+            continue;
+        }
+
         let mut angles = neighbors
             .into_iter()
             .map(|node| {
@@ -572,6 +641,19 @@ fn connection_path(
     bridge: bool,
     curve: OwnershipCurve,
 ) -> Option<String> {
+    if let Some(controls) = state.presentation.curves.get(&to.id) {
+        let [[x, y], [u, v]] = controls.endpoints(from, to)?;
+
+        return Some(match controls {
+            sourcefield_core::ConnectionControls::Cubic([[a, b], [c, d]]) => {
+                format!("M{x:.6} {y:.6}C{a} {b} {c} {d} {u:.6} {v:.6}")
+            }
+            sourcefield_core::ConnectionControls::Smooth([[a, b], [c, d], [j, k], [e, f]]) => {
+                format!("M{x:.6} {y:.6}C{a} {b} {c} {d} {j} {k}S{e} {f} {u:.6} {v:.6}")
+            }
+        });
+    }
+
     let scale = state.canvas.width as f64 / 1800.0;
     let a = Point(from.x as f64 / scale, from.y as f64 / scale);
     let b = Point(to.x as f64 / scale, to.y as f64 / scale);
@@ -615,6 +697,32 @@ fn connection_path(
     .map(|curve| curve.path(scale, scale))
 }
 
+/// Resolve only complete layers. Inset glyphs retain the existing presentation.
+fn full_icon<'a>(
+    state: &'a ProfileState,
+    node: &Node,
+) -> Option<&'a sourcefield_core::IconDefinition> {
+    sourcefield_core::resolve_icon(&state.icons, node.icon.as_deref()?)
+        .filter(|definition| definition.is_full())
+}
+
+/// Preserve a faint continuous connection beneath each moving highlight.
+fn orbital_edge(output: &mut String, d: &str, color: &str, bridge: bool) {
+    let (base, flow, opacity) = if bridge {
+        (1.7, 1.7, 0.88)
+    } else {
+        (1.35, 1.85, 0.86)
+    };
+
+    for (width, alpha, class) in [(base, 0.29, ""), (flow, opacity, "flow")] {
+        let _ = write!(
+            output,
+            "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width}\" \
+             opacity=\"{alpha}\" class=\"{class}\"/>"
+        );
+    }
+}
+
 /// Assign glyph colors from declared visual roles, never from project identities.
 fn node_color(node: &Node, p: Palette) -> &'static str {
     match node
@@ -634,7 +742,8 @@ fn node_color(node: &Node, p: Palette) -> &'static str {
 fn project(output: &mut String, node: &Node, state: &ProfileState, p: Palette, motion: bool) {
     let scale = state.canvas.width as f32 / 1800.0;
     let actual = (node.x, node.y);
-    let color = node_color(node, p);
+    let artwork = full_icon(state, node);
+    let color = artwork.map_or_else(|| node_color(node, p), |icon| icons::accent(node, icon, p));
     let domain = node.kind == NodeKind::Domain;
     let kind = if domain { "domain" } else { "project" };
     // Describe the visible inventory; the stored summary still serves legacy states and projects.
@@ -675,9 +784,39 @@ fn project(output: &mut String, node: &Node, state: &ProfileState, p: Palette, m
     ornaments::render(output, node, radius, state, p, motion);
 
     output.push_str("</g>");
-    let mut y = if domain { 91.0 } else { radius + 25.0 };
+    let style = artwork.map(|_| {
+        if domain {
+            sourcefield_core::OrbitalLabel::hub(node.scope.as_deref() == Some("organization"))
+        } else {
+            let organization = state
+                .organizations
+                .iter()
+                .any(|org| Some(&org.id) == node.domain.as_ref());
+
+            sourcefield_core::OrbitalLabel::project(state.profile.variant, organization)
+        }
+    });
+    let mut y = match style {
+        Some(label) => radius + label.gap,
+        None if domain => 91.0,
+        None => radius + 25.0,
+    };
+
     if let Some(prefix) = &node.label_prefix {
-        text(output, (0.0, y), prefix, 12, p.quiet, "middle", "mono");
+        let (offset, size) = if style.is_some() {
+            (5.0, 13)
+        } else {
+            (0.0, 12)
+        };
+        text(
+            output,
+            (0.0, y - offset),
+            prefix,
+            size,
+            p.quiet,
+            "middle",
+            "mono",
+        );
         y += 26.0;
     }
 
@@ -685,7 +824,7 @@ fn project(output: &mut String, node: &Node, state: &ProfileState, p: Palette, m
         output,
         (0.0, y),
         &node.surface_label,
-        if domain { 21 } else { 23 },
+        style.map_or(if domain { 21 } else { 23 }, |label| label.size),
         p.text,
         "middle",
         "node-label",
@@ -700,21 +839,27 @@ fn project(output: &mut String, node: &Node, state: &ProfileState, p: Palette, m
 
         text(
             output,
-            (0.0, y + 23.0),
+            (0.0, y + style.map_or(23.0, |label| label.detail_gap)),
             &summary,
-            12,
+            style.map_or(12.0, |label| label.detail_size),
             p.muted,
             "middle",
             "mono",
         );
     } else {
         for (index, line) in node.summary.lines().enumerate() {
-            y += if index == 0 { 24.0 } else { 20.0 };
+            y += match (index, style) {
+                (0, Some(label)) => label.detail_gap,
+                (0, None) => 24.0,
+                (_, Some(_)) => 21.0,
+                (_, None) => 20.0,
+            };
+
             text(
                 output,
                 (0.0, y),
                 line,
-                14,
+                style.map_or(14.0, |label| label.detail_size),
                 p.muted,
                 "middle",
                 "node-summary",
@@ -724,9 +869,9 @@ fn project(output: &mut String, node: &Node, state: &ProfileState, p: Palette, m
         if state.canvas.show_technology_labels {
             text(
                 output,
-                (0.0, y + 23.0),
+                (0.0, y + style.map_or(23.0, |label| label.detail_gap - 1.0)),
                 &node.display_stack.join(" / "),
-                12,
+                style.map_or(12.0, |label| label.stack_size),
                 color,
                 "middle",
                 "mono",
@@ -1185,7 +1330,7 @@ fn text(
     output: &mut String,
     at: (f32, f32),
     value: &str,
-    size: u32,
+    size: impl std::fmt::Display,
     color: &str,
     anchor: &str,
     class: &str,

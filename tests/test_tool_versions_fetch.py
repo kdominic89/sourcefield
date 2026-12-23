@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import unittest
@@ -14,6 +16,7 @@ from urllib.request import Request
 import support
 from support.tool_versions import Response, release
 
+import tool_versions
 from sourcefield_tools import binaryen
 
 
@@ -152,25 +155,87 @@ class BinaryenTransportTests(unittest.TestCase):
         opened.assert_called_once_with(binaryen.API + "/latest", asset=False)
         self.assertEqual(response.read_sizes, [1024 * 1024 + 1])
 
-    def test_arbitrary_metadata_endpoint_is_rejected(self):
-        with patch.object(binaryen, "open_response") as opened:
-            with self.assertRaisesRegex(ValueError, "fixed official"):
-                binaryen.fetch_json("https://api.github.com/repos/attacker/binaryen/releases/latest")
+    def test_non_object_metadata_is_rejected(self) -> None:
+        """A syntactically valid array cannot represent GitHub release metadata."""
+        # Arrange
+        response = Response(b'["unexpected payload"]')
 
+        # Act
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaises(TypeError) as failure,
+        ):
+            binaryen.fetch_json(binaryen.API + "/latest")
+
+        # Assert
+        self.assertEqual(str(failure.exception), "release metadata must be a JSON object")
+        self.assertTrue(response.closed)
+
+    def assert_cli_rejection(self, payload: object, diagnostic: str) -> None:
+        """Verify the real transport decoder and CLI report a sanitized, single-line error."""
+        # Arrange
+        response = Response(json.dumps(payload).encode("ascii"))
+        stderr = io.StringIO()
+
+        # Act
+        with patch.object(binaryen, "open_response", return_value=response), contextlib.redirect_stderr(stderr):
+            status = tool_versions.main(["--check"])
+
+        # Assert
+        self.assertEqual(status, 1)
+        self.assertEqual(stderr.getvalue(), f"Tool version check failed: {diagnostic}\n")
+
+    def test_cli_handles_non_object_metadata(self) -> None:
+        """Prevent malformed top-level data from reaching the release inventory."""
+        self.assert_cli_rejection(["unexpected payload"], "release metadata must be a JSON object")
+
+    def test_cli_handles_malformed_release_assets(self) -> None:
+        """Reject invalid nested metadata through the same command error path."""
+        document = release()
+        document["assets"][0] = "unexpected payload"
+
+        self.assert_cli_rejection(document, "Binaryen release assets must be named objects")
+
+    def test_arbitrary_metadata_endpoint_is_rejected(self) -> None:
+        """Reject foreign repositories before opening a connection."""
+        # Arrange
+        endpoint = "https://api.github.com/repos/attacker/binaryen/releases/latest"
+
+        # Act
+        with patch.object(binaryen, "open_response") as opened, self.assertRaisesRegex(ValueError, "fixed official"):
+            binaryen.fetch_json(endpoint)
+
+        # Assert
         opened.assert_not_called()
 
-    def test_oversized_metadata_is_rejected(self):
+    def test_oversized_metadata_is_rejected(self) -> None:
+        """Limit unannounced response bodies before decoding any JSON."""
+        # Arrange
         response = Response(b" " * (1024 * 1024 + 1))
-        with patch.object(binaryen, "open_response", return_value=response):
-            with self.assertRaisesRegex(ValueError, "exceeds 1 MiB"):
-                binaryen.fetch_json(binaryen.API + "/latest")
 
-    def assert_response_rejected(self, response, message):
+        # Act
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaisesRegex(ValueError, "exceeds 1 MiB"),
+        ):
+            binaryen.fetch_json(binaryen.API + "/latest")
+
+        # Assert
+        self.assertEqual(response.read_sizes, [1024 * 1024 + 1])
+
+    def assert_response_rejected(self, response: Response, message: str) -> None:
         """Reject one response's metadata before reading its body."""
-        with patch.object(binaryen, "open_response", return_value=response):
-            with self.assertRaisesRegex(ValueError, message):
-                binaryen.fetch_json(binaryen.API + "/latest")
+        # Arrange
+        endpoint = binaryen.API + "/latest"
 
+        # Act
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaisesRegex(ValueError, message),
+        ):
+            binaryen.fetch_json(endpoint)
+
+        # Assert
         self.assertEqual(response.read_sizes, [])
 
     def test_wrong_response_host_is_rejected(self):

@@ -40,7 +40,7 @@ def release_assets(document: dict, expected_tag: str | None = None) -> tuple[bin
     inventory = {}
     for item in entries:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-            raise ValueError("Binaryen release assets must be named objects")
+            raise TypeError("Binaryen release assets must be named objects")
 
         name = item["name"]
         if name in inventory:

@@ -76,6 +76,27 @@ class ReleaseMetadataTests(unittest.TestCase):
         # Assert
         self.assertIn("requested version", str(failure.exception))
 
+    def assert_asset_type_rejected(self, asset: object) -> None:
+        """Reject a malformed entry without disclosing its contents."""
+        # Arrange
+        document = release()
+        document["assets"][0] = asset
+
+        # Act
+        with self.assertRaises(TypeError) as failure:
+            tool_versions.release_assets(document)
+
+        # Assert
+        self.assertEqual(str(failure.exception), "Binaryen release assets must be named objects")
+
+    def test_non_object_asset_is_rejected(self) -> None:
+        """Reject a scalar in place of a release asset."""
+        self.assert_asset_type_rejected("unexpected payload")
+
+    def test_non_string_asset_name_is_rejected(self) -> None:
+        """A non-string asset name cannot serve as an inventory key."""
+        self.assert_asset_type_rejected({"name": ["unexpected payload"]})
+
     def test_missing_host_is_rejected(self):
         self.assert_rejected(lambda value: value["assets"].pop(), "missing")
 

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate a validated consumer candidate in an isolated, explicitly selected tree."""
+"""Generate a validated consumer candidate in an isolated, explicitly selected tree.
+
+Why Python: Consumer automation needs to prepare and validate a checkout before running the native CLI.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from sourcefield_tools.consumer import relative_path
@@ -67,15 +71,19 @@ def isolated_checkout(source: Path, destination: Path) -> None:
 def remove_git_metadata(metadata: Path) -> None:
     """Remove the private clone, including Windows read-only object files."""
 
-    def retry_writable(operation, name, error):
+    def retry_writable(operation: Callable[[str], object], name: str, error: BaseException) -> None:
         """Retry only permission failures inside this independently copied object store."""
-        if not isinstance(error[1], PermissionError):
-            raise error[1]
+        if not isinstance(error, PermissionError):
+            raise error
 
         Path(name).chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
         operation(name)
 
-    shutil.rmtree(metadata, onerror=retry_writable)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(metadata, onexc=retry_writable)
+    else:
+        # Python 3.11 passes sys.exc_info() instead of the exception itself.
+        shutil.rmtree(metadata, onerror=lambda operation, name, info: retry_writable(operation, name, info[1]))
 
 
 def installed_executable(installation: Path) -> Path:

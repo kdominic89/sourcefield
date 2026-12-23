@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 import support
@@ -122,6 +123,82 @@ class SvgPolicyTests(unittest.TestCase):
 
         with self.assertRaises(AssertionError):
             validator.validate_svg_payload(source)
+
+
+class SvgArtifactTests(unittest.TestCase):
+    """Cover the file-level parser and its diagnostics independently of renderer fixtures."""
+
+    def setUp(self) -> None:
+        """Create minimal variants with matching dimensions and motion policies."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config = {"render": {"width": 24}}
+        assets = self.root / "assets"
+        assets.mkdir()
+        (assets / "profile-state.json").write_text('{"canvas":{"height":24}}', encoding="ascii")
+        self.first = assets / validator.SVG_FILES[0]
+        for name in validator.SVG_FILES:
+            motion = "" if name.endswith("static.svg") else '<animate attributeName="opacity"/>'
+            source = (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">'
+                f'<title>Test</title><desc>Test fixture</desc>{motion}</svg>'
+            )
+
+            (assets / name).write_text(source, encoding="ascii")
+
+    def test_variants_parse_once_each(self) -> None:
+        """Share a single tree between size, accessibility and payload checks."""
+        # Arrange
+        with patch.object(validator.ET, "fromstring", wraps=validator.ET.fromstring) as parse:
+
+            # Act
+            validator.validate_svg(self.root, self.config)
+
+        # Assert
+        self.assertEqual(parse.call_count, len(validator.SVG_FILES))
+
+    def test_declarations_never_reach_parser(self) -> None:
+        """Reject entity declarations before any XML parsing or expansion."""
+        # Arrange
+        declaration = '<!DOCTYPE svg [<!ENTITY x "payload">]>'
+        self.first.write_text(declaration + self.first.read_text(encoding="ascii"), encoding="ascii")
+
+        # Act
+        with (
+            patch.object(validator.ET, "fromstring", wraps=validator.ET.fromstring) as parse,
+            self.assertRaises(AssertionError) as caught,
+        ):
+            validator.validate_svg(self.root, self.config)
+
+        # Assert
+        self.assertEqual(str(caught.exception), "SVG declarations are forbidden")
+        parse.assert_not_called()
+
+    def test_malformed_xml_identifies_variant(self) -> None:
+        """Preserve the failing file name in parse errors."""
+        # Arrange
+        self.first.write_text("<svg>", encoding="ascii")
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_svg(self.root, self.config)
+
+        # Assert
+        self.assertIn(f"invalid SVG {self.first.name}:", str(caught.exception))
+
+    def test_file_validation_enforces_payload_policy(self) -> None:
+        """A valid document shape cannot admit a forbidden child."""
+        # Arrange
+        source = self.first.read_text(encoding="ascii").replace("</svg>", "<script/></svg>")
+        self.first.write_text(source, encoding="ascii")
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_svg(self.root, self.config)
+
+        # Assert
+        self.assertEqual(str(caught.exception), "forbidden SVG element: script")
 
 
 class ImportedAuthorityTests(unittest.TestCase):

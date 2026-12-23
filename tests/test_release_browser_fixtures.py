@@ -8,8 +8,13 @@ from typing import Any
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import ROOT
+
 from release_browser_fixtures import (
-    ICON_KEYS, fixture_compositions, icon_fixture, publication_fixture, require_layout_evidence,
+    ICON_KEYS,
+    fixture_compositions,
+    icon_fixture,
+    publication_fixture,
+    require_layout_evidence,
 )
 
 

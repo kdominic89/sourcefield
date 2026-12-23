@@ -10,12 +10,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support.transports import consumer_git_transport
+
 import consumer_candidate
 import consumer_publish
 from sourcefield_tools.artifacts import digest_file
 from sourcefield_tools.consumer import relative_path
-from support.transports import consumer_git_transport
 
 
 class ConsumerPublicationTests(unittest.TestCase):
@@ -426,12 +426,14 @@ class CandidateObservationTests(unittest.TestCase):
             transport = self.observation_transport(source, destination, installation, observed)
 
             # Act
-            with patch.object(consumer_candidate, "isolated_checkout", side_effect=lambda _, root: root.mkdir()), \
-                    patch.object(consumer_candidate.subprocess, "run", side_effect=transport):
-                with self.assertRaises(subprocess.CalledProcessError) as failure:
-                    consumer_candidate.candidate(
-                        source, destination, installation, "config/profile.toml", [], True, False
-                    )
+            with (
+                patch.object(consumer_candidate, "isolated_checkout", side_effect=lambda _, root: root.mkdir()),
+                patch.object(consumer_candidate.subprocess, "run", side_effect=transport),
+                self.assertRaises(subprocess.CalledProcessError) as failure,
+            ):
+                consumer_candidate.candidate(
+                    source, destination, installation, "config/profile.toml", [], True, False
+                )
 
             # Assert
             self.assertEqual(len(observed), 1)
@@ -456,12 +458,14 @@ class CandidateObservationTests(unittest.TestCase):
                 return transport(command, **kwargs)
 
             # Act
-            with patch.object(consumer_candidate, "isolated_checkout", side_effect=lambda _, root: root.mkdir()), \
-                    patch.object(consumer_candidate.subprocess, "run", side_effect=stop_at_generation):
-                with self.assertRaisesRegex(RuntimeError, "observed strict native generation boundary"):
-                    consumer_candidate.candidate(
-                        source, destination, installation, "config/profile.toml", [], False, False
-                    )
+            with (
+                patch.object(consumer_candidate, "isolated_checkout", side_effect=lambda _, root: root.mkdir()),
+                patch.object(consumer_candidate.subprocess, "run", side_effect=stop_at_generation),
+                self.assertRaisesRegex(RuntimeError, "observed strict native generation boundary"),
+            ):
+                consumer_candidate.candidate(
+                    source, destination, installation, "config/profile.toml", [], False, False
+                )
 
             # Assert
             self.assertEqual(len(observed), 1)

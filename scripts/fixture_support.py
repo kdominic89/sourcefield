@@ -1,7 +1,7 @@
 """Shared synthetic consumer setup for executable publication and browser gates."""
 
-from pathlib import Path
 import tomllib
+from pathlib import Path
 
 
 def write_readme(destination: Path, config: Path) -> None:

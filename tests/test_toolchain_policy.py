@@ -2,15 +2,15 @@
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-import re
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support import ROOT
 
 
 class VerificationGateTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class VerificationGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "scripts").mkdir()
-            original = Path(__file__).resolve().parents[1] / "scripts/verify.sh"
+            original = ROOT / "scripts/verify.sh"
             (root / "scripts/verify.sh").write_text(original.read_text())
             tools = root / "bin"
             tools.mkdir()
@@ -44,7 +44,7 @@ class VerificationGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "scripts").mkdir()
-            original = Path(__file__).resolve().parents[1] / "scripts/verify.sh"
+            original = ROOT / "scripts/verify.sh"
             (root / "scripts/verify.sh").write_text(original.read_text())
             tools = root / "bin"
             tools.mkdir()
@@ -69,9 +69,8 @@ class WasmFeatureContractTests(unittest.TestCase):
     """Keep the optimizer's accepted features aligned with compiler output."""
 
     def test_release_optimizer_accepts_compiler_features(self):
-        root = Path(__file__).resolve().parents[1]
-        compiler = tomllib.loads((root / ".cargo/config.toml").read_text())
-        policy = json.loads((root / "tools/binaryen.json").read_text(encoding="ascii"))
+        compiler = tomllib.loads((ROOT / ".cargo/config.toml").read_text())
+        policy = json.loads((ROOT / "tools/binaryen.json").read_text(encoding="ascii"))
 
         flags = compiler["target"]["wasm32-unknown-unknown"]["rustflags"]
         mapping = {
@@ -88,7 +87,7 @@ class WasmFeatureContractTests(unittest.TestCase):
             check=True,
             capture_output=True,
             text=True,
-            cwd=root,
+            cwd=ROOT,
         )
 
         features = re.findall(r'target_feature="([^"]+)"', result.stdout)
@@ -111,9 +110,8 @@ class ToolAuthorityTests(unittest.TestCase):
     """Verify exact authored dependencies and every local/CI pin consumer."""
 
     def test_browser_manifest_and_lock_agree_on_exact_dependency_closure(self):
-        root = Path(__file__).resolve().parents[1]
-        manifest = json.loads((root / "tools/browser/package.json").read_text(encoding="ascii"))
-        lock = json.loads((root / "tools/browser/package-lock.json").read_text(encoding="ascii"))
+        manifest = json.loads((ROOT / "tools/browser/package.json").read_text(encoding="ascii"))
+        lock = json.loads((ROOT / "tools/browser/package-lock.json").read_text(encoding="ascii"))
 
         packages = lock["packages"]
 
@@ -133,8 +131,7 @@ class ToolAuthorityTests(unittest.TestCase):
 
     def test_build_workflows_use_the_repository_owned_locked_toolchain(self):
         # Arrange
-        root = Path(__file__).resolve().parents[1]
-        paths = [root / ".github/workflows/validate.yml", root / ".github/workflows/release.yml"]
+        paths = [ROOT / ".github/workflows/validate.yml", ROOT / ".github/workflows/release.yml"]
 
         # Act
         sources = [path.read_text(encoding="ascii") for path in paths]
@@ -146,9 +143,8 @@ class ToolAuthorityTests(unittest.TestCase):
 
     def test_binding_adapter_uses_the_exact_runtime_version_and_root_lock(self):
         # Arrange
-        root = Path(__file__).resolve().parents[1]
-        manifest = tomllib.loads((root / "Cargo.toml").read_text())
-        lock = tomllib.loads((root / "Cargo.lock").read_text())
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
+        lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
 
         # Act
         dependencies = manifest["workspace"]["dependencies"]
@@ -158,12 +154,10 @@ class ToolAuthorityTests(unittest.TestCase):
         self.assertEqual(dependencies["wasm-bindgen"], dependencies["wasm-bindgen-cli-support"])
         self.assertEqual(support_versions, [dependencies["wasm-bindgen"][1:]])
         self.assertIn("tools/sourcefield-wasm", manifest["workspace"]["members"])
-        self.assertFalse((root / "tools/sourcefield-wasm/Cargo.lock").exists())
+        self.assertFalse((ROOT / "tools/sourcefield-wasm/Cargo.lock").exists())
 
     def test_freshness_is_scheduled_read_only_and_never_creates_pull_requests(self):
-        root = Path(__file__).resolve().parents[1]
-
-        source = (root / ".github/workflows/tool-freshness.yml").read_text(encoding="ascii")
+        source = (ROOT / ".github/workflows/tool-freshness.yml").read_text(encoding="ascii")
 
         self.assertIn("schedule:", source)
         self.assertIn("workflow_dispatch:", source)
@@ -176,12 +170,11 @@ class ToolAuthorityTests(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", source)
 
     def test_dependabot_covers_authored_browser_and_rust_toolchain(self):
-        root = Path(__file__).resolve().parents[1]
-
-        source = (root / ".github/dependabot.yml").read_text(encoding="ascii")
+        source = (ROOT / ".github/dependabot.yml").read_text(encoding="ascii")
 
         self.assertIn("package-ecosystem: npm\n    directory: /tools/browser", source)
         self.assertIn("package-ecosystem: rust-toolchain\n    directory: /", source)
+
 
 if __name__ == "__main__":
     unittest.main()

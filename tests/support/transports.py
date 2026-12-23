@@ -80,8 +80,10 @@ def publication_transport(root: Path, state: dict):
     """Model release state changes only after validating the complete command shape."""
     inventory = [
         "gh", "api", "--paginate", f"repos/{REPOSITORY}/releases?per_page=100", "--jq",
-        '.[] | select(.tag_name == "v1.2.3") | '
-        '{draft, target_commitish, assets: [.assets[] | {name, size, digest}]}',
+        (
+            '.[] | select(.tag_name == "v1.2.3") | '
+            '{draft, target_commitish, assets: [.assets[] | {name, size, digest}]}'
+        ),
     ]
 
     tag_lookup = [

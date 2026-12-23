@@ -2,12 +2,12 @@
 
 import hashlib
 import json
-import tempfile
 import unittest
 from pathlib import Path
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support import temporary_workspace
+
 import verify_publication
 
 
@@ -16,9 +16,9 @@ class PublicationFixtureTests(unittest.TestCase):
 
     def test_seed_copies_snapshot_bytes_to_the_consumer_capture_path(self):
         """Preserve formatting, dates and the original authoring seed byte for byte."""
-        with tempfile.TemporaryDirectory() as temporary:
+        with temporary_workspace() as temporary:
             # Arrange
-            root = Path(temporary) / "source"
+            root = temporary / "source"
             (root / "config").mkdir(parents=True)
             (root / "config/profile.toml").write_text(
                 '[profile]\npages_url = "https://example.invalid/profile/"\n', encoding="ascii"
@@ -26,7 +26,7 @@ class PublicationFixtureTests(unittest.TestCase):
 
             captured = b'{ "schema_version": 1, "fetched_at": "2026-09-03T00:00:00Z" }\r\n'
             (root / "config/offline-snapshot.json").write_bytes(captured)
-            seed = Path(temporary) / "seed"
+            seed = temporary / "seed"
             seed.mkdir()
 
             # Act
@@ -48,15 +48,15 @@ class PublicationFixtureTests(unittest.TestCase):
 
     def test_seed_rejects_missing_observations_without_fabricating_a_capture(self):
         """A missing synthetic input must fail instead of becoming an empty snapshot."""
-        with tempfile.TemporaryDirectory() as temporary:
+        with temporary_workspace() as temporary:
             # Arrange
-            root = Path(temporary) / "source"
+            root = temporary / "source"
             (root / "config").mkdir(parents=True)
             (root / "config/profile.toml").write_text(
                 '[profile]\npages_url = "https://example.invalid/profile/"\n', encoding="ascii"
             )
 
-            seed = Path(temporary) / "seed"
+            seed = temporary / "seed"
             seed.mkdir()
 
             # Act
@@ -70,9 +70,8 @@ class PublicationFixtureTests(unittest.TestCase):
 
     def test_publication_boundary_rejects_changed_capture_bytes(self):
         """Reject reserialization even when both inputs describe equivalent JSON."""
-        with tempfile.TemporaryDirectory() as temporary:
+        with temporary_workspace() as root:
             # Arrange
-            root = Path(temporary)
             (root / "assets").mkdir()
             expected = b'{ "schema_version": 1 }\n'
             rewritten = b'{"schema_version":1}\n'

@@ -11,6 +11,7 @@ from pathlib import Path
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import SCRIPTS
+
 import browser_sandbox_policy
 
 
@@ -222,6 +223,7 @@ class BrowserSandboxPolicyTests(unittest.TestCase):
                 [sys.executable, str(SCRIPTS / "browser_sandbox_policy.py"), str(executable)],
                 capture_output=True,
                 text=True,
+                check=False,
             )
 
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, ""))
@@ -234,6 +236,7 @@ class BrowserSandboxPolicyTests(unittest.TestCase):
                 [sys.executable, str(SCRIPTS / "browser_sandbox_policy.py"), str(missing)],
                 capture_output=True,
                 text=True,
+                check=False,
             )
 
         self.assertEqual((result.returncode, result.stdout), (1, ""))
@@ -309,6 +312,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
             result = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", block],
                 cwd=SCRIPTS.parent, env=environment, capture_output=True, text=True,
+                check=False,
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -335,6 +339,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
             result = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", block],
                 cwd=SCRIPTS.parent, env=environment, capture_output=True, text=True,
+                check=False,
             )
 
             self.assertEqual(result.returncode, 7)
@@ -359,6 +364,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
+                check=False,
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -387,6 +393,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
+                check=False,
             )
 
             self.assertEqual(result.returncode, 1)
@@ -408,6 +415,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
+                check=False,
             )
 
             self.assertEqual(result.returncode, 7)
@@ -456,6 +464,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
+                check=False,
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)

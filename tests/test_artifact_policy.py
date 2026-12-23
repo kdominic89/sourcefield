@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 import support
+
 import validate_artifact as validator
 
 

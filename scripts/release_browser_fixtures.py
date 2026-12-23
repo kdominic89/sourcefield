@@ -20,7 +20,6 @@ from typing import Any
 from fixture_support import write_readme
 from sourcefield_tools.presentation import validate_presentation
 
-
 ICON_KEYS = ("builtin:sourcefield", "builtin:database-safe", "browser-probe")
 ICON_CATALOG = """
 [icons.browser-probe]

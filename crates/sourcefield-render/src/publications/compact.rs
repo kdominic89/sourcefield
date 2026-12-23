@@ -73,7 +73,7 @@ impl<'a> View<'a> {
         let mut baseline = y + 21.0;
 
         for line in wrapped_lines(&group.summary, FAMILY_SUMMARY_COLUMNS) {
-            Label::new(18.0, self.palette.muted, 400).draw(
+            Label::summary(18.0, self.palette.muted).draw(
                 output,
                 x,
                 baseline,
@@ -160,13 +160,19 @@ impl<'a> View<'a> {
                 output.push_str("</g>");
             }
 
-            let style = if badge.icon.is_some() {
-                Label::new(size, self.palette.muted, 500)
+            let color = if badge.icon.is_some() {
+                self.palette.muted
             } else {
-                Label::new(size, self.accent(family), 500)
+                self.accent(family)
             };
 
-            style.draw(output, left + inset, baseline, &badge.label, width);
+            Label::badge(size, color, x + COMPACT_TEXT_WIDTH).draw(
+                output,
+                left + inset,
+                baseline,
+                &badge.label,
+                width,
+            );
             end_link(output, linked);
         }
     }

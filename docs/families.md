@@ -102,9 +102,9 @@ must still fit the interactive graph. Hidden publication families occupy no visi
   In Systems, select the family to open a list of its published packages. Each package opens
   its own details. The accessible list also keeps individual package entries.
   Provider badges wrap before the edge of the column. The next row clears the tallest card.
-  Layout and SVG rendering share a proportional width estimate for badges and summaries. The
-  browser uses its own font metrics unless the estimate exceeds the available width. In that case,
-  the SVG limits the line to the available space without dropping the label text.
+  The layout reserves 15% above the estimated text width for font differences. Badge spacing
+  uses that reserve, so short provider names keep their natural width. When a badge or summary
+  could cross a column boundary, the SVG bounds its width without dropping any text.
 - **Detailed** (`"detailed"`) assigns the largest families first to the shortest columns. Within a
   column, empty or planned-only families lead and declaration order breaks ties. Each published row
   links to its NuGet package and can show its own observed version. Future rows follow the published

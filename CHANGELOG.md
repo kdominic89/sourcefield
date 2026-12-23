@@ -35,6 +35,8 @@ records actual publication and its date. Unassigned future changes belong under 
 - Check both adaptive layouts with generated browser fixtures. Reject SVG declarations before
   parsing, isolate native WASM build tools from loader overrides and update temporary clone cleanup.
 - Identify invalid project sizes, labels that cannot fit and exhausted placement grids separately.
+- Reserve space for wider fonts and version digits in provider badges and package summaries.
+  Check rendered text against column boundaries and adjacent badge targets in Chromium.
 
 ## 0.1.4
 

@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use sourcefield_core::{
     COMPACT_ICON_OFFSET, EdgeKind, FAMILY_HEADING_OFFSET, IconDefinition, Node, NodeKind,
-    PlannedPackage, ProfileState, PublicationLayout, publication_text_width, resolve_icon,
+    PUBLICATION_FONT_FACTOR, PlannedPackage, ProfileState, PublicationLayout,
+    publication_text_width, resolve_icon,
 };
 
 use super::{Palette, PreparedPresentation, icons, open_link, path, xml};
@@ -251,12 +252,20 @@ impl<'a> View<'a> {
     }
 }
 
+/// Text roles select the fitting policy and expose layout bounds to browser checks.
+enum LabelKind {
+    Title,
+    Mono,
+    Summary,
+    Badge { right: f32 },
+}
+
 /// A constrained label avoids spilling long package identifiers into the neighboring column.
 struct Label<'a> {
     size: f32,
     color: &'a str,
     weight: u16,
-    mono: bool,
+    kind: LabelKind,
     end: bool,
 }
 
@@ -266,14 +275,28 @@ impl<'a> Label<'a> {
             size,
             color,
             weight,
-            mono: false,
+            kind: LabelKind::Title,
             end: false,
         }
     }
 
     fn mono(size: f32, color: &'a str) -> Self {
         Self {
-            mono: true,
+            kind: LabelKind::Mono,
+            ..Self::new(size, color, 500)
+        }
+    }
+
+    fn summary(size: f32, color: &'a str) -> Self {
+        Self {
+            kind: LabelKind::Summary,
+            ..Self::new(size, color, 400)
+        }
+    }
+
+    fn badge(size: f32, color: &'a str, right: f32) -> Self {
+        Self {
+            kind: LabelKind::Badge { right },
             ..Self::new(size, color, 500)
         }
     }
@@ -292,20 +315,34 @@ impl<'a> Label<'a> {
             self.size, self.weight, self.color
         );
 
-        if self.mono {
-            output.push_str(" class=\"mono\"");
-        }
-
-        let advance = if self.mono {
-            value.chars().count() as f32 * self.size * 0.63
-        } else {
-            publication_text_width(value, self.size)
+        let advance = match self.kind {
+            LabelKind::Mono => {
+                output.push_str(" class=\"mono\"");
+                value.chars().count() as f32 * self.size * 0.63
+            }
+            LabelKind::Summary => {
+                let _ = write!(output, " data-summary-width=\"{width}\"");
+                publication_text_width(value, self.size)
+            }
+            LabelKind::Badge { right } => {
+                let _ = write!(output, " data-badge-end=\"{right}\"");
+                publication_text_width(value, self.size)
+            }
+            LabelKind::Title => publication_text_width(value, self.size),
         };
 
-        if advance > width {
+        // A fallback allowance is a layout budget. Using it as textLength would
+        // stretch a shorter line to fill the spare space.
+        let required = match self.kind {
+            LabelKind::Summary | LabelKind::Badge { .. } => advance * PUBLICATION_FONT_FACTOR,
+            _ => advance,
+        };
+
+        if required > width {
+            let length = advance.min(width);
             let _ = write!(
                 output,
-                " textLength=\"{width}\" lengthAdjust=\"spacingAndGlyphs\""
+                " textLength=\"{length}\" lengthAdjust=\"spacingAndGlyphs\""
             );
         }
 

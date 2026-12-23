@@ -35,6 +35,10 @@ pub fn package_summary_extra(summary: &str) -> f32 {
 /// Maximum text width to the right of a compact family's artwork.
 pub const COMPACT_TEXT_WIDTH: f32 = 418.0;
 
+/// Allow for wider fallback fonts when the SVG is viewed outside the build host.
+pub const PUBLICATION_FONT_FACTOR: f32 = 1.15;
+const BADGE_GAP: f32 = 8.0;
+
 /// Estimate proportional SVG text advances in design pixels without requiring a host font.
 pub fn publication_text_width(value: &str, size: f32) -> f32 {
     // Layout and SVG must agree before the host resolves its font stack. Classify glyphs
@@ -44,6 +48,8 @@ pub fn publication_text_width(value: &str, size: f32) -> f32 {
         .map(|glyph| match glyph {
             'i' | 'l' | '!' | '.' | ',' | ':' | ' ' | '|' => 26,
             'f' | 'r' | 't' | 'I' | 'j' | '(' | ')' | '/' | '-' => 35,
+            // Version numbers often use tabular figures, wider than lowercase letters.
+            '0'..='9' => 65,
             'W' | '@' => 95,
             'M' | 'm' | 'w' => 83,
             _ if glyph.is_ascii_uppercase() => 66,
@@ -59,33 +65,35 @@ impl FamilyBadge {
     /// Return the text inset and font size shared by row layout and SVG rendering.
     pub fn text_metrics(&self) -> (f32, f32) {
         if self.icon.is_some() {
-            (30.0, 15.5)
+            // A 27.2-unit hit circle fits in 28 units, leaving room for four providers.
+            (28.0, 15.5)
         } else {
             (0.0, 17.0)
         }
     }
 }
 
-/// Return badge offsets and widths in the same order used by the SVG and its links.
+/// Return badge offsets and reserved text widths in SVG link order.
 pub fn badge_positions(badges: &[FamilyBadge]) -> impl Iterator<Item = (f32, f32, f32)> + '_ {
     let mut x = 0.0;
     let mut y = 0.0;
 
     badges.iter().map(move |badge| {
         let (inset, size) = badge.text_metrics();
-        let text_width = publication_text_width(&badge.label, size)
-            .ceil()
-            .min(COMPACT_TEXT_WIDTH - inset);
+        let advance = publication_text_width(&badge.label, size);
 
-        let width = inset + text_width;
+        // Count the fallback allowance even for the final badge. Retain fractional
+        // advances so rounding each name cannot force a fitting row to wrap.
+        let text_width = (advance * PUBLICATION_FONT_FACTOR).min(COMPACT_TEXT_WIDTH - inset);
 
-        if x + width > COMPACT_TEXT_WIDTH {
+        if x + inset + text_width > COMPACT_TEXT_WIDTH {
             x = 0.0;
             y += BADGE_ROW_HEIGHT;
         }
 
         let position = (x, y, text_width);
-        x += width + 10.0;
+        // Space already reserved for a wider font also separates adjacent labels.
+        x += inset + text_width.max(advance + BADGE_GAP);
 
         position
     })
@@ -378,11 +386,49 @@ mod tests {
 
         // Assert
         assert!(positions.iter().all(|(_, y, _)| *y == 0.0));
-        assert!(
-            positions
-                .iter()
-                .all(|(x, _, width)| x + width + 30.0 <= 418.0)
-        );
+
+        for ((x, _, width), badge) in positions.iter().zip(&badges) {
+            let (inset, size) = badge.text_metrics();
+            let minimum = publication_text_width(&badge.label, size) * PUBLICATION_FONT_FACTOR;
+
+            assert!(*width >= minimum);
+            assert!(x + width + inset <= COMPACT_TEXT_WIDTH);
+        }
+    }
+
+    #[test]
+    fn versioned_badge_reserves_space_before_the_next_icon() {
+        // Arrange
+        let badges = ["MySQL 8.0.36 (2024-01-16)", "PostgreSQL"].map(|label| FamilyBadge {
+            label: label.into(),
+            icon: Some("provider".into()),
+            package: None,
+        });
+
+        // Act
+        let positions = badge_positions(&badges).collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(positions[1].1, 0.0);
+        // The wider fallback used 214 design units in Chromium.
+        assert!(positions[1].0 > badges[0].text_metrics().0 + 214.0);
+    }
+
+    #[test]
+    fn fallback_allowance_wraps_before_two_long_badges_can_collide() {
+        // Arrange
+        let badges = ["MySQL 8.0.36 (2024-01-16)", "Extended adapter"].map(|label| FamilyBadge {
+            label: label.into(),
+            icon: Some("provider".into()),
+            package: None,
+        });
+
+        // Act
+        let positions = badge_positions(&badges).collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(positions[1].0, 0.0);
+        assert_eq!(positions[1].1, BADGE_ROW_HEIGHT);
     }
 
     #[test]

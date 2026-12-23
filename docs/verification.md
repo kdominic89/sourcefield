@@ -67,7 +67,9 @@ No browser tool becomes a product dependency. `scripts/release_browser_fixtures.
 seven synthetic consumers. Personal and organization profiles each run in legacy, compact and
 detailed layouts. The seventh profile imports multiple organizations. Each adaptive fixture
 includes a layered hub, a curved connection, badges and a family with both published and planned
-packages. The gate checks CLI output, SVG artifacts, browser behavior and the resulting evidence.
+packages. After fonts load, Chromium measures summary lines in both adaptive layouts. In compact
+mode it also checks badge widths and adjacent targets, including a versioned label beside an icon.
+The fixture gate requires evidence of these measurements so a wrapped row cannot skip the check.
 Release jobs depend on this gate. Fixture generation is offline. Initial provisioning of Rust,
 WASM and browser test tools requires network access.
 

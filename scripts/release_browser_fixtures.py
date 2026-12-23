@@ -154,8 +154,10 @@ def publication_fixture(source: Path, destination: Path, layout: str) -> Path:
     text = text.replace("[presentation]", f'[presentation]\npublication_layout = "{layout}"', 1)
     published = families[0]["packages"][0]["id"]
     planned = f"{published}.BrowserPlanned"
+
+    # Tabular digits exposed an overlap that short provider names never triggered.
     family = (
-        'family_info = { badges = [{ label = "Published", package = ' + json.dumps(published)
+        'family_info = { badges = [{ label = "MySQL 8.0.36 (2024-01-16)", package = ' + json.dumps(published)
         + ', icon = "browser-hub" }, { label = "Planned", package = ' + json.dumps(planned)
         + ', icon = "browser-hub" }], planned = [{ id = ' + json.dumps(planned)
         + ', label = "Planned adapter", summary = "Synthetic future adapter." }] }\n'
@@ -217,6 +219,12 @@ def require_layout_evidence(report: dict[str, Any], layout: str) -> None:
 
     if layout == "detailed" and (publications.get("planned", 0) < 1 or publications.get("packages", 0) < 1):
         raise AssertionError("browser evidence is missing mixed published and planned inventory")
+
+    if publications.get("summaries", 0) < 1:
+        raise AssertionError("browser evidence is missing rendered summary measurements")
+
+    if layout == "compact" and publications.get("badgePairs", 0) < 1:
+        raise AssertionError("browser evidence is missing adjacent badges on the same row")
 
 
 def verify_profiles(

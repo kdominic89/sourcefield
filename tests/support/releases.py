@@ -5,7 +5,7 @@ from pathlib import Path
 
 import release_manifest
 import release_package
-from runtime_manifest import RUNTIME_FILES
+from sourcefield_tools.runtime import RUNTIME_FILES
 from sourcefield_tools.artifacts import digest_file
 from sourcefield_tools.release import TARGETS, read_lock
 

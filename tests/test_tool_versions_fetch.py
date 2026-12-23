@@ -3,18 +3,144 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
+from email.message import Message
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import Request
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 import support
 from support.tool_versions import Response, release
+
 from sourcefield_tools import binaryen
 
 
 class BinaryenTransportTests(unittest.TestCase):
     """Keep HTTPS origins, redirects and body bounds explicit at the shared download boundary."""
+
+    def test_metadata_token_is_bound_to_the_initial_api_request(self) -> None:
+        """Use an explicit read-only workflow credential for the official endpoint."""
+        # Arrange
+        with (
+            patch.dict(os.environ, {"SOURCEFIELD_BINARYEN_TOKEN": "fixture-only"}),
+            patch.object(binaryen, "build_opener") as factory,
+        ):
+            # Act
+            binaryen.open_response(binaryen.API + "/latest", asset=False)
+
+        # Assert
+        request = factory.return_value.open.call_args.args[0]
+        self.assertEqual(request.unredirected_hdrs.get("Authorization"), "Bearer fixture-only")
+        self.assertNotIn("Authorization", request.headers)
+
+    def test_release_archive_stays_unauthenticated(self) -> None:
+        """A credential intended for GitHub API calls must never reach an asset."""
+        # Arrange
+        with (
+            patch.dict(os.environ, {"SOURCEFIELD_BINARYEN_TOKEN": "fixture-only"}),
+            patch.object(binaryen, "build_opener") as factory,
+        ):
+            # Act
+            binaryen.open_response(binaryen.DOWNLOAD + "/version_134.a/archive", asset=True)
+
+        # Assert
+        request = factory.return_value.open.call_args.args[0]
+        self.assertIsNone(request.get_header("Authorization"))
+
+    def test_malformed_credential_is_rejected_without_echoing_it(self) -> None:
+        """A bad credential cannot insert headers or leak into an exception."""
+        # Arrange
+        with (
+            patch.dict(os.environ, {"SOURCEFIELD_BINARYEN_TOKEN": "fixture-only\r\nexample"}),
+            patch.object(binaryen, "build_opener") as factory,
+            self.assertRaisesRegex(ValueError, "^invalid Binaryen metadata credential$"),
+        ):
+            # Act
+            binaryen.open_response(binaryen.API + "/latest", asset=False)
+
+        # Assert
+        factory.assert_not_called()
+
+    def test_token_cannot_reach_another_repository(self) -> None:
+        """The origin check alone cannot authorize an arbitrary API route."""
+        # Arrange
+        with (
+            patch.dict(os.environ, {"SOURCEFIELD_BINARYEN_TOKEN": "fixture-only"}),
+            patch.object(binaryen, "build_opener") as factory,
+            self.assertRaisesRegex(ValueError, "fixed official"),
+        ):
+            # Act
+            binaryen.open_response("https://api.github.com/repos/other/repo/releases/latest", asset=False)
+
+        # Assert
+        factory.assert_not_called()
+
+    def test_unknown_tag_syntax_fails_before_network(self) -> None:
+        """The tag endpoint admits only the same tag grammar as the manifest."""
+        # Arrange
+        with (
+            patch.object(binaryen, "open_response") as opened,
+            self.assertRaisesRegex(ValueError, "canonical"),
+        ):
+            # Act
+            binaryen.fetch_json(binaryen.API + "/tags/version_134.a?token=other")
+
+        # Assert
+        opened.assert_not_called()
+
+    def test_workflow_scopes_credential_to_freshness_step(self) -> None:
+        """Keep the repository token out of job-wide and checkout environments."""
+        # Arrange
+        path = support.ROOT / ".github/workflows/tool-freshness.yml"
+
+        # Act
+        workflow = path.read_text(encoding="ascii")
+
+        # Assert
+        self.assertEqual(workflow.count("github.token"), 1)
+        self.assertIn(
+            "        env:\n          SOURCEFIELD_BINARYEN_TOKEN: ${{ github.token }}\n"
+            "        run: python3 scripts/tool_versions.py --check",
+            workflow,
+        )
+
+    def test_api_exhaustion_is_a_distinct_error(self) -> None:
+        """The scheduled job must distinguish quota exhaustion from a malformed release."""
+        # Arrange
+        headers = Message()
+        headers["X-RateLimit-Remaining"] = "0"
+        url = binaryen.API + "/latest"
+        response = Response(b"{}")
+        failure = HTTPError(url, 403, "Forbidden", headers, response)
+
+        with patch.object(binaryen, "build_opener") as factory:
+            factory.return_value.open.side_effect = failure
+
+            # Act
+            with self.assertRaisesRegex(ValueError, "API rate limit exceeded"):
+                binaryen.fetch_json(url)
+
+        # Assert
+        self.assertTrue(response.closed)
+
+    def test_http_forbidden_is_not_always_rate_limit_exhaustion(self) -> None:
+        """Do not hide access errors behind a misleading quota diagnostic."""
+        # Arrange
+        url = binaryen.API + "/latest"
+        response = Response(b"{}")
+        failure = HTTPError(url, 403, "Forbidden", Message(), response)
+
+        with patch.object(binaryen, "build_opener") as factory:
+            factory.return_value.open.side_effect = failure
+
+            # Act
+            with self.assertRaisesRegex(HTTPError, "Forbidden"):
+                binaryen.fetch_json(url)
+
+        # Assert
+        self.assertTrue(response.closed)
 
     def test_metadata_uses_fixed_endpoint_and_bounded_read(self):
         body = json.dumps(release()).encode("ascii")

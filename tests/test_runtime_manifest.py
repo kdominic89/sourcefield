@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
-import runtime_manifest as MANIFEST
+from support import ROOT
+
+from sourcefield_tools import runtime as MANIFEST
 
 
 class RuntimeManifestTests(unittest.TestCase):
@@ -82,7 +83,7 @@ class RuntimeManifestTests(unittest.TestCase):
 
     def test_rust_and_python_inputs_have_identical_order(self) -> None:
         """Both implementations hash the same authored paths in the same sequence."""
-        root = Path(__file__).resolve().parents[1]
+        root = ROOT
         source = (root / "crates/sourcefield-cli/build.rs").read_text(encoding="ascii")
         declaration = source.split("const INPUTS: &[&str] = &[", 1)[1].split("];", 1)[0]
 
@@ -90,6 +91,7 @@ class RuntimeManifestTests(unittest.TestCase):
 
         self.assertEqual(rust_inputs, MANIFEST.SOURCE_INPUTS)
         self.assertIn("tools/binaryen.json", rust_inputs)
+        self.assertIn("scripts/sourcefield_tools/runtime.py", rust_inputs)
 
     def test_new_binding_module_changes_source_identity(self) -> None:
         """New adapter modules are discovered without hand-editing the fingerprint list."""

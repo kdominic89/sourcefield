@@ -10,7 +10,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 /// Paths and length-delimited bytes form a portable, unambiguous source identity.
-/// Keep this ordered contract aligned with scripts/runtime_manifest.py.
+/// Keep this ordered contract aligned with scripts/sourcefield_tools/runtime.py.
 const INPUTS: &[&str] = &[
     "runtime/index.html",
     "runtime/app.css",
@@ -28,6 +28,7 @@ const INPUTS: &[&str] = &[
     "scripts/build-wasm.sh",
     "scripts/build_wasm.py",
     "scripts/sourcefield_tools/binaryen.py",
+    "scripts/sourcefield_tools/runtime.py",
     "tools/binaryen.json",
     "tools/sourcefield-wasm/Cargo.toml",
 ];
@@ -124,7 +125,7 @@ pub fn generator_fingerprint(root: &Path) -> String {
     hex::encode(digest.finalize())
 }
 
-/// Discover future host-tool modules in the same sorted order as runtime_manifest.py.
+/// Discover future host-tool modules in the same sorted order as sourcefield_tools/runtime.py.
 fn runtime_inputs(root: &Path) -> Vec<String> {
     let mut helper_sources = BTreeSet::new();
     let directory = root.join("tools/sourcefield-wasm");

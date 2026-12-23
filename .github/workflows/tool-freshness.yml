@@ -14,4 +14,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the pinned optimizer against the official Binaryen release
+        env:
+          SOURCEFIELD_BINARYEN_TOKEN: ${{ github.token }}
         run: python3 scripts/tool_versions.py --check

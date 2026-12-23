@@ -1,21 +1,26 @@
-#!/usr/bin/env python3
-"""Build locked browser bindings with an authenticated, pinned optimizer."""
+"""Build locked browser bindings with an authenticated, pinned optimizer.
+
+Why Python: The build host checks the optimizer and runs Cargo before a browser bundle exists.
+"""
 
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+import errno
 import json
 import os
-from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 
-from runtime_manifest import create_manifest, source_fingerprint
 from sourcefield_tools.binaryen import ensure_optimizer, read_manifest, snapshot_optimizer
+from sourcefield_tools.runtime import create_manifest, source_fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_CARGO_LINE = 2 * 1024 * 1024
@@ -37,18 +42,46 @@ def directory(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-@contextmanager
-def build_lock(root: Path):
-    """Serialize publication so concurrent builds cannot combine artifact generations."""
-    root = root.resolve()
-    directory(root / "build")
-    lock = root / "build/.wasm-build.lock"
-    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.close(descriptor)
+def acquire_build_lock(descriptor: int) -> None:
+    """Acquire one nonblocking kernel lock held until the descriptor is closed."""
     try:
+        if os.name == "nt":
+            import msvcrt
+
+            # WHY: Windows locks a byte range starting at the current file position, even past EOF.
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            raise FileExistsError("another WASM build holds the publication lock") from error
+
+        raise
+
+
+@contextmanager
+def build_lock(root: Path) -> Iterator[None]:
+    """Serialize publication across processes and release automatically on hard exit."""
+    build_directory = root.resolve() / "build"
+    directory(build_directory)
+    lock = build_directory / ".wasm-build.lock"
+    if lock.is_symlink():
+        raise ValueError("WASM build lock must not be a symlink")
+
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(lock, flags, 0o600)
+
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("WASM build lock must be a regular file")
+
+        acquire_build_lock(descriptor)
         yield
     finally:
-        lock.unlink()
+        # WHY: Unlinking would let another writer lock a different inode at the same path.
+        os.close(descriptor)
 
 
 def host_target(root: Path) -> str:

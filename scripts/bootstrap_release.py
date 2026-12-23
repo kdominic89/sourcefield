@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from runtime_manifest import RUNTIME_FILES
+from sourcefield_tools.runtime import RUNTIME_FILES
 from sourcefield_tools.release import (
     MAX_ARCHIVE_BYTES,
     TARGETS,

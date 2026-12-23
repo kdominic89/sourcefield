@@ -1,6 +1,7 @@
 {
-  "schema_version": 1,
-  "version": 133,
+  "schema_version": 2,
+  "version": 134,
+  "tag": "version_134.a",
   "optimizer_flags": [
     "-O",
     "--enable-bulk-memory",
@@ -13,81 +14,81 @@
   "hosts": {
     "aarch64-apple-darwin": {
       "archive": {
-        "name": "binaryen-version_133-arm64-macos.tar.gz",
-        "size": 7810532,
-        "sha256": "ad66da82ac13f163e424b1643f16c6dfcccc98b5966296b43e52d3cab04f84a8"
+        "name": "binaryen-version_134.a-arm64-macos.tar.gz",
+        "size": 6757112,
+        "sha256": "59b85a599916ea2956cf2cd83d7daf26911b3aa695c2102bb1daf39b818d732c"
       },
       "files": [
         {
           "path": "bin/wasm-opt",
-          "size": 1715048,
-          "sha256": "81041e09f332df94db1c2009a64d8f3b85f0431a2c920ccd014d3ceebb343402"
+          "size": 537496,
+          "sha256": "243de1971e1f94907a52bb0949d9e48845fa984b278e3352b9f29db7831581af"
         },
         {
           "path": "lib/libbinaryen.dylib",
-          "size": 15057024,
-          "sha256": "61055e190d84d5db6d1dec63456e0c24dad324ecfd4d2e23740dca217ed89e5a"
+          "size": 12531008,
+          "sha256": "72c706038cbc5001249f9a1e3e2e2f660c1ff818c64cb2dc7d05a334ee5cea1a"
         }
       ]
     },
     "x86_64-apple-darwin": {
       "archive": {
-        "name": "binaryen-version_133-x86_64-macos.tar.gz",
-        "size": 9276271,
-        "sha256": "13a9b90be775c6389ce3d1f879cb8627bea56708ba8c122983941d53a8199b95"
+        "name": "binaryen-version_134.a-x86_64-macos.tar.gz",
+        "size": 8254452,
+        "sha256": "d79456af91d338282f04bce729445c84da569442b91fb1f0eab2c94175ed99ac"
       },
       "files": [
         {
           "path": "bin/wasm-opt",
-          "size": 1860808,
-          "sha256": "e26344b1d0d0986ac4a1090f58e478470eb2a52ba0625ae9a0f880511bb31d51"
+          "size": 585832,
+          "sha256": "5ed9d45ce6b5724363712a6d2582eb02ed1a449af9efd4a7e6eacb47cc17bc7d"
         },
         {
           "path": "lib/libbinaryen.dylib",
-          "size": 17110272,
-          "sha256": "26388343133e968f58c18807552b83c43944d11cf512e3920798890adc554f38"
+          "size": 16517144,
+          "sha256": "3cb068229109eb5a8eeaa321e0147c6510a43d3f18b55928df5fcb4ca2bf5a32"
         }
       ]
     },
     "x86_64-unknown-linux-gnu": {
       "archive": {
-        "name": "binaryen-version_133-x86_64-linux.tar.gz",
-        "size": 111200018,
-        "sha256": "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489"
+        "name": "binaryen-version_134.a-x86_64-linux.tar.gz",
+        "size": 122014034,
+        "sha256": "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
       },
       "files": [
         {
           "path": "bin/wasm-opt",
-          "size": 18711520,
-          "sha256": "8f25e9fd5db0fc5f210003aaa432922feb2e52d309e430def2f929e34da9466b"
+          "size": 19379168,
+          "sha256": "125b4f8d52b69b4192275dd06aaac77f3dafe6503916af25994ba50fc3537ffa"
         }
       ]
     },
     "aarch64-unknown-linux-gnu": {
       "archive": {
-        "name": "binaryen-version_133-aarch64-linux.tar.gz",
-        "size": 105577739,
-        "sha256": "89c07ea56faf38d0fbecf36ca8ec0721756716185f265b568e133d427f299bf8"
+        "name": "binaryen-version_134.a-aarch64-linux.tar.gz",
+        "size": 116091321,
+        "sha256": "9dee1c7735f4aaff2a18bd62b6087147f49dff66e709de436ffa7560a208c4df"
       },
       "files": [
         {
           "path": "bin/wasm-opt",
-          "size": 17188224,
-          "sha256": "e5a823487bb83ed522625cc5d9c383e94e0479bfdb1ba387a387505df27daa6a"
+          "size": 17843648,
+          "sha256": "b4df201caf724c1410b2cac7bf366fef851045b85b0367b1c5e5a88caafcaa1e"
         }
       ]
     },
     "x86_64-pc-windows-msvc": {
       "archive": {
-        "name": "binaryen-version_133-x86_64-windows.tar.gz",
-        "size": 111045528,
-        "sha256": "17a2cbeac6b5693c5fbafab3838d3c65fd9c1eb38b05f5baec6c657e8c84995b"
+        "name": "binaryen-version_134.a-x86_64-windows.tar.gz",
+        "size": 119809285,
+        "sha256": "ef0abc38c2ff255e767709ee8796597bfb728f3eb5715eed9041b6398ac7ed16"
       },
       "files": [
         {
           "path": "bin/wasm-opt.exe",
-          "size": 10343424,
-          "sha256": "4217d75f81cf33c4032d82b5d531120069af1a4b43eb7737977bdb2c99a8f4ba"
+          "size": 10661888,
+          "sha256": "72a4c8c2afd96d82118b95d631bad14e9f78e47f44aac728b0e65f0db8739561"
         }
       ]
     }

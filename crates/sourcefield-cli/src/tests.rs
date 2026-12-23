@@ -1876,3 +1876,17 @@ async fn first_strict_refresh_rejects_unsupported_selected_seed_before_collectio
     assert!(!assets.exists());
     assert!(!docs.exists());
 }
+
+#[tokio::test]
+async fn strict_refresh_rejects_mismatched_account_identity_before_publication() {
+    let directory = TemporaryDirectory::new();
+    let mut observation = live_observation();
+    observation.user.login = "another-user".into();
+
+    let result = refresh_fixture(&directory.0, true, Ok(observation)).await;
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("strict-live"));
+    assert!(!error.contains("another-user"));
+    assert!(!directory.0.join(".sourcefield-owned.json").exists());
+}

@@ -5,7 +5,7 @@
 mod diagnostics;
 pub use diagnostics::CollectorWarning;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use reqwest::{
     Client, StatusCode,
@@ -247,25 +247,21 @@ impl Collector {
             }
         }
 
-        self.collect_registry(config, &mut snapshot).await;
+        let packages = self.collect_registry(config, &mut snapshot).await;
 
         for package in config
             .publications
             .iter()
             .flat_map(|publication| &publication.packages)
         {
-            let complete = snapshot.packages.iter().any(|value| {
-                value.id.eq_ignore_ascii_case(&package.id)
-                    && value.version.is_some()
-                    && value.total_downloads.is_some()
-            });
+            let id = package.id.to_ascii_lowercase();
+            let complete = packages.get(&id).is_some_and(PackageSnapshot::is_complete);
 
-            record(
-                &mut snapshot,
-                &format!("nuget:{}", package.id.to_ascii_lowercase()),
-                complete,
-            );
+            record(&mut snapshot, &format!("nuget:{id}"), complete);
         }
+
+        // Keep the existing merge index through status collection to avoid a second lookup table.
+        snapshot.packages = packages.into_values().collect();
 
         Ok(snapshot)
     }
@@ -303,6 +299,7 @@ impl Collector {
             .ok_or_else(|| CollectorError::Response("invalid private count".into()))
     }
 
+    /// Bind account metrics to the requested login, including redirected API responses.
     async fn fetch_account(
         &self,
         login: &str,
@@ -314,6 +311,13 @@ impl Collector {
         };
 
         let value: GithubAccount = self.get_github(&endpoint).await?;
+
+        if value.login.is_empty() || !value.login.eq_ignore_ascii_case(login) {
+            return Err(CollectorError::Response(
+                "GitHub account identity mismatch".into(),
+            ));
+        }
+
         Ok(AccountSnapshot {
             login: value.login,
             display_name: value.name,
@@ -378,9 +382,13 @@ impl Collector {
     }
 
     /// Discover the registry once and merge inventories by normalized ID without quadratic scans.
-    async fn collect_registry(&self, config: &Config, snapshot: &mut Snapshot) {
+    async fn collect_registry(
+        &self,
+        config: &Config,
+        snapshot: &mut Snapshot,
+    ) -> BTreeMap<String, PackageSnapshot> {
         if config.publications.is_empty() {
-            return;
+            return BTreeMap::new();
         }
 
         let owners = config
@@ -399,7 +407,7 @@ impl Collector {
                     record(snapshot, &format!("nuget:owner:{owner}"), false);
                 }
 
-                return;
+                return BTreeMap::new();
             }
         };
 
@@ -410,7 +418,7 @@ impl Collector {
         let mut packages = packages
             .into_iter()
             .map(|package| (package.id.to_ascii_lowercase(), package))
-            .collect::<std::collections::BTreeMap<_, _>>();
+            .collect::<BTreeMap<_, _>>();
 
         for owner in owners {
             match self
@@ -430,7 +438,7 @@ impl Collector {
             }
         }
 
-        snapshot.packages = packages.into_values().collect();
+        packages
     }
 
     async fn collect_packages(
@@ -441,33 +449,18 @@ impl Collector {
     ) -> Vec<PackageSnapshot> {
         let mut seen = BTreeSet::new();
         let mut packages = Vec::new();
-        if config
-            .publications
-            .iter()
-            .all(|publication| publication.packages.is_empty())
-        {
-            return packages;
-        }
 
-        for package in config
-            .publications
-            .iter()
-            .flat_map(|publication| publication.packages.iter())
-        {
+        // Carry the owner with each package so lookup never scans other publication groups.
+        let configured = config.publications.iter().flat_map(|group| {
+            let owner = sourcefield_core::publication_owner(config, group);
+
+            group.packages.iter().map(move |package| (package, owner))
+        });
+
+        for (package, expected_owner) in configured {
             if !seen.insert(package.id.to_ascii_lowercase()) {
                 continue;
             }
-
-            let expected_owner = config
-                .publications
-                .iter()
-                .find(|group| {
-                    group
-                        .packages
-                        .iter()
-                        .any(|item| item.id.eq_ignore_ascii_case(&package.id))
-                })
-                .and_then(|group| sourcefield_core::publication_owner(config, group));
 
             let request = self.client.get(endpoint).query(&[
                 ("q", format!("packageid:{}", package.id)),
@@ -1346,6 +1339,58 @@ mod tests {
         .to_string()
     }
 
+    /// Organization fixtures must identify the organization requested by the collector.
+    fn organization_account() -> String {
+        account().replace("owner", "example-labs")
+    }
+
+    #[tokio::test]
+    async fn account_identity_accepts_case_variations() {
+        let (endpoint, _, worker) = fixture(vec![(200, account())]);
+        let mut collector = Collector::new(None).unwrap();
+        collector.github_api = endpoint;
+
+        let result = collector.fetch_account("Owner", AccountKind::User).await;
+
+        worker.join().unwrap();
+        assert_eq!(result.unwrap().login, "owner");
+    }
+
+    #[tokio::test]
+    async fn account_identity_rejects_another_user_without_logging_the_login() {
+        let (endpoint, _, worker) = fixture(vec![(200, account())]);
+        let mut collector = Collector::new(None).unwrap();
+        collector.github_api = endpoint;
+
+        let result = collector
+            .fetch_account("different", AccountKind::User)
+            .await;
+
+        worker.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(CollectorError::Response(reason)) if reason == "GitHub account identity mismatch"
+        ));
+    }
+
+    #[tokio::test]
+    async fn account_identity_rejects_an_empty_organization_login() {
+        let body = account().replace("owner", "");
+        let (endpoint, _, worker) = fixture(vec![(200, body)]);
+        let mut collector = Collector::new(None).unwrap();
+        collector.github_api = endpoint;
+
+        let result = collector
+            .fetch_account("labs", AccountKind::Organization)
+            .await;
+
+        worker.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(CollectorError::Response(reason)) if reason == "GitHub account identity mismatch"
+        ));
+    }
+
     /// The request identifies the actual crate version without a second maintained pin.
     #[tokio::test]
     async fn user_agent_tracks_the_package_version() {
@@ -1486,7 +1531,8 @@ mod tests {
 
     #[tokio::test]
     async fn organization_collection_uses_only_public_org_endpoints_even_with_user_flags() {
-        let (endpoint, requests, worker) = fixture(vec![(200, account()), (200, "[]".into())]);
+        let (endpoint, requests, worker) =
+            fixture(vec![(200, organization_account()), (200, "[]".into())]);
         let mut collector = Collector::new(Some("public-token".into()))
             .unwrap()
             .with_private_token(Some("private-token".into()));
@@ -1971,6 +2017,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn configured_packages_keep_each_groups_owner_and_query_each_id_once() {
+        let first = json!({"data": [{
+            "id": "Example.Caching", "owners": ["example-labs"], "version": "1.2.3"
+        }]});
+
+        let second = json!({"data": [{
+            "id": "Example.Other", "owners": ["other-labs"], "version": "2.3.4"
+        }]});
+
+        let (endpoint, requests, worker) =
+            fixture(vec![(200, first.to_string()), (200, second.to_string())]);
+
+        let mut config = full_config();
+        let mut group = config.publications[0].clone();
+        group.id = "other".into();
+        group.owner = Some("other-labs".into());
+        group.packages[0].id = "Example.Other".into();
+        group.packages[0].url = "https://www.nuget.org/packages/Example.Other".into();
+        group
+            .packages
+            .push(config.publications[0].packages[0].clone());
+        config.publications.push(group);
+        let collector = Collector::new(None).unwrap();
+        let mut warnings = Vec::new();
+
+        let packages = collector
+            .collect_packages(&config, &mut warnings, &endpoint)
+            .await;
+
+        worker.join().unwrap();
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        assert!(warnings.is_empty());
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[0].owner.as_deref(), Some("example-labs"));
+        assert_eq!(packages[1].owner.as_deref(), Some("other-labs"));
+        assert_eq!(packages[1].version.as_deref(), Some("2.3.4"));
+    }
+
+    #[tokio::test]
     async fn configured_package_with_wrong_owner_is_not_accepted() {
         let response = json!({"data":[{"id":"Example.Caching","owners":["other-owner"],"version":"1.0.0","totalDownloads":3}]}).to_string();
         let (endpoint, _, worker) = fixture(vec![(200, response)]);
@@ -2419,7 +2504,7 @@ mod tests {
     #[tokio::test]
     async fn scoped_organization_repository_failure_keeps_its_selected_cause() {
         let (endpoint, _, worker) = fixture(vec![
-            (200, account()),
+            (200, organization_account()),
             (403, "SECRET remote failure".into()),
         ]);
         let mut collector = Collector::new(None).unwrap();
@@ -2454,7 +2539,7 @@ mod tests {
     #[tokio::test]
     async fn scoped_nuget_discovery_failure_keeps_service_and_authored_package_causes() {
         let (endpoint, _, worker) = fixture(vec![
-            (200, account()),
+            (200, organization_account()),
             (404, "SECRET registry failure".into()),
         ]);
         let mut collector = Collector::new(None).unwrap();

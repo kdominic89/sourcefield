@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -261,11 +261,7 @@ pub fn build_prepared_state(
         }
     }
 
-    let package_map = snapshot
-        .packages
-        .iter()
-        .map(|package| (package.id.to_ascii_lowercase(), package))
-        .collect::<BTreeMap<_, _>>();
+    let package_map = crate::PackageIndex::new(&snapshot.packages);
 
     for publication in &config.publications {
         let publication_id = format!("publication:{}", publication.id);
@@ -311,7 +307,7 @@ pub fn build_prepared_state(
         });
 
         for (index, package) in publication.packages.iter().enumerate() {
-            let live = package_map.get(&package.id.to_ascii_lowercase()).copied();
+            let live = package_map.get(&package.id);
             let package_id = format!("package:{}", package.id);
             let mut details = vec![format!("Family: {}", package.family)];
             if let Some(version) = live.and_then(|value| value.version.as_ref()) {
@@ -479,7 +475,7 @@ pub fn build_prepared_state(
         .flat_map(|publication| &publication.packages)
         .map(|package| {
             package_map
-                .get(&package.id.to_ascii_lowercase())
+                .get(&package.id)
                 .and_then(|item| item.total_downloads)
         })
         .try_fold(0u64, |total, count| {

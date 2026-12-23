@@ -71,7 +71,11 @@ fn package_labels_versions_and_growth_keep_project_geometry_stable() {
         .unwrap();
 
     package.surface_label = "Sqlite".into();
-    package.details.push("Observed version: 10.4.5".into());
+    state.packages.push(sourcefield_core::PackageSnapshot {
+        id: "Example.Family1".into(),
+        version: Some("10.4.5".into()),
+        ..sourcefield_core::PackageSnapshot::default()
+    });
 
     let mut expanded_state = state.clone();
     expanded_state.canvas.height += 90;
@@ -631,4 +635,49 @@ fn legacy_private_only_caption_keeps_published_wording() {
     // Assert
     assert!(svg.contains(">3 private projects</text>"));
     assert!(!svg.contains(">0 public / 3 private repos</text>"));
+}
+
+#[test]
+fn package_versions_use_registry_ids_instead_of_localized_detail_text() {
+    // Arrange
+    let (_, mut state) = fixture();
+    let node = state
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == "package:Example.Family1")
+        .unwrap();
+
+    node.details.push("Observed version: 9.9.9".into());
+    state.packages.push(sourcefield_core::PackageSnapshot {
+        id: "EXAMPLE.family1".into(),
+        version: Some("10.4.5".into()),
+        ..sourcefield_core::PackageSnapshot::default()
+    });
+
+    // Act
+    let svg = render_svg(&state, Theme::Dark, false);
+
+    // Assert
+    assert!(svg.contains(">10.4.5</text>"));
+    assert!(!svg.contains(">9.9.9</text>"));
+}
+
+#[test]
+fn package_without_registry_data_cannot_invent_a_version_from_details() {
+    // Arrange
+    let (_, mut state) = fixture();
+    let node = state
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == "package:Example.Family1")
+        .unwrap();
+
+    node.details.push("Observed version: 9.9.9".into());
+
+    // Act
+    let svg = render_svg(&state, Theme::Light, true);
+
+    // Assert
+    assert!(svg.contains("<title>Example.Family1</title>"));
+    assert!(!svg.contains(">9.9.9</text>"));
 }

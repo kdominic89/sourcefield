@@ -12,7 +12,9 @@ mod presentation;
 use presentation::{Footer, OwnershipCurve, Presentation};
 
 use geometry::{Curve, Point};
-use sourcefield_core::{EdgeKind, Node, NodeKind, ProfileState, SnapshotMode, Visibility};
+use sourcefield_core::{
+    EdgeKind, Node, NodeKind, PackageIndex, ProfileState, SnapshotMode, Visibility,
+};
 
 /// Color scheme for an independently usable SVG artifact.
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +93,7 @@ pub fn render_svg(state: &ProfileState, theme: Theme, motion: bool) -> String {
 pub struct PreparedPresentation<'a> {
     state: &'a ProfileState,
     nodes: BTreeMap<&'a str, &'a Node>,
+    packages: PackageIndex<'a>,
     policy: Presentation,
 }
 
@@ -104,6 +107,7 @@ impl<'a> PreparedPresentation<'a> {
                 .iter()
                 .map(|node| (node.id.as_str(), node))
                 .collect(),
+            packages: PackageIndex::new(&state.packages),
             policy: Presentation::new(state),
         }
     }
@@ -160,7 +164,7 @@ fn render_prepared(prepared: &PreparedPresentation<'_>, theme: Theme, motion: bo
     output.push_str("</g>");
     field(&mut output, state, nodes, palette, policy, motion);
     let _ = write!(output, r#"<g transform="scale({scale} {scale})">"#);
-    publications(&mut output, state, nodes, palette, policy);
+    publications(&mut output, prepared, palette);
     let footer_offset = policy.footer_offset;
     let _ = write!(output, r#"<g transform="translate(0 {footer_offset})">"#);
     match policy.footer {
@@ -761,13 +765,10 @@ fn legacy_repository_caption(state: &ProfileState, node: &Node) -> String {
 }
 
 /// Group linked package rows by their publication parent rather than inferred name prefixes.
-fn publications(
-    output: &mut String,
-    state: &ProfileState,
-    nodes: &BTreeMap<&str, &Node>,
-    p: Palette,
-    policy: &Presentation,
-) {
+fn publications(output: &mut String, prepared: &PreparedPresentation<'_>, p: Palette) {
+    let state = prepared.state;
+    let nodes = &prepared.nodes;
+    let policy = &prepared.policy;
     let mut groups = nodes
         .values()
         .filter(|node| node.kind == NodeKind::Publication && node.show_in_readme)
@@ -892,10 +893,12 @@ fn publications(
                 "start",
                 "",
             );
+
             if let Some(version) = node
-                .details
-                .iter()
-                .find_map(|detail| detail.strip_prefix("Observed version: "))
+                .id
+                .strip_prefix("package:")
+                .and_then(|id| prepared.packages.get(id))
+                .and_then(|package| package.version.as_deref())
             {
                 text(
                     output,

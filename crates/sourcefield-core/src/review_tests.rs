@@ -565,3 +565,163 @@ fn interests_respect_individual_visibility_when_readme_visibility_is_enabled() {
         assert_eq!(node.show_in_readme, visible);
     }
 }
+
+#[test]
+fn switching_accounts_discards_personal_observations_before_projection() {
+    // Arrange
+    let mut profile = config();
+    profile.collection.github_user = "new-account".into();
+    let mut capture = snapshot();
+    capture.mode = SnapshotMode::Live;
+    capture.private_repository_count = Some(19);
+    capture.contributions = Some(ContributionSnapshot {
+        total: 14,
+        days: vec![ActivityDay {
+            count: 14,
+            ..ActivityDay::default()
+        }],
+        ..ContributionSnapshot::default()
+    });
+
+    capture.sources.push(SourceStatus {
+        source: "github:private-count".into(),
+        status: DataStatus::Live,
+    });
+
+    capture.warnings.push("old account".into());
+
+    // Act
+    let state = build_state(&profile, &capture, "now").unwrap();
+
+    // Assert
+    assert_eq!(state.mode, SnapshotMode::Partial);
+    assert_eq!(state.stats.personal_public_repositories, None);
+    assert_eq!(state.stats.followers, None);
+    assert_eq!(state.stats.contribution_total, None);
+    assert_eq!(state.stats.private_repository_count, None);
+    assert!(state.activity.is_empty());
+    assert!(state.warnings.is_empty());
+    assert!(!state.sources.iter().any(|entry| matches!(
+        entry.source.as_str(),
+        "github:user" | "github:private-count" | "github:contributions"
+    )));
+    assert_eq!(state.stats.organization_public_repositories, Some(2));
+}
+
+#[test]
+fn account_login_case_changes_preserve_authorized_counts() {
+    // Arrange
+    let mut profile = config();
+    profile.collection.github_user = "SAMPLE-user".into();
+    let mut capture = snapshot();
+    capture.private_repository_count = Some(19);
+
+    // Act
+    let state = build_state(&profile, &capture, "now").unwrap();
+
+    // Assert
+    assert_eq!(state.stats.personal_public_repositories, Some(10));
+    assert_eq!(state.stats.followers, Some(6));
+    assert_eq!(state.stats.private_repository_count, Some(19));
+}
+
+#[test]
+fn organization_handles_must_be_unique_without_case_distinctions() {
+    // Arrange
+    let mut profile = config();
+    profile
+        .collection
+        .github_organizations
+        .push("Sample-Labs".into());
+
+    // Act
+    let error = validate_config(&profile).unwrap_err();
+
+    // Assert
+    assert_eq!(
+        error.to_string(),
+        "invalid value: duplicate GitHub organization 'Sample-Labs'"
+    );
+}
+
+#[test]
+fn repeated_technology_affinities_are_rejected() {
+    // Arrange
+    let mut profile = config();
+    let technology = &mut profile.technologies[0];
+    technology.affinities = vec!["personal".into(), "personal".into()];
+    let owner = technology.id.clone();
+
+    // Act
+    let error = validate_config(&profile).unwrap_err();
+
+    // Assert
+    assert_eq!(
+        error.to_string(),
+        format!("invalid value: duplicate affinity 'personal' referenced by {owner}")
+    );
+}
+
+#[test]
+fn repeated_publication_technologies_are_rejected() {
+    // Arrange
+    let mut profile = config();
+    profile.publications[0].technologies.push("dotnet".into());
+
+    // Act
+    let error = validate_config(&profile).unwrap_err();
+
+    // Assert
+    assert_eq!(
+        error.to_string(),
+        "invalid value: duplicate publication technology 'dotnet' referenced by mysql"
+    );
+}
+
+#[test]
+fn empty_graph_cannot_be_published() {
+    // Arrange
+    let mut profile = config();
+    profile.domains.clear();
+    profile.technologies.clear();
+    profile.projects.clear();
+    profile.publications.clear();
+    profile.interests.clear();
+    profile.learning.clear();
+
+    // Act
+    let error = build_state(&profile, &snapshot(), "now").unwrap_err();
+
+    // Assert
+    assert_eq!(error.to_string(), "invalid value: state must contain nodes");
+}
+
+#[test]
+fn discovery_rejects_another_groups_explicit_package_before_expansion() {
+    // Arrange
+    let mut profile = config();
+    profile.publications[1].discovery_prefixes.clear();
+    profile.publications[0].discovery_prefixes =
+        vec!["sample.entityframeworkcore.schematools".into()];
+
+    // Act
+    let error = validate_config(&profile).unwrap_err();
+
+    // Assert
+    assert!(matches!(error, ValidationError::InvalidValue(message)
+        if message.contains("Sample.EntityFrameworkCore.SchemaTools")
+            && message.contains("mysql") && message.contains("safe-migrations")));
+}
+
+#[test]
+fn authored_packages_under_their_own_prefix_are_admitted() {
+    // Arrange
+    let mut profile = config();
+    profile.publications[0].discovery_prefixes[0].make_ascii_lowercase();
+
+    // Act
+    let state = build_state(&profile, &snapshot(), "now").unwrap();
+
+    // Assert
+    assert_eq!(state.stats.package_count, 9);
+}

@@ -1,9 +1,59 @@
 //! Owner-scoped publication discovery, cached provenance, and README projection.
+use std::cmp::Ordering;
+
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
-    Config, DataStatus, PackageConfig, PublicationConfig, Snapshot, SnapshotMode, SourceStatus,
+    Config, DataStatus, PackageConfig, PackageSnapshot, PublicationConfig, Snapshot, SnapshotMode,
+    SourceStatus,
 };
+
+/// Compare NuGet identifiers without allocating lowercase keys on every lookup.
+fn compare_ids(left: &str, right: &str) -> Ordering {
+    // WHY: Package families share long roots. Compare suffixes first in private indexes.
+    // The presentation order still uses the original, case-sensitive package IDs.
+    left.as_bytes()
+        .iter()
+        .rev()
+        .map(u8::to_ascii_lowercase)
+        .cmp(right.as_bytes().iter().rev().map(u8::to_ascii_lowercase))
+}
+
+impl PackageSnapshot {
+    /// A complete package observation includes both a version and a download count, even zero.
+    pub fn is_complete(&self) -> bool {
+        self.version.is_some() && self.total_downloads.is_some()
+    }
+}
+
+/// Borrowed case-insensitive NuGet observations shared by graph and presentation lookups.
+pub struct PackageIndex<'a> {
+    packages: Vec<&'a PackageSnapshot>,
+}
+
+impl<'a> PackageIndex<'a> {
+    /// Index references without copying package strings or changing the snapshot's order.
+    pub fn new(packages: &'a [PackageSnapshot]) -> Self {
+        let mut packages = packages.iter().collect::<Vec<_>>();
+
+        // WHY: Stable sorting preserves the last observation for repeated NuGet IDs.
+        packages.sort_by(|left, right| compare_ids(&left.id, &right.id));
+
+        Self { packages }
+    }
+
+    /// Resolve the last observation with the requested ID, ignoring ASCII case.
+    pub fn get(&self, id: &str) -> Option<&'a PackageSnapshot> {
+        let end = self
+            .packages
+            .partition_point(|entry| !compare_ids(&entry.id, id).is_gt());
+
+        self.packages[..end]
+            .last()
+            .copied()
+            .filter(|entry| entry.id.eq_ignore_ascii_case(id))
+    }
+}
 
 /// Resolve a group-specific owner, falling back to the authored default owner.
 pub fn publication_owner<'a>(
@@ -32,116 +82,111 @@ pub fn package_matches(publication: &PublicationConfig, id: &str) -> bool {
 /// Authored package positions remain stable; newly published adapters append below them.
 pub fn expanded_config(config: &Config, snapshot: &Snapshot) -> Config {
     let mut expanded = config.clone();
-    let mut observed = snapshot.packages.iter().collect::<Vec<_>>();
+    let mut grew = false;
 
-    observed.sort_by(|left, right| left.id.cmp(&right.id));
-
-    for package in observed {
-        if package.version.is_none() {
-            continue;
-        }
-
-        let Some(group) = expanded.publications.iter_mut().find(|group| {
-            package_matches(group, &package.id)
-                && package
-                    .owner
-                    .as_deref()
-                    .zip(publication_owner(config, group))
-                    .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
-        }) else {
+    for group in &mut expanded.publications {
+        let Some(owner) = publication_owner(config, group) else {
             continue;
         };
 
-        if group
+        // WHY: Compare against the fixed authored list before appending any new packages.
+        // This keeps the common unchanged case free of additional IDs and anchor passes.
+        let mut additions = snapshot
             .packages
             .iter()
-            .any(|known| known.id.eq_ignore_ascii_case(&package.id))
-        {
+            .filter(|package| {
+                package.version.is_some()
+                    && package
+                        .owner
+                        .as_deref()
+                        .is_some_and(|actual| actual.eq_ignore_ascii_case(owner))
+                    && package_matches(group, &package.id)
+                    && !group
+                        .packages
+                        .iter()
+                        .any(|known| known.id.eq_ignore_ascii_case(&package.id))
+            })
+            .map(|package| package.id.as_str())
+            .collect::<Vec<_>>();
+
+        if additions.is_empty() {
             continue;
         }
 
-        // Graph normalization already orders packages by ID. Resolve every existing implicit
-        // anchor in that same order before insertion can change its ordinal position.
-        group.packages.sort_by(|left, right| left.id.cmp(&right.id));
-        for (index, package) in group.packages.iter_mut().enumerate() {
-            package.anchor = Some(crate::package_anchor(group.anchor, package, index));
+        // WHY: Choose the same spelling for duplicate observations regardless of source order.
+        additions.sort_unstable_by(|a, b| compare_ids(a, b).then_with(|| a.cmp(b)));
+        additions.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        additions.sort_unstable();
+        let [x, mut y] = next_package_anchor(group);
+
+        for id in additions {
+            let label = package_label(group, id);
+            group.packages.push(PackageConfig {
+                id: id.into(),
+                family: group.id.clone(),
+                summary: format!("{label} package"),
+                url: format!("https://www.nuget.org/packages/{id}/"),
+                anchor: Some([x, y]),
+            });
+
+            y += crate::PACKAGE_ROW_SPACING;
         }
 
-        let x = group
-            .packages
-            .first()
-            .and_then(|package| package.anchor)
-            .map_or_else(
-                || crate::default_package_anchor(group.anchor, 0)[0],
-                |anchor| anchor[0],
-            );
-        let y = group
-            .packages
-            .iter()
-            .filter_map(|package| package.anchor)
-            .map(|anchor| anchor[1])
-            .reduce(f32::max)
-            .map_or_else(
-                || crate::default_package_anchor(group.anchor, 0)[1],
-                |last| last + crate::PACKAGE_ROW_SPACING,
-            );
-
-        let label = package_label(group, &package.id);
-        group.packages.push(PackageConfig {
-            id: package.id.clone(),
-            family: group.id.clone(),
-            summary: format!("{label} package"),
-            url: format!("https://www.nuget.org/packages/{}/", package.id),
-            anchor: Some([x, y]),
-        });
+        grew = true;
     }
 
-    // A growing row shifts all subsequent rows together; using only the global maximum
-    // package count would allow an earlier row to overlap a later group's heading.
-    let mut rows = config
-        .publications
-        .iter()
-        .map(|group| group.anchor[1])
-        .collect::<Vec<_>>();
+    if grew {
+        shift_publication_rows(config, &mut expanded);
+    }
 
-    rows.sort_by(f32::total_cmp);
-    rows.dedup();
+    expanded
+}
+
+/// Resolve authored positions once in graph order and return the first free row.
+fn next_package_anchor(group: &mut PublicationConfig) -> [f32; 2] {
+    // WHY: Discoveries may sort before existing packages. Freeze implicit positions first.
+    group
+        .packages
+        .sort_unstable_by(|left, right| left.id.cmp(&right.id));
+    let mut next = crate::default_package_anchor(group.anchor, 0);
+
+    for (index, package) in group.packages.iter_mut().enumerate() {
+        let anchor = crate::package_anchor(group.anchor, package, index);
+        package.anchor = Some(anchor);
+
+        if index == 0 {
+            next[0] = anchor[0];
+            next[1] = anchor[1] + crate::PACKAGE_ROW_SPACING;
+        } else {
+            next[1] = next[1].max(anchor[1] + crate::PACKAGE_ROW_SPACING);
+        }
+    }
+
+    next
+}
+
+/// Shift each publication row by the cumulative growth of preceding rows.
+fn shift_publication_rows(config: &Config, expanded: &mut Config) {
+    // WHY: Expansion only appends packages, so matching groups by index remains stable.
+    // Row membership must use the original coordinates before any shifts are applied.
+    let mut indices = (0..config.publications.len()).collect::<Vec<_>>();
+    let row = |index: &usize| config.publications[*index].anchor[1];
+    indices.sort_unstable_by(|left, right| row(left).total_cmp(&row(right)));
     let mut shift = 0.0_f32;
 
-    for row in rows {
-        let original = config
-            .publications
-            .iter()
-            .filter(|group| group.anchor[1] == row)
-            .map(|group| group.packages.len())
-            .max()
-            .unwrap_or(0);
+    for columns in indices.chunk_by(|left, right| row(left) == row(right)) {
+        let mut original = 0;
+        let mut current = 0;
 
-        let current = expanded
-            .publications
-            .iter()
-            .filter(|group| {
-                config
-                    .publications
-                    .iter()
-                    .any(|original| original.id == group.id && original.anchor[1] == row)
-            })
-            .map(|group| group.packages.len())
-            .max()
-            .unwrap_or(0);
+        for &index in columns {
+            let group = &mut expanded.publications[index];
+            original = original.max(config.publications[index].packages.len());
+            current = current.max(group.packages.len());
+            group.anchor[1] += shift;
 
-        for group in &mut expanded.publications {
-            if config
-                .publications
-                .iter()
-                .any(|old| old.id == group.id && old.anchor[1] == row)
-            {
-                group.anchor[1] += shift;
-
-                for package in &mut group.packages {
-                    if let Some(anchor) = &mut package.anchor {
-                        anchor[1] += shift;
-                    }
+            for package in &mut group.packages {
+                if let Some(anchor) = &mut package.anchor {
+                    anchor[1] += shift;
                 }
             }
         }
@@ -150,8 +195,6 @@ pub fn expanded_config(config: &Config, snapshot: &Snapshot) -> Config {
     }
 
     expanded.render.height = expanded.render.height.saturating_add(shift as u32);
-
-    expanded
 }
 
 /// Compact a row label while preserving its full ID in links and accessible text.
@@ -180,7 +223,7 @@ pub fn usable_observation(snapshot: &Snapshot) -> bool {
         && OffsetDateTime::parse(&snapshot.fetched_at, &Rfc3339).is_ok()
 }
 
-/// Restore NuGet observations only when their source failed; never label cached data live.
+/// Restore complete NuGet observations only when their source failed. Keep cached provenance.
 pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: &Config) {
     if !usable_observation(cache) {
         return;
@@ -228,7 +271,9 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
             .iter()
             .any(|source| source.source == source_key && source.status == DataStatus::Missing);
 
-        if selected.is_none() || cached.version.is_none() || !(failed || owner_failed) {
+        // WHY: Older captures may label a version-only result as fallback. Test the
+        // actual payload against the same completeness rule as a live observation.
+        if selected.is_none() || !cached.is_complete() || !(failed || owner_failed) {
             continue;
         }
 
@@ -274,14 +319,28 @@ pub fn render_package_readme_prepared(config: &Config) -> String {
         let repository = config
             .projects
             .iter()
-            .find(|project| project.id == group.id)
-            .and_then(|project| project.repository.as_deref());
+            .find(|project| project.id == group.id && project.domain == group.domain)
+            .and_then(|project| project.repository.as_deref())
+            .or_else(|| {
+                // WHY: NuGet owner names need not be GitHub accounts. The domain owns
+                // the GitHub identity even when no matching public project exists.
+                config
+                    .domains
+                    .iter()
+                    .find(|domain| domain.id == group.domain)
+                    .map(|domain| domain.owner.as_str())
+            });
 
-        output.push_str(&format!(
-            "\n#### [{}](https://github.com/{})\n\n",
-            markdown_text(&group.label),
-            repository.unwrap_or(&config.profile.organization)
-        ));
+        let label = markdown_text(&group.label);
+
+        if let Some(repository) = repository {
+            output.push_str(&format!(
+                "\n#### [{label}](https://github.com/{repository})\n\n"
+            ));
+        } else {
+            output.push_str(&format!("\n#### {label}\n\n"));
+        }
+
         let mut packages = group.packages.iter().collect::<Vec<_>>();
         packages.sort_by(|left, right| {
             left.anchor

@@ -216,10 +216,7 @@ fn owner_counts(
 
     let primary_owner = config.collection.github_user.as_str();
 
-    if !domain.owner.eq_ignore_ascii_case(primary_owner)
-        || (!snapshot.user.login.is_empty()
-            && !snapshot.user.login.eq_ignore_ascii_case(primary_owner))
-    {
+    if !domain.owner.eq_ignore_ascii_case(primary_owner) {
         return (None, None);
     }
 

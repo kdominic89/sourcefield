@@ -815,3 +815,38 @@ fn third_review_imported_and_implicit_package_anchors_agree() {
 
     assert_eq!(Some(actual), group.packages[0].anchor);
 }
+
+#[test]
+fn duplicated_imported_affinity_is_rejected_before_shared_binding() {
+    // Arrange
+    let config = base();
+    let mut manifest = organization("alpha");
+    manifest.technologies[0].affinities = vec!["alpha".into(), "alpha".into()];
+
+    // Act
+    let result = compose_organizations(&config, &[manifest], &LayoutAssignments::new());
+
+    // Assert
+    assert!(matches!(result, Err(ValidationError::InvalidValue(message))
+        if message.contains("duplicate affinity 'alpha'")));
+}
+
+#[test]
+fn groups_without_repositories_link_to_their_own_github_domain() {
+    // Arrange
+    let mut alpha = organization("alpha");
+    alpha.projects.clear();
+    let (profile, _) = compose_organizations(
+        &base(),
+        &[alpha, organization("beta")],
+        &LayoutAssignments::new(),
+    )
+    .unwrap();
+
+    // Act
+    let readme = render_package_readme_prepared(&profile);
+
+    // Assert
+    assert!(readme.contains("[alpha.Database](https://github.com/alpha-owner)"));
+    assert!(readme.contains("[beta.Database](https://github.com/beta-owner/database)"));
+}

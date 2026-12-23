@@ -1,4 +1,7 @@
-"""Verify public SVG admission, imported authority and semantic state schemas."""
+"""Verify public SVG admission, imported authority and semantic state schemas.
+
+Why Python: Enforce policy on generated consumer bytes outside the generator.
+"""
 
 import json
 import tempfile
@@ -99,6 +102,21 @@ class SvgPolicyTests(unittest.TestCase):
 
         validator.validate_svg_payload(source)
 
+    def test_static_documentation_preview_has_distinct_resources(self) -> None:
+        # Arrange
+        path = support.ROOT / "docs" / "preview" / "sourcefield.static.svg"
+        svg = path.read_text(encoding="utf-8")
+
+        # Act / Assert
+        validator.validate_svg_payload(svg)
+
+    def test_rejects_duplicate_resource_ids(self) -> None:
+        """One motif reused at multiple scales must have distinct paint/clip IDs."""
+        self.assert_svg_rejected(
+            '<defs><linearGradient id="paint"/><clipPath id="paint"/></defs>',
+            'duplicate SVG ID',
+        )
+
     def test_rejects_entity_declarations(self):
         source = '<!DOCTYPE svg [<!ENTITY x "payload">]><svg xmlns="http://www.w3.org/2000/svg"/>'
 
@@ -124,9 +142,11 @@ class ImportedAuthorityTests(unittest.TestCase):
 
     def test_missing_import_capture_is_rejected(self):
         authored = {"imports": [{"id": "other"}]}
-        with tempfile.TemporaryDirectory() as temporary:
-            with self.assertRaisesRegex(AssertionError, "require resolved-config"):
-                validator.effective_config(authored, Path(temporary))
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            self.assertRaisesRegex(AssertionError, "require resolved-config"),
+        ):
+            validator.effective_config(authored, Path(temporary))
 
     def test_changed_captured_identity_is_rejected(self):
         authored = {"profile": {"username": "example"}}

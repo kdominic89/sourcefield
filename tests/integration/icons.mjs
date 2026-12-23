@@ -108,6 +108,20 @@ function assertApprovedArtwork(icons, theme) {
 
 /** Read native and application SVG geometry through one DOM representation. */
 function readIconMarkup(selector) {
+    const geometry = (element, inheritedWidth) => {
+        const width = element.getAttribute('stroke-width') ?? inheritedWidth;
+        const attributes = Object.fromEntries([...element.attributes]
+            .filter(attribute => !['class', 'data-icon-seconds', 'data-icon-delay'].includes(attribute.name))
+            .map(attribute => [attribute.name, attribute.value]));
+
+        // Weight animation inherits its baseline from a group; static output writes the same
+        // width directly on primitives. Compare resolved geometry, not equivalent attribute placement.
+        if (element.localName === 'g') delete attributes['stroke-width'];
+        else if (width != null) attributes['stroke-width'] = width;
+
+        return { tag: element.localName, attributes,
+            children: [...element.children].map(child => geometry(child, width)) };
+    };
     const svg = document.querySelector(selector);
     const icons = [...svg.querySelectorAll('[data-icon]')].map(icon => {
         const clip = icon.parentElement.getAttribute('clip-path');
@@ -117,16 +131,13 @@ function readIconMarkup(selector) {
 
         return {
             key: icon.dataset.icon,
+            full: icon.dataset.fullIcon === 'true',
+            module: icon.closest('[data-module]')?.dataset.module ?? null,
             node: icon.closest('[data-node-id]').dataset.nodeId,
             scale: transform ? Number(transform[1]) : null,
             clip: id,
             clipRadius: circle ? Number(circle.getAttribute('r')) : null,
-            elements: [...icon.children].map(element => ({
-                tag: element.localName,
-                attributes: Object.fromEntries([...element.attributes]
-                    .filter(attribute => attribute.name !== 'class')
-                    .map(attribute => [attribute.name, attribute.value])),
-            })),
+            elements: [...icon.children].map(element => geometry(element)),
         };
     });
 
@@ -220,23 +231,38 @@ function assertTiming(result, expectedCount, playState = 'running') {
 
 /** Require catalog selectors, unique local clips, exact fitting, and approved artwork in each theme. */
 function assertIcons(snapshot, state, theme) {
-    const expected = state.nodes.filter(node => node.kind === 'project' && node.show_in_readme && node.icon);
+    const expected = state.nodes.filter(node =>
+        ['project', 'domain'].includes(node.kind) && node.show_in_readme && node.icon);
     assert.deepEqual(snapshot.live, snapshot.native);
-    assert.equal(snapshot.live.length, expected.length);
-    assert.equal(new Set(snapshot.live.map(icon => icon.clip)).size, expected.length);
+    const graphIcons = snapshot.live.filter(icon => icon.module !== 'publications');
+    const publicationIcons = snapshot.live.filter(icon => icon.module === 'publications');
+    assert.equal(graphIcons.length, expected.length);
+    assert.equal(new Set(snapshot.live.map(icon => icon.clip)).size, snapshot.live.length);
+
+    for (const icon of publicationIcons) {
+        const definition = state.icons[icon.key];
+        assert.ok(definition, 'publication icons must resolve to their typed catalog definition');
+        assert.ok(icon.scale > 0 && Number.isFinite(icon.scale));
+        assert.match(icon.clip, /^icon-clip-[a-f\d]+$/i);
+
+        if (icon.full) near(icon.clipRadius, 2 * icon.scale * definition.radius, 'full publication icon bounds');
+    }
+
     assert.equal(snapshot.inlineStyles, 0);
     assert.equal(snapshot.forbidden, 0);
 
     for (const node of expected) {
-        const icon = snapshot.live.find(candidate => candidate.node === node.id);
+        const icon = graphIcons.find(candidate => candidate.node === node.id);
         assert.ok(icon, `missing icon for ${node.id}`);
         assert.equal(icon.key, node.icon);
         assert.match(icon.clip, /^icon-clip-[a-f\d]+$/i);
         const authoredRadius = { 'builtin:sourcefield': 31, 'builtin:database-safe': 35 }[node.icon]
             ?? state.icons[node.icon].radius;
-        const innerRadius = Math.max(1, node.radius / (state.canvas.width / 1800) - 16);
-        near(icon.clipRadius, innerRadius, 'circular clip stays inside node');
-        near(icon.scale, Math.min(1, innerRadius / authoredRadius), 'shrink-only icon fit');
+        const radius = node.radius / (state.canvas.width / 1800);
+        const innerRadius = Math.max(1, radius - 16);
+        near(icon.clipRadius, icon.full ? radius * 2 : innerRadius, 'bounded circular icon clip');
+        near(icon.scale, icon.full ? radius / authoredRadius : Math.min(1, innerRadius / authoredRadius),
+            'full or inset icon fit');
 
         if (node.icon === 'browser-probe' || node.icon.endsWith('/browser-probe')) {
             assert.ok(icon.scale < 1, 'custom fixture must exercise downscaling');
@@ -295,7 +321,8 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         const response = await context.request.get(new URL('profile-state.json', base).href);
         assert.equal(response.ok(), true);
         const state = await response.json();
-        const selected = state.nodes.filter(node => node.kind === 'project' && node.show_in_readme && node.icon);
+        const selected = state.nodes.filter(node =>
+            ['project', 'domain'].includes(node.kind) && node.show_in_readme && node.icon);
 
         if (requireIcons) {
             for (const key of ['builtin:sourcefield', 'builtin:database-safe', 'browser-probe']) {
@@ -308,7 +335,9 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
 
         const expectedSignals = selected.reduce((count, node) => count + (node.icon === 'builtin:sourcefield' ? 3
             : node.icon === 'builtin:database-safe' ? 0
-                : state.icons[node.icon].elements.filter(element => element.motion).length), 0);
+                : [...(state.icons[node.icon].elements ?? []),
+                    ...(state.icons[node.icon].layers ?? []).flatMap(layer => layer.elements)]
+                    .filter(element => element.motion?.kind === 'signal').length), 0);
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -325,6 +354,7 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         await page.waitForFunction(() => document.querySelector('#engine-label').textContent.includes('RUST/WASM'));
         await page.waitForSelector('#profile-view [data-icon]');
         const dark = await inspectIcons(page, 'dark');
+        const fullLayers = await inspectFullIconLayers(page);
         const initial = await signalTiming(page);
         const runningVisibility = await visibilityRoundTrip(page);
         const restoredRunningVisibility = await signalTiming(page);
@@ -332,6 +362,7 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         const restoredDirectRunningVisibility = await signalTiming(page);
         await page.locator('#motion-button').click();
         const paused = await signalTiming(page);
+        const fullPaused = await inspectFullIconLayers(page, 'paused');
         const pausedVisibility = await visibilityRoundTrip(page);
         const restoredPausedVisibility = await signalTiming(page);
         const directPausedVisibility = await visibilityRoundTrip(page, false);
@@ -351,6 +382,7 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.waitForFunction(() => document.querySelector('#motion-button').disabled);
         const reduced = await signalTiming(page);
+        const fullReduced = await inspectFullIconLayers(page, 'reduced');
         const initialPolicyViolations = await page.evaluate(() => globalThis.iconPolicyViolations);
         await page.reload();
         await page.waitForSelector('#profile-view [data-icon]');
@@ -358,6 +390,7 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         await page.waitForFunction(() => !document.querySelector('#motion-button').disabled);
         const restoredMotion = await signalTiming(page);
+        const fullRestored = await inspectFullIconLayers(page);
         const policyViolations = initialPolicyViolations.concat(
             await page.evaluate(() => globalThis.iconPolicyViolations),
         );
@@ -428,7 +461,8 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         assert.deepEqual(policyViolations, []);
         assert.deepEqual(errors, []);
 
-        return { requiredFixture: requireIcons, icons: dark.live, initial, paused, restoredLayer, themedPause,
+        return { requiredFixture: requireIcons, icons: dark.live, fullLayers, fullPaused, fullReduced, fullRestored,
+            initial, paused, restoredLayer, themedPause,
             resumed, reduced, initialReduced, restoredMotion, images, policyViolations, errors,
             syntheticVisibility: { running: runningVisibility, restoredRunning: restoredRunningVisibility,
                 paused: pausedVisibility, restoredPaused: restoredPausedVisibility,
@@ -438,4 +472,48 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
     } finally {
         await context.close();
     }
+}
+
+
+/** Verify all emitted full-layer timing and absence of legacy ornament wrappers in the real browser. */
+async function inspectFullIconLayers(page, playState = 'running') {
+    const result = await page.evaluate(() => {
+        const svg = document.querySelector('#profile-view svg');
+        const icons = [...svg.querySelectorAll('[data-full-icon="true"]')];
+        const animations = svg.getAnimations({ subtree: true })
+            .filter(animation => animation.effect.target.closest('[data-full-icon="true"]'));
+
+        return {
+            count: icons.length,
+            legacyOrnaments: icons.map(icon => icon.closest('[data-node-id]')
+                .querySelectorAll('.rotate, .pulse, .scan').length),
+            animations: animations.map(animation => ({
+                name: animation.animationName,
+                duration: animation.effect.getTiming().duration,
+                delay: animation.effect.getTiming().delay,
+                expectedDuration: animation.animationName === 'icon-signal' ? 5400 :
+                    Number(animation.effect.target.dataset.iconSeconds) * 1000,
+                expectedDelay: animation.animationName === 'icon-signal' ?
+                    (animation.effect.target.classList.contains('icon-signal-phase-2') ? -3600 :
+                        animation.effect.target.classList.contains('icon-signal-phase-1') ? -1800 : 0) :
+                    Number(animation.effect.target.dataset.iconDelay) * 1000,
+                playState: animation.playState,
+            })),
+        };
+    });
+
+    assert.ok(result.legacyOrnaments.every(count => count === 0));
+
+    if (playState === 'reduced') assert.equal(result.animations.length, 0);
+
+    for (const animation of result.animations) {
+        assert.ok([
+            'icon-orbit', 'icon-signal-wave', 'icon-pulse', 'icon-spark', 'icon-weight', 'icon-drift', 'icon-signal',
+        ].includes(animation.name));
+        assert.equal(animation.duration, animation.expectedDuration);
+        assert.equal(animation.delay, animation.expectedDelay);
+        assert.equal(animation.playState, playState);
+    }
+
+    return result;
 }

@@ -4,7 +4,7 @@ use super::*;
 use sourcefield_core::ProfileVariant;
 
 /// Synthetic identities keep reusable generator tests independent of consumer repositories.
-fn fixture() -> (sourcefield_core::Config, ProfileState) {
+pub(super) fn fixture() -> (sourcefield_core::Config, ProfileState) {
     let projects = (0..3)
         .map(|index| {
             serde_json::json!({
@@ -680,4 +680,140 @@ fn package_without_registry_data_cannot_invent_a_version_from_details() {
     // Assert
     assert!(svg.contains("<title>Example.Family1</title>"));
     assert!(!svg.contains(">9.9.9</text>"));
+}
+
+#[test]
+fn explicit_project_curve_uses_radial_endpoints_without_changing_the_handles() {
+    // Arrange
+    let (_, mut state) = fixture();
+    let mut hub = state
+        .nodes
+        .iter()
+        .find(|node| node.kind == NodeKind::Domain)
+        .unwrap()
+        .clone();
+    let mut project = state
+        .nodes
+        .iter()
+        .find(|node| node.kind == NodeKind::Project)
+        .unwrap()
+        .clone();
+
+    hub.x = 100.0;
+    hub.y = 100.0;
+    hub.radius = 45.0;
+    project.x = 500.0;
+    project.y = 400.0;
+    project.radius = 50.0;
+    state.presentation.curves.insert(
+        project.id.clone(),
+        sourcefield_core::ConnectionControls::Cubic([[220.0, 100.0], [500.0, 270.0]]),
+    );
+
+    // Act
+    let path = connection_path(
+        &hub,
+        &project,
+        &state,
+        None,
+        false,
+        OwnershipCurve::Sweeping,
+    );
+
+    // Assert
+    assert_eq!(
+        path.as_deref(),
+        Some("M145.000000 100.000000C220 100 500 270 500.000000 350.000000")
+    );
+}
+
+#[test]
+fn authored_domain_bridge_keeps_its_smooth_join_in_the_svg() {
+    // Arrange
+    let (_, mut state) = fixture();
+    let mut right = state
+        .nodes
+        .iter()
+        .find(|node| node.kind == NodeKind::Domain)
+        .unwrap()
+        .clone();
+
+    right.id = "domain:right".into();
+    right.x = 1660.0;
+    state.presentation.curves.insert(
+        right.id.clone(),
+        sourcefield_core::ConnectionControls::Smooth([
+            [1370.0, 519.0],
+            [1410.0, 570.0],
+            [1460.0, 520.0],
+            [1560.0, 519.0],
+        ]),
+    );
+    state.nodes.push(right);
+
+    // Act
+    let output = render_svg(&state, Theme::Light, false);
+
+    // Assert
+    assert!(output.contains("C1370 519 1410 570 1460 520S1560 519"));
+}
+
+/// The upper project orbits extend above the old floating label baseline at 251.
+fn orbital_pair() -> ProfileState {
+    let (_, mut state) = fixture();
+    let organization = state
+        .nodes
+        .iter_mut()
+        .find(|node| node.kind == NodeKind::Domain)
+        .unwrap();
+
+    organization.icon = Some("beacon".into());
+    organization.x = 1322.0;
+    organization.label = "Sample Labs".into();
+    let mut personal = organization.clone();
+
+    personal.id = "domain:personal".into();
+    personal.scope = Some("account".into());
+    personal.x = 439.0;
+    state.nodes.push(personal);
+    state.icons.insert("beacon".into(), serde_json::from_value(serde_json::json!({
+        "radius": 72,
+        "layers": [{"elements": [{"geometry": {"shape":"circle", "center":[0,0], "radius":72}}]}]
+    })).unwrap());
+
+    state
+}
+
+#[test]
+fn orbital_headings_share_the_divider_and_align_with_their_own_hubs() {
+    let state = orbital_pair();
+
+    let svg = render_svg(&state, Theme::Dark, true);
+
+    for (x, label) in [(439, "PERSONAL PROJECTS"), (1322, "SAMPLE LABS")] {
+        let start = format!(r#"<text x="{x}" y="204" text-anchor="middle" font-size="16""#);
+        let heading = svg
+            .split_once(&start)
+            .unwrap()
+            .1
+            .split_once("</text>")
+            .unwrap()
+            .0;
+
+        assert!(heading.ends_with(label));
+        assert_eq!(svg.matches(&format!(">{label}</text>")).count(), 1);
+    }
+
+    assert!(!svg.contains("M64 194H1736"));
+}
+
+#[test]
+fn stacked_orbital_hubs_do_not_overprint_the_same_heading_slot() {
+    let mut state = orbital_pair();
+    state.nodes.last_mut().unwrap().x = 1322.0;
+
+    let svg = render_svg(&state, Theme::Light, false);
+
+    assert!(!svg.contains(">PERSONAL PROJECTS</text>"));
+    assert!(svg.contains("M64 194H1736"));
 }

@@ -26,35 +26,51 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
     let mut circles = Vec::with_capacity(config.projects.len() + config.domains.len());
 
     for domain in &config.domains {
+        let radius = config.domain_radius(domain);
+        let style = domain
+            .icon
+            .as_ref()
+            .map(|_| crate::OrbitalLabel::hub(domain.kind == "organization"));
+        let baseline = if let Some(style) = style {
+            radius + style.gap * scale
+        } else if radius == crate::DOMAIN_RADIUS {
+            91.0 * scale
+        } else {
+            radius + 30.0 * scale
+        };
+
         labels.push(label_box(
             &domain.id,
             false,
             &domain.label,
             domain.anchor,
-            91.0 * scale,
-            21.0 * scale,
+            baseline,
+            style.map_or(21, |label| label.size) as f32 * scale,
+            style.is_some(),
         ));
         circles.push(Circle {
             id: &domain.id,
             project: false,
             x: domain.anchor[0],
             y: domain.anchor[1],
-            radius: crate::DOMAIN_RADIUS,
+            radius,
         });
     }
 
     for project in &config.projects {
         let radius = crate::project_radius(project);
-        let mut baseline = radius + 25.0 * scale;
+        let (title, prefix, style) = crate::orbital::project_title(config, project);
+        let mut baseline = radius + style.map_or(25.0, |label| label.gap) * scale;
 
-        if let Some(prefix) = &project.label_prefix {
+        if let Some(prefix) = prefix {
             labels.push(label_box(
                 &project.id,
                 true,
                 prefix,
                 project.anchor,
-                baseline,
-                12.0 * scale,
+                baseline - if style.is_some() { 5.0 * scale } else { 0.0 },
+                if style.is_some() { 13.0 } else { 12.0 } * scale,
+                style.is_some(),
             ));
             baseline += 26.0 * scale;
         }
@@ -62,10 +78,11 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
         labels.push(label_box(
             &project.id,
             true,
-            &project.surface_label,
+            title,
             project.anchor,
             baseline,
-            23.0 * scale,
+            style.map_or(23, |label| label.size) as f32 * scale,
+            style.is_some(),
         ));
         circles.push(Circle {
             id: &project.id,
@@ -138,8 +155,9 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
     Ok(())
 }
 
-/// One em per scalar deliberately reserves more width than typical proportional glyphs.
-/// This is a deterministic safety envelope, not a claim to replace browser font measurement.
+/// Keep legacy one-em envelopes. Full motifs put larger labels closer to nearby orbits.
+/// Reserve a full em for wide or unknown glyphs and narrower bounds for Latin text.
+/// Browser checks still measure actual text on both themes and viewport sizes.
 fn label_box<'a>(
     id: &'a str,
     project: bool,
@@ -147,8 +165,20 @@ fn label_box<'a>(
     anchor: [f32; 2],
     baseline: f32,
     size: f32,
+    orbital: bool,
 ) -> LabelBox<'a> {
-    let half_width = text.chars().count() as f32 * size / 2.0;
+    let units = if orbital {
+        text.chars()
+            .map(|ch| match ch {
+                'M' | 'W' | 'm' | 'w' => 1.0,
+                'a'..='z' | '0'..='9' | '.' | '-' | ' ' => 0.75,
+                _ => 1.0,
+            })
+            .sum::<f32>()
+    } else {
+        text.chars().count() as f32
+    };
+    let half_width = units * size / 2.0;
     let baseline = anchor[1] + baseline;
 
     LabelBox {

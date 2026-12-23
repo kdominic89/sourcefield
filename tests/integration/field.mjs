@@ -57,8 +57,9 @@ async function checkMotion(page, state) {
 
             const visible = state.nodes.filter(node => node.show_in_readme);
             const packages = visible.filter(node => node.kind === 'package');
-            const domains = visible.filter(node => node.kind === 'domain');
-            const projects = visible.filter(node => node.kind === 'project');
+            const full = node => Boolean(node.icon && state.icons?.[node.icon]?.layers);
+            const domains = visible.filter(node => node.kind === 'domain' && !full(node));
+            const projects = visible.filter(node => node.kind === 'project' && !full(node));
             const personalDomains = domains.filter(node => node.scope !== 'organization');
             const personalProjects = projects.filter(project => personalDomains.some(domain => domain.domain === project.domain));
             const expectedRings = domains.length * 2 + projects.length * 2 + packages.length;
@@ -113,6 +114,40 @@ async function checkMotion(page, state) {
     }, state);
 }
 
+/** Measure rendered orbital headings against actual project and hub bounds, including their labels. */
+async function checkHeadingClearance(page, state) {
+    if (state.profile.variant !== 'personal' || !state.nodes.some(node => node.kind === 'domain' && node.icon)) {
+        return { applicable: false };
+    }
+
+    const result = await page.evaluate(state => {
+        const svg = document.querySelector('#profile-view svg');
+        const labels = state.nodes.filter(node => node.kind === 'domain').map(node =>
+            node.scope === 'organization' ? node.label.toUpperCase() : 'PERSONAL PROJECTS');
+        const headings = [...svg.querySelectorAll('text')].filter(element =>
+            !element.closest('[data-node-id]') && labels.includes(element.textContent));
+        const nodes = [...svg.querySelectorAll('[data-node-kind="project"], [data-node-kind="domain"]')]
+            .map(element => element.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
+        const boxes = headings.map(element => element.getBoundingClientRect())
+            .filter(box => box.width > 0 && box.height > 0);
+        const overlaps = boxes.flatMap((heading, index) => nodes.filter(node =>
+            heading.left < node.right && heading.right > node.left &&
+            heading.top < node.bottom && heading.bottom > node.top).map(() => index));
+
+        return { authored: headings.length, rendered: boxes.length, measuredNodes: nodes.length,
+            overlaps, boxes: boxes.map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height })) };
+    }, state);
+
+    // The mobile application intentionally replaces the spatial SVG with semantic navigation.
+    // Hidden SVG bounds are reported as unmeasurable rather than treated as proof of clearance.
+    if (result.rendered > 0) {
+        assert.ok(result.measuredNodes > 0);
+        assert.deepEqual(result.overlaps, [], 'Orbital divider headings must remain clear of visible nodes');
+    }
+
+    return result;
+}
+
 /** Read anchored SVG geometry independently of transient CSS animation transforms. */
 async function geometry(page) {
     return page.evaluate(() => [...document.querySelectorAll(
@@ -141,8 +176,10 @@ async function checkConnections(page, state) {
             return {
                 x: Number(element.dataset.x),
                 y: Number(element.dataset.y),
-                r: Math.max(...[...element.querySelectorAll('[data-node-decoration] circle')]
-                    .map(circle => Number(circle.getAttribute('r')))),
+                r: element.querySelector('[data-full-icon="true"]')
+                    ? state.nodes.find(node => node.id === id).radius / (state.canvas.width / 1800)
+                    : Math.max(...[...element.querySelectorAll('[data-node-decoration] circle')]
+                        .map(circle => Number(circle.getAttribute('r')))),
             };
         }
 
@@ -150,6 +187,8 @@ async function checkConnections(page, state) {
         let minAlignment = 1;
         const seen = new Set();
         const personalAngles = [];
+        let authoredPersonalPorts = 0;
+        let authoredCurves = 0;
 
         for (const path of svg.querySelectorAll('[data-edge-id] path, [data-connection="domain-bridge"] path')) {
             const parent = path.parentElement;
@@ -162,12 +201,29 @@ async function checkConnections(page, state) {
             seen.add(id);
             const source = node(parent.dataset.from);
             const target = node(parent.dataset.to);
+            const authored = state.presentation?.curves?.[parent.dataset.to];
+
+            if (authored) {
+                const numbers = path.getAttribute('d').match(/[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?/g).map(Number);
+                const actual = numbers.slice(2, -2);
+                const expected = authored.flat();
+                const commands = path.getAttribute('d').match(/[MCS]/g).join('');
+
+                if (commands !== (authored.length === 2 ? 'MC' : 'MCS') || actual.length !== expected.length ||
+                    actual.some((value, index) => Math.abs(value - expected[index]) > .00001)) {
+                    throw new Error('Connection does not preserve authored Bezier controls');
+                }
+
+                authoredCurves++;
+            }
+
             const length = path.getTotalLength();
             const start = path.getPointAtLength(0);
             const end = path.getPointAtLength(length);
 
             if (state.nodes.some(node => node.id === parent.dataset.from && node.kind === 'domain' && node.scope !== 'organization')) {
                 personalAngles.push(Math.atan2(start.y - source.y, start.x - source.x) * 180 / Math.PI);
+                if (authored) authoredPersonalPorts++;
             }
 
             maxEndpointError = Math.max(
@@ -200,7 +256,8 @@ async function checkConnections(page, state) {
         const personalGaps = personalAngles.map((angle, index) =>
             (personalAngles[(index + 1) % personalAngles.length] - angle + 360) % 360);
 
-        if (personalGaps.some(gap => Math.abs(gap - 360 / personalAngles.length) > 0.001)) {
+        if (authoredPersonalPorts === 0 &&
+            personalGaps.some(gap => Math.abs(gap - 360 / personalAngles.length) > 0.001)) {
             throw new Error('Uneven private connection spacing');
         }
 
@@ -258,6 +315,7 @@ async function checkConnections(page, state) {
 
         return {
             curveCount: seen.size,
+            authoredCurves,
             personalPortAngles: personalAngles,
             personalPortGaps: personalGaps,
             maxEndpointError,
@@ -464,6 +522,7 @@ export async function runFieldChecks({ browser, base, output }) {
         const state = await stateResponse.json();
         const result = {
             dark: await checkMotion(page, state), connections: await checkConnections(page, state),
+            headingClearance: await checkHeadingClearance(page, state),
             sanitization: await checkProfileSanitization(context, base),
         };
         const before = await geometry(page);
@@ -518,6 +577,8 @@ export async function runFieldChecks({ browser, base, output }) {
 
         result.initialReducedRestoration = await checkMotion(page, state);
         await page.setViewportSize({ width: 390, height: 844 });
+        await paint(page);
+        result.mobileHeadingClearance = await checkHeadingClearance(page, state);
         await page.screenshot({ path: join(output, 'field-mobile.png'), fullPage: true });
 
         result.errors = errors;

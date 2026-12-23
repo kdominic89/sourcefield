@@ -20,6 +20,9 @@ pub type LayoutAssignments = BTreeMap<String, [f32; 2]>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizationManifest {
+    /// Optional complete orbital motif, including its own rings and satellites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Canonical repository count policy and text shared by organization consumers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_caption: Option<crate::RepositoryCaptionConfig>,
@@ -290,6 +293,10 @@ pub fn compose_organizations(
         field_bottom = field_bottom.max(domain_anchor[1] + 160.0);
         assignments.insert(domain_key, domain_anchor);
         config.domains.push(DomainConfig {
+            icon: organization
+                .icon
+                .as_ref()
+                .map(|key| scoped(&organization.id, key)),
             repository_caption: organization.repository_caption.clone(),
             maintainer: organization.maintainer.clone(),
             id: organization.id.clone(),
@@ -649,6 +656,10 @@ fn apply_overrides(
         .cloned()
         .collect::<BTreeSet<_>>();
 
+    for domain in &config.domains {
+        radius_ids.remove(&format!("domain:{}", domain.id));
+    }
+
     for project in &mut config.projects {
         let key = format!("project:{}", project.id);
 
@@ -749,7 +760,7 @@ fn validate_project_collisions(
                 || project.anchor[0] + radius > config.render.width as f32
                 || (project.anchor[0] - domain.anchor[0])
                     .hypot(project.anchor[1] - domain.anchor[1])
-                    < radius + crate::DOMAIN_RADIUS
+                    < radius + config.domain_radius(domain)
             {
                 return Err(ValidationError::InvalidValue(format!(
                     "project bounds or domain collision: {}",
@@ -783,7 +794,7 @@ fn validate_cross_domain_collisions(config: &Config) -> Result<(), ValidationErr
                 domain.id.as_str(),
                 domain.id.as_str(),
                 domain.anchor,
-                crate::DOMAIN_RADIUS,
+                config.domain_radius(domain),
             )
         })
         .chain(config.projects.iter().map(|project| {
@@ -830,14 +841,22 @@ fn validate_manifest_icons(manifest: &OrganizationManifest) -> Result<(), Valida
 
     crate::validate_icon_catalog(&manifest.icons)?;
 
-    for project in &manifest.projects {
-        if let Some(icon) = &project.icon {
-            if !icon.starts_with("builtin:") {
-                crate::validate_local_icon_id(icon)?;
-            }
+    if let Some(key) = &manifest.icon {
+        crate::validate_local_icon_id(key)?;
+        crate::orbital::validate_hub(&manifest.icons, key)?;
+    }
 
-            crate::validate_icon_reference(&manifest.icons, icon)?;
+    let projects = manifest
+        .projects
+        .iter()
+        .filter_map(|project| project.icon.as_deref());
+
+    for icon in projects {
+        if !icon.starts_with("builtin:") {
+            crate::validate_local_icon_id(icon)?;
         }
+
+        crate::validate_icon_reference(&manifest.icons, icon)?;
     }
 
     Ok(())

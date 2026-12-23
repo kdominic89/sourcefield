@@ -18,9 +18,9 @@ pub fn validate_icon_catalog(catalog: &IconCatalog) -> Result<(), ValidationErro
         validate_icon_id(id)?;
         validate_definition(definition)
             .map_err(|error| with_context(error, &format!("icon '{id}'")))?;
-        element_count = element_count.saturating_add(definition.elements.len());
+        element_count = element_count.saturating_add(geometry_cost(definition));
 
-        for element in &definition.elements {
+        for element in definition.primitives() {
             if let IconGeometry::Path { commands } = &element.geometry {
                 command_count = command_count.saturating_add(commands.len());
             }
@@ -69,13 +69,13 @@ pub fn validate_icon_usage<'a>(
         let definition =
             resolve_icon(catalog, reference).ok_or_else(|| invalid("unresolved icon reference"))?;
 
-        element_count = element_count.saturating_add(definition.elements.len());
+        element_count = element_count.saturating_add(geometry_cost(definition));
 
         if element_count > MAX_RENDERED_ICON_ELEMENTS {
             return Err(invalid("selected references exceed 8192 rendered elements"));
         }
 
-        for element in &definition.elements {
+        for element in definition.primitives() {
             if let IconGeometry::Path { commands } = &element.geometry {
                 command_count = command_count.saturating_add(commands.len());
 
@@ -127,23 +127,134 @@ pub(crate) fn validate_icon_id(id: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// Validate one motif independently; built-in tests use the same admission path as custom art.
+/// Count layers and gradient stops too. A tiny repeated shape can otherwise expand a large
+/// gradient table on every use while staying below both primitive and command limits.
+fn geometry_cost(definition: &IconDefinition) -> usize {
+    let count = definition
+        .layers
+        .iter()
+        .fold(definition.elements.len(), |sum, layer| {
+            sum.saturating_add(1).saturating_add(layer.elements.len())
+        });
+
+    definition.gradients.iter().fold(count, |sum, gradient| {
+        sum.saturating_add(1).saturating_add(gradient.stops().len())
+    })
+}
+
+/// Validate one motif independently. Full orbits may include halos beyond the anchor radius.
 fn validate_definition(definition: &IconDefinition) -> Result<(), ValidationError> {
     let radius = definition.radius;
+    let bound = if definition.is_full() {
+        if !definition.elements.is_empty() || !(1.0..=MAX_ORBIT_RADIUS).contains(&radius) {
+            return Err(invalid(
+                "layers require radius 1 through 200 and no inset elements",
+            ));
+        }
 
-    if !positive_bounded(radius, MAX_ICON_RADIUS) {
+        validate_layers(&definition.layers)?;
+        radius * 2.0
+    } else {
+        if !positive_bounded(radius, MAX_ICON_RADIUS) {
+            return Err(invalid(
+                "authored radius must be finite, positive, and at most 64",
+            ));
+        }
+
+        if definition.elements.is_empty() || definition.elements.len() > MAX_ICON_ELEMENTS {
+            return Err(invalid("definition must contain 1 through 64 elements"));
+        }
+
+        radius
+    };
+
+    let gradient_count = definition.gradients.len();
+    if gradient_count > 8 {
+        return Err(invalid("at most eight gradients per icon"));
+    }
+
+    for gradient in &definition.gradients {
+        validate_gradient(gradient)?;
+    }
+
+    let mut referenced = [false; 8];
+    for (index, element) in definition.primitives().enumerate() {
+        validate_element(element, bound)
+            .map_err(|error| with_context(error, &format!("element {index}")))?;
+
+        for paint in [element.fill, element.stroke] {
+            if let IconPaint::Gradient { gradient } = paint {
+                if usize::from(gradient) >= gradient_count {
+                    return Err(invalid("missing gradient reference"));
+                }
+
+                referenced[usize::from(gradient)] = true;
+            }
+        }
+    }
+
+    if referenced[..gradient_count].contains(&false) {
+        return Err(invalid("unreferenced gradient"));
+    }
+
+    Ok(())
+}
+
+/// Require finite unit coordinates, monotonic offsets and a nondegenerate gradient axis.
+fn validate_gradient(gradient: &IconGradient) -> Result<(), ValidationError> {
+    if let IconGradient::Linear { start, end, .. } = gradient
+        && (start == end
+            || !start
+                .iter()
+                .chain(end)
+                .all(|value| (0.0..=1.0).contains(value)))
+    {
+        return Err(invalid("invalid gradient axis"));
+    }
+
+    let stops = gradient.stops();
+
+    if !(2..=16).contains(&stops.len())
+        || stops
+            .iter()
+            .any(|s| !(0.0..=1.0).contains(&s.offset) || !(0.0..=1.0).contains(&s.opacity))
+        || stops.windows(2).any(|pair| pair[0].offset > pair[1].offset)
+    {
         return Err(invalid(
-            "authored radius must be finite, positive, and at most 64",
+            "require 2 through 16 ordered gradient stops in the unit interval",
         ));
     }
 
-    if definition.elements.is_empty() || definition.elements.len() > MAX_ICON_ELEMENTS {
-        return Err(invalid("definition must contain 1 through 64 elements"));
+    Ok(())
+}
+
+/// Bound animated groups and their contents separately to avoid per-frame amplification.
+fn validate_layers(layers: &[IconLayer]) -> Result<(), ValidationError> {
+    if layers.len() > MAX_ICON_LAYERS {
+        return Err(invalid("too many layers"));
     }
 
-    for (index, element) in definition.elements.iter().enumerate() {
-        validate_element(element, radius)
-            .map_err(|error| with_context(error, &format!("element {index}")))?;
+    let mut count = 0_usize;
+
+    for layer in layers {
+        count = count.saturating_add(layer.elements.len());
+
+        if layer.elements.is_empty()
+            || count > MAX_LAYER_ELEMENTS
+            || !(0.0..=1.0).contains(&layer.opacity)
+        {
+            return Err(invalid(
+                "empty layer, excessive elements, or invalid opacity",
+            ));
+        }
+
+        if let Some(motion) = layer.motion
+            && (!(1.0..=300.0).contains(&motion.seconds)
+                || !(-300.0..=0.0).contains(&motion.delay)
+                || (motion.reverse && motion.kind != LayerEffect::Orbit))
+        {
+            return Err(invalid("invalid layer timing or direction"));
+        }
     }
 
     Ok(())
@@ -152,11 +263,24 @@ fn validate_definition(definition: &IconDefinition) -> Result<(), ValidationErro
 /// Keep element-specific errors scoped to their position in the authored definition.
 fn validate_element(element: &IconElement, radius: f32) -> Result<(), ValidationError> {
     if !positive_bounded(element.stroke_width, 8.0)
-        || !element.opacity.is_finite()
         || !(0.0..=1.0).contains(&element.opacity)
+        || !(0.0..=1.0).contains(&element.fill_opacity)
+        || !(0.0..=1.0).contains(&element.stroke_opacity)
         || matches!(element.motion, Some(IconMotion::Signal { phase: 3.. }))
     {
         return Err(invalid("element width, opacity, or signal phase"));
+    }
+
+    if element.dash.len() > 8
+        || !element.dash.len().is_multiple_of(2)
+        || element
+            .dash
+            .iter()
+            .any(|value| !(0.1..=radius * 2.0).contains(value))
+    {
+        return Err(invalid(
+            "dash pattern requires up to four bounded stroke-gap pairs",
+        ));
     }
 
     validate_geometry(&element.geometry, radius)

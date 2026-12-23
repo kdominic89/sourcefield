@@ -82,3 +82,32 @@ test('external CSS preserves icon signal timing and reduced-motion and pause rul
     assert.match(reduced, /#profile-view \.icon-signal\s*\{\s*animation: none !important;/);
     assert.match(stylesheet, /\.motion-paused \*[^}]+animation-play-state: paused !important;/);
 });
+
+for (const name of ['icon-orbit', 'icon-signal-wave', 'icon-pulse', 'icon-spark', 'icon-weight', 'icon-drift']) {
+    test(`full icon ${name} retains authored numeric duration and delay`, async () => {
+        const timings = [];
+        const animation = {
+            animationName: name,
+            effect: {
+                target: { dataset: { iconSeconds: '58', iconDelay: '-0.65' } },
+                updateTiming: timing => timings.push({ ...timing }),
+            },
+        };
+
+        await configure([animation]);
+
+        assert.deepEqual(timings, [{ duration: 58000, delay: -650 }]);
+    });
+}
+
+for (const [seconds, delay] of [['0', '0'], ['301', '0'], ['58', '-301'], ['58', '1'],
+    ['Infinity', '0'], ['url(example)', '0'], ['58', ''], [undefined, '0']]) {
+    test(`full icon timing rejects malformed duration=${seconds} delay=${delay}`, async () => {
+        const animation = {
+            animationName: 'icon-orbit',
+            effect: { target: { dataset: { iconSeconds: seconds, iconDelay: delay } }, updateTiming() {} },
+        };
+
+        await assert.rejects(() => configure([animation]), /Invalid icon animation timing/);
+    });
+}

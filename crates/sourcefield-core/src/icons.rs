@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 use crate::ValidationError;
 
 mod builtins;
+mod layers;
 mod validation;
 
 #[cfg(test)]
 mod tests;
 
 pub use builtins::builtin_icon;
+pub use layers::*;
 pub(crate) use validation::validate_icon_id;
 pub use validation::{
     validate_icon_catalog, validate_icon_reference, validate_icon_usage, validate_local_icon_id,
@@ -38,14 +40,38 @@ pub const MAX_ICON_RADIUS: f32 = 64.0;
 /// Deterministically ordered definitions shared by project and state icon references.
 pub type IconCatalog = BTreeMap<String, IconDefinition>;
 
-/// A flat, bounded vector motif centered at the origin of its authored coordinate system.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A bounded vector motif centered on its authored origin.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IconDefinition {
-    /// Authored radius; rendering may shrink this coordinate system but never enlarge it.
+    /// Radius of the primary orbit or inset disk in local coordinates.
     pub radius: f32,
-    /// Ordered shapes; later elements paint over earlier elements.
+    /// Optional custom accent for artwork and matching captions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<IconColor>,
+    /// Local paint resources addressed by zero-based index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gradients: Vec<IconGradient>,
+    /// Inset artwork inside the renderer's standard rings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<IconElement>,
+    /// Complete artwork, including the orbit. Mutually exclusive with inset elements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<IconLayer>,
+}
+
+impl IconDefinition {
+    /// Whether this definition replaces the full decoration including all rings.
+    pub fn is_full(&self) -> bool {
+        !self.layers.is_empty()
+    }
+
+    /// Traverse all primitives once for aggregate validation across either representation.
+    fn primitives(&self) -> impl Iterator<Item = &IconElement> {
+        self.elements
+            .iter()
+            .chain(self.layers.iter().flat_map(|layer| &layer.elements))
+    }
 }
 
 /// One vector primitive with semantic, renderer-owned paint and motion.
@@ -66,6 +92,18 @@ pub struct IconElement {
     /// Element opacity in the inclusive range zero through one.
     #[serde(default = "full_opacity")]
     pub opacity: f32,
+    /// Optional alternating lengths of painted strokes and gaps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dash: Vec<f32>,
+    /// Apply the renderer's bounded glow filter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub glow: bool,
+    /// Independent fill transparency before compositing the element.
+    #[serde(default = "full_opacity", skip_serializing_if = "is_opaque")]
+    pub fill_opacity: f32,
+    /// Independent stroke transparency before compositing the element.
+    #[serde(default = "full_opacity", skip_serializing_if = "is_opaque")]
+    pub stroke_opacity: f32,
     /// Outline endpoint shape; defaults to round.
     #[serde(default)]
     pub line_cap: IconLineCap,
@@ -86,6 +124,10 @@ impl IconElement {
             stroke: IconPaint::Accent,
             stroke_width: default_stroke_width(),
             opacity: full_opacity(),
+            dash: Vec::new(),
+            glow: false,
+            fill_opacity: full_opacity(),
+            stroke_opacity: full_opacity(),
             line_cap: IconLineCap::Round,
             line_join: IconLineJoin::Round,
             motion: None,
@@ -185,9 +227,9 @@ pub enum IconPathCommand {
     Close {},
 }
 
-/// Semantic paint resolved by the renderer's theme; arbitrary colors and URLs are unsupported.
+/// Theme-aware fill or stroke. Resource references cannot escape the current definition.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum IconPaint {
     /// No paint.
     #[default]
@@ -206,6 +248,15 @@ pub enum IconPaint {
     Amber,
     /// The theme's blue accent.
     Blue,
+    /// A pair of validated six-digit RGB colors.
+    #[serde(untagged)]
+    Theme(IconColor),
+    /// A local gradient resource, never an authored SVG URL.
+    #[serde(untagged)]
+    Gradient {
+        /// Zero-based index into the containing icon's gradients.
+        gradient: u8,
+    },
 }
 
 /// Allowed stroke endpoint treatment.
@@ -269,4 +320,9 @@ fn default_stroke_width() -> f32 {
 /// Unanimated elements are fully visible unless explicitly faded.
 fn full_opacity() -> f32 {
     1.0
+}
+
+/// Keep optional paint defaults out of serialized legacy configurations and semantic hashes.
+fn is_opaque(value: &f32) -> bool {
+    *value == 1.0
 }

@@ -75,6 +75,7 @@ fn sourcefield() -> IconDefinition {
     IconDefinition {
         radius: 31.0,
         elements,
+        ..IconDefinition::default()
     }
 }
 
@@ -164,6 +165,7 @@ fn database_safe() -> IconDefinition {
     IconDefinition {
         radius: 35.0,
         elements,
+        ..IconDefinition::default()
     }
 }
 

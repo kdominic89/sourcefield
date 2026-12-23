@@ -8,6 +8,7 @@ fn circle() -> IconDefinition {
             center: [0.0, 0.0],
             radius: 4.0,
         })],
+        ..IconDefinition::default()
     }
 }
 
@@ -431,6 +432,7 @@ fn icon_path_bounds_cover_every_coordinate_and_arc_dimension() {
                 elements: vec![IconElement::new(IconGeometry::Path {
                     commands: vec![IconPathCommand::Move { to: [0.0, 0.0] }, command],
                 })],
+                ..IconDefinition::default()
             };
 
             validate_icon_catalog(&catalog(definition))
@@ -463,6 +465,7 @@ fn icon_path_structure_requires_nonempty_contours() {
             let definition = IconDefinition {
                 radius: 16.0,
                 elements: vec![IconElement::new(IconGeometry::Path { commands })],
+                ..IconDefinition::default()
             };
 
             validate_icon_catalog(&catalog(definition))
@@ -535,16 +538,19 @@ fn icon_definition_and_path_counts_enforce_exact_budgets() {
     let path = IconDefinition {
         radius: 16.0,
         elements: vec![line_path(MAX_ICON_PATH_COMMANDS)],
+        ..IconDefinition::default()
     };
 
     let excessive_path = IconDefinition {
         radius: 16.0,
         elements: vec![line_path(MAX_ICON_PATH_COMMANDS + 1)],
+        ..IconDefinition::default()
     };
 
     let empty = IconDefinition {
         radius: 16.0,
         elements: vec![],
+        ..IconDefinition::default()
     };
 
     let at_limit = (0..MAX_ICON_DEFINITIONS)
@@ -595,6 +601,7 @@ fn icon_composed_catalog_aggregate_command_budget_is_enforced() {
             line_path(MAX_ICON_PATH_COMMANDS);
             MAX_CATALOG_ICON_PATH_COMMANDS / MAX_ICON_PATH_COMMANDS
         ],
+        ..IconDefinition::default()
     };
 
     let at_limit = catalog(definition);
@@ -604,6 +611,7 @@ fn icon_composed_catalog_aggregate_command_budget_is_enforced() {
         IconDefinition {
             radius: 16.0,
             elements: vec![line_path(2)],
+            ..IconDefinition::default()
         },
     );
 
@@ -933,6 +941,7 @@ size = [16, 16]
             size: [16.0, 16.0],
             corner_radius: 0.0,
         })],
+        ..IconDefinition::default()
     };
 
     let decoded: IconDefinition = toml::from_str(input).unwrap();
@@ -1001,6 +1010,7 @@ fn icon_usage_rejects_repeated_large_paths_before_svg_expansion() {
     let definition = IconDefinition {
         radius: 16.0,
         elements: vec![line_path(MAX_ICON_PATH_COMMANDS); MAX_ICON_ELEMENTS],
+        ..IconDefinition::default()
     };
 
     let definitions = catalog(definition);
@@ -1088,4 +1098,251 @@ fn namespace_length_does_not_relax_the_local_icon_length_limit() {
             .to_string()
             .contains("local identifier")
     );
+}
+
+#[test]
+fn orbital_icon_keeps_typed_theme_paint_and_layer_timing_on_round_trip() {
+    // Arrange
+    let input = r##"
+radius = 98
+accent = { dark = "#79cfff", light = "#17628e" }
+[[gradients]]
+kind = "linear"
+start = [0, 0]
+end = [1, 1]
+stops = [
+  { offset = 0, color = { dark = "#ffbc7a", light = "#92500b" } },
+  { offset = 1, color = { dark = "#79cfff", light = "#17628e" } },
+]
+[[layers]]
+motion = { kind = "orbit", seconds = 58, reverse = true }
+[[layers.elements]]
+geometry = { shape = "circle", center = [0, 0], radius = 98 }
+stroke = { gradient = 0 }
+dash = [2, 10]
+[[layers]]
+motion = { kind = "signal", seconds = 3.6, delay = -0.65 }
+[[layers.elements]]
+geometry = { shape = "circle", center = [0, -98], radius = 4 }
+fill = { dark = "#fffaaa", light = "#aaccee" }
+"##;
+
+    // Act
+    let icon: IconDefinition = toml::from_str(input).unwrap();
+    let encoded = toml::to_string(&icon).unwrap();
+    let round_trip: IconDefinition = toml::from_str(&encoded).unwrap();
+    let result = validate_icon_catalog(&catalog(round_trip.clone()));
+
+    // Assert
+    assert_eq!(round_trip, icon);
+    assert!(result.is_ok());
+}
+
+/// Supply one layer without relying on the renderer's choice of preset colors.
+fn orbital() -> IconDefinition {
+    let layer = IconLayer {
+        elements: circle().elements,
+        motion: Some(LayerMotion {
+            kind: LayerEffect::Orbit,
+            seconds: 58.0,
+            reverse: true,
+            delay: -1.0,
+        }),
+        opacity: 1.0,
+    };
+
+    IconDefinition {
+        radius: 32.0,
+        layers: vec![layer],
+        ..IconDefinition::default()
+    }
+}
+
+#[test]
+fn orbital_timing_and_paint_do_not_accept_free_form_tokens() {
+    // Arrange
+    let invalid = [
+        serde_json::json!({"dark":"url(#pattern)", "light":"#aabbcc"}),
+        serde_json::json!({"dark":"#aabBc1", "light":"#0abcde", "style":"external"}),
+        serde_json::json!({"dark":"#ffffff", "light":"#fffffg"}),
+        serde_json::json!({"dark":"#fff", "light":"#ffffff"}),
+        serde_json::json!({"gradient":0,"href":"resource"}),
+        serde_json::json!({"gradient":-1}),
+    ];
+
+    // Act
+    let results = invalid.map(serde_json::from_value::<IconPaint>);
+
+    // Assert
+    assert!(results.iter().all(Result::is_err));
+}
+
+#[test]
+fn orbital_layer_rejects_unknown_shapes_and_nested_motion() {
+    // Arrange
+    let invalid = [
+        serde_json::json!({"elements":[], "layers":[]}),
+        serde_json::json!({"elements":[], "motion":{"kind":"orbit", "seconds":2, "css":"url()"}}),
+        serde_json::json!({"elements":[], "motion":{"kind":"animate", "seconds":2}}),
+    ];
+
+    // Act
+    let results = invalid.map(serde_json::from_value::<IconLayer>);
+
+    // Assert
+    assert!(results.iter().all(Result::is_err));
+}
+
+#[test]
+fn orbital_layer_limits_reject_bad_timing_dashes_opacity_and_ambiguous_data() {
+    // Arrange
+    let mutations: &[fn(&mut IconDefinition)] = &[
+        |icon| icon.elements = circle().elements,
+        |icon| icon.radius = f32::INFINITY,
+        |icon| icon.radius = 0.0001,
+        |icon| icon.radius = MAX_ORBIT_RADIUS + 1.0,
+        |icon| icon.layers[0].elements.clear(),
+        |icon| icon.layers = vec![icon.layers[0].clone(); MAX_ICON_LAYERS + 1],
+        |icon| icon.layers[0].elements = vec![line_path(2); MAX_LAYER_ELEMENTS + 1],
+        |icon| icon.layers[0].motion.as_mut().unwrap().seconds = f32::NAN,
+        |icon| icon.layers[0].motion.as_mut().unwrap().seconds = 0.0,
+        |icon| icon.layers[0].motion.as_mut().unwrap().seconds = 301.0,
+        |icon| icon.layers[0].motion.as_mut().unwrap().delay = 0.1,
+        |icon| icon.layers[0].motion.as_mut().unwrap().delay = -301.0,
+        |icon| icon.layers[0].motion.as_mut().unwrap().kind = LayerEffect::Drift,
+        |icon| icon.layers[0].opacity = f32::NAN,
+        |icon| icon.layers[0].elements[0].dash = vec![1.0],
+        |icon| icon.layers[0].elements[0].dash = vec![1.0; 10],
+        |icon| icon.layers[0].elements[0].dash = vec![0.0, 1.0],
+        |icon| icon.layers[0].elements[0].dash = vec![1.0, f32::INFINITY],
+        |icon| icon.layers[0].elements[0].stroke_opacity = 1.1,
+        |icon| icon.layers[0].elements[0].fill_opacity = -0.1,
+        |icon| icon.layers[0].elements[0].fill = IconPaint::Gradient { gradient: 0 },
+    ];
+    let inputs = mutations
+        .iter()
+        .map(|mutate| {
+            let mut icon = orbital();
+            mutate(&mut icon);
+            catalog(icon)
+        })
+        .collect::<Vec<_>>();
+
+    // Act
+    let rejected = inputs
+        .iter()
+        .all(|input| validate_icon_catalog(input).is_err());
+
+    // Assert
+    assert!(rejected);
+}
+
+#[test]
+fn orbital_gradients_reject_missing_resources_nonfinite_unordered_and_unused_stops() {
+    // Arrange
+    let color: IconColor = serde_json::from_value(serde_json::json!({
+        "dark": "#55AAee", "light": "#232F9A"
+    }))
+    .unwrap();
+
+    let stop = IconStop {
+        color,
+        offset: 0.0,
+        opacity: 1.0,
+    };
+    let gradients = [
+        IconGradient::Linear {
+            start: [0.0, 0.0],
+            end: [0.0, 0.0],
+            stops: vec![stop; 2],
+        },
+        IconGradient::Linear {
+            start: [0.0, 0.0],
+            end: [2.0, 1.0],
+            stops: vec![stop; 2],
+        },
+        IconGradient::Radial { stops: vec![stop] },
+        IconGradient::Radial {
+            stops: vec![stop; 17],
+        },
+        IconGradient::Radial {
+            stops: vec![
+                stop,
+                IconStop {
+                    offset: f32::NAN,
+                    ..stop
+                },
+            ],
+        },
+        IconGradient::Radial {
+            stops: vec![
+                IconStop {
+                    offset: 0.5,
+                    ..stop
+                },
+                stop,
+            ],
+        },
+        IconGradient::Radial {
+            stops: vec![
+                stop,
+                IconStop {
+                    opacity: -0.1,
+                    ..stop
+                },
+            ],
+        },
+    ];
+
+    let mut invalid = gradients
+        .map(|gradient| {
+            let mut icon = orbital();
+            icon.gradients.push(gradient);
+            icon.layers[0].elements[0].fill = IconPaint::Gradient { gradient: 0 };
+            catalog(icon)
+        })
+        .to_vec();
+    let mut unused = orbital();
+    unused.gradients.push(IconGradient::Radial {
+        stops: vec![stop; 2],
+    });
+    invalid.push(catalog(unused));
+
+    // Act
+    let rejected = invalid
+        .iter()
+        .all(|input| validate_icon_catalog(input).is_err());
+
+    // Assert
+    assert!(rejected);
+}
+
+#[test]
+fn orbital_usage_counts_each_layer_and_gradient_stop_on_every_reference() {
+    // Arrange
+    let mut icon = orbital();
+    let color = serde_json::from_value(serde_json::json!({
+        "dark":"#111111", "light":"#AAAAAA"
+    }))
+    .unwrap();
+
+    let stop = IconStop {
+        color,
+        opacity: 1.0,
+        offset: 0.0,
+    };
+    icon.gradients.push(IconGradient::Radial {
+        stops: vec![stop; 5],
+    });
+    icon.layers[0].elements[0].fill = IconPaint::Gradient { gradient: 0 };
+    let icons = catalog(icon);
+    let at_limit = MAX_RENDERED_ICON_ELEMENTS / 8;
+
+    // Act
+    let valid = validate_icon_usage(&icons, std::iter::repeat_n("beacon", at_limit));
+    let over = validate_icon_usage(&icons, std::iter::repeat_n("beacon", at_limit + 1));
+
+    // Assert
+    assert!(valid.is_ok());
+    assert!(over.unwrap_err().to_string().contains("rendered elements"));
 }

@@ -1060,3 +1060,13 @@ for (const [offset, expected] of [[0, 'near'], [13, 'near'], [14, undefined]]) {
         assert.equal(hit?.id, expected);
     });
 }
+
+test('canvas node radius is consumed while legacy nodes retain their kind default', async () => {
+    const harness = await browserHarness();
+
+    const full = harness.evaluate("nodeSize({kind:'domain',radius:64})");
+    const legacy = harness.evaluate("nodeSize({kind:'project'})");
+
+    assert.equal(full, 64);
+    assert.equal(legacy, 25);
+});

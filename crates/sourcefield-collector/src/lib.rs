@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod diagnostics;
+mod release_policy;
+mod releases;
 pub use diagnostics::CollectorWarning;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,6 +122,20 @@ impl Collector {
         &self,
         config: &Config,
         private_counts: bool,
+    ) -> Result<Snapshot, CollectorError> {
+        self.collect_with_policy_cache(config, private_counts, None)
+            .await
+    }
+
+    /// Collect fresh observations, optionally using dated policy targets on GitHub failure.
+    ///
+    /// The cache only selects which majors to inspect. Registry versions and credentials
+    /// remain independent. Pass no cache for a strict refresh.
+    pub async fn collect_with_policy_cache(
+        &self,
+        config: &Config,
+        private_counts: bool,
+        policy_cache: Option<&Snapshot>,
     ) -> Result<Snapshot, CollectorError> {
         let mut snapshot = Snapshot {
             mode: SnapshotMode::Live,
@@ -245,6 +261,14 @@ impl Collector {
 
                 Err(_) => record(&mut snapshot, "github:private-count", false),
             }
+        }
+
+        self.collect_release_lines(config, &mut snapshot).await;
+
+        // NuGet's search head can be a prerelease or a different major. Select all
+        // maintained majors while each verified page is still available.
+        if let Some(cache) = policy_cache {
+            sourcefield_core::restore_release_policies(config, &mut snapshot, cache);
         }
 
         let packages = self.collect_registry(config, &mut snapshot).await;
@@ -412,7 +436,12 @@ impl Collector {
         };
 
         let packages = self
-            .collect_packages(config, &mut snapshot.warnings, &endpoint)
+            .collect_packages(
+                config,
+                &mut snapshot.warnings,
+                &endpoint,
+                &mut snapshot.release_lines,
+            )
             .await;
 
         let mut packages = packages
@@ -422,7 +451,7 @@ impl Collector {
 
         for owner in owners {
             match self
-                .discover_packages(config, &owner, Some(&endpoint))
+                .discover_packages(config, &owner, Some(&endpoint), &mut snapshot.release_lines)
                 .await
             {
                 Ok(inventory) => {
@@ -446,7 +475,9 @@ impl Collector {
         config: &Config,
         warnings: &mut Vec<String>,
         endpoint: &str,
+        lines: &mut sourcefield_core::ReleaseLines,
     ) -> Vec<PackageSnapshot> {
+        let mut versions = releases::VerifiedVersions::default();
         let mut seen = BTreeSet::new();
         let mut packages = Vec::new();
 
@@ -454,10 +485,13 @@ impl Collector {
         let configured = config.publications.iter().flat_map(|group| {
             let owner = sourcefield_core::publication_owner(config, group);
 
-            group.packages.iter().map(move |package| (package, owner))
+            group
+                .packages
+                .iter()
+                .map(move |package| (package, owner, group))
         });
 
-        for (package, expected_owner) in configured {
+        for (package, expected_owner, group) in configured {
             if !seen.insert(package.id.to_ascii_lowercase()) {
                 continue;
             }
@@ -469,14 +503,19 @@ impl Collector {
                 ("take", "1".to_string()),
             ]);
 
+            let history = !lines.is_empty()
+                && sourcefield_core::release_repository(config, group)
+                    .is_some_and(|repository| lines.contains_key(repository));
+
             match send_read_request(request).await {
-                Ok(response) => match decode::<NugetSearchResponse>(response).await {
+                Ok(response) => match decode_search(response, history).await {
                     Ok(result) => {
                         if let Some(found) = result.data.into_iter().find(|value| {
                             value.id.eq_ignore_ascii_case(&package.id)
                                 && !value.version.is_empty()
                                 && expected_owner.is_none_or(|owner| value.owners.contains(owner))
                         }) {
+                            versions.observe(config, group, &found, lines);
                             packages.push(PackageSnapshot {
                                 id: package.id.clone(),
                                 owner: expected_owner.map(str::to_owned),
@@ -508,6 +547,7 @@ impl Collector {
             }
         }
 
+        versions.commit(lines);
         packages.sort_by(|left, right| left.id.cmp(&right.id));
         packages
     }
@@ -519,7 +559,10 @@ impl Collector {
         config: &Config,
         owner: &str,
         endpoint: Option<&str>,
+        lines: &mut sourcefield_core::ReleaseLines,
     ) -> Result<Vec<PackageSnapshot>, CollectorError> {
+        let mut versions = releases::VerifiedVersions::default();
+
         // Reuse one discovery result for the whole collection, while focused probes can resolve their own.
         let discovered;
         let endpoint = if let Some(endpoint) = endpoint {
@@ -543,7 +586,7 @@ impl Collector {
             ]);
             let response = send_read_request(request).await?;
 
-            let result: NugetSearchResponse = decode(response).await?;
+            let result = decode_search(response, !lines.is_empty()).await?;
             let total = result
                 .total_hits
                 .ok_or_else(|| CollectorError::Response("NuGet totalHits missing".into()))?;
@@ -568,31 +611,29 @@ impl Collector {
                     ));
                 }
 
-                if package.owners.contains(owner)
-                    && !sourcefield_core::valid_package_id(&package.id)
-                {
-                    return Err(CollectorError::Response("invalid NuGet package ID".into()));
-                }
-
-                if !package.owners.contains(owner)
-                    || !config.publications.iter().any(|group| {
-                        sourcefield_core::publication_owner(config, group)
-                            .is_some_and(|expected| expected.eq_ignore_ascii_case(owner))
-                            && sourcefield_core::package_matches(group, &package.id)
-                    })
-                {
+                if !package.owners.contains(owner) {
                     continue;
                 }
 
-                if !sourcefield_core::valid_package_id(&package.id)
-                    || package.version.is_empty()
-                    || package.total_downloads.is_none()
-                {
+                if !sourcefield_core::valid_package_id(&package.id) {
+                    return Err(CollectorError::Response("invalid NuGet package ID".into()));
+                }
+
+                let Some(group) = config.publications.iter().find(|group| {
+                    sourcefield_core::publication_owner(config, group)
+                        .is_some_and(|expected| expected.eq_ignore_ascii_case(owner))
+                        && sourcefield_core::package_matches(group, &package.id)
+                }) else {
+                    continue;
+                };
+
+                if package.version.is_empty() || package.total_downloads.is_none() {
                     return Err(CollectorError::Response(
                         "invalid NuGet package metadata".into(),
                     ));
                 }
 
+                versions.observe(config, group, &package, lines);
                 packages.push(PackageSnapshot {
                     url: Some(format!("https://www.nuget.org/packages/{}/", package.id)),
                     id: package.id,
@@ -608,6 +649,8 @@ impl Collector {
                 break;
             }
         }
+
+        versions.commit(lines);
 
         Ok(packages)
     }
@@ -1076,21 +1119,58 @@ impl From<GithubRepository> for RepositorySnapshot {
 }
 
 #[derive(Debug, Deserialize)]
-struct NugetSearchResponse {
+struct NugetSearchResponse<History = Vec<NugetVersion>> {
     #[serde(default, rename = "totalHits")]
     total_hits: Option<usize>,
     #[serde(default)]
-    data: Vec<NugetPackage>,
+    data: Vec<NugetPackage<History>>,
 }
 
 #[derive(Debug, Deserialize)]
-struct NugetPackage {
+struct NugetPackage<History = Vec<NugetVersion>> {
     #[serde(default)]
     owners: NugetOwners,
     id: String,
     version: String,
+    #[serde(default)]
+    versions: History,
     #[serde(default, rename = "totalDownloads")]
     total_downloads: Option<u64>,
+}
+
+/// Search returns version entries inline. Their URLs and download metadata are unnecessary.
+#[derive(Debug, Deserialize)]
+struct NugetVersion {
+    version: String,
+}
+
+/// Keep the original search contract when no policy needs version history. Ignoring the
+/// field avoids allocating every historical version and tolerates unrelated wire changes.
+async fn decode_search(
+    response: reqwest::Response,
+    history: bool,
+) -> Result<NugetSearchResponse, CollectorError> {
+    if history {
+        return decode(response).await;
+    }
+
+    let result: NugetSearchResponse<serde::de::IgnoredAny> = decode(response).await?;
+    let data = result
+        .data
+        .into_iter()
+        .map(|package| NugetPackage {
+            owners: package.owners,
+            id: package.id,
+            version: package.version,
+            versions: Vec::new(),
+            total_downloads: package.total_downloads,
+        })
+        .collect();
+
+    Ok(NugetSearchResponse {
+        total_hits: result.total_hits,
+        data,
+    })
 }
 
 /// NuGet exposes owner names as either a string or an array.
@@ -1114,8 +1194,19 @@ impl NugetOwners {
 }
 
 async fn decode<T: for<'de> Deserialize<'de>>(
-    mut response: reqwest::Response,
+    response: reqwest::Response,
 ) -> Result<T, CollectorError> {
+    let bytes = bounded_body(response, MAX_RESPONSE_BYTES).await?;
+
+    serde_json::from_slice(&bytes)
+        .map_err(|_| CollectorError::Response("invalid response JSON".into()))
+}
+
+/// Enforce the caller's document budget for declared lengths and chunked responses alike.
+async fn bounded_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, CollectorError> {
     let status = response.status();
     if !status.is_success() {
         return Err(CollectorError::Http { status });
@@ -1123,7 +1214,7 @@ async fn decode<T: for<'de> Deserialize<'de>>(
 
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+        .is_some_and(|length| length > limit as u64)
     {
         return Err(CollectorError::Response(
             "response exceeds size limit".into(),
@@ -1134,7 +1225,7 @@ async fn decode<T: for<'de> Deserialize<'de>>(
     let mut bytes = Vec::new();
 
     while let Some(chunk) = response.chunk().await? {
-        if chunk.len() > MAX_RESPONSE_BYTES.saturating_sub(bytes.len()) {
+        if chunk.len() > limit.saturating_sub(bytes.len()) {
             return Err(CollectorError::Response(
                 "response exceeds size limit".into(),
             ));
@@ -1143,8 +1234,7 @@ async fn decode<T: for<'de> Deserialize<'de>>(
         bytes.extend_from_slice(&chunk);
     }
 
-    serde_json::from_slice(&bytes)
-        .map_err(|_| CollectorError::Response("invalid response JSON".into()))
+    Ok(bytes)
 }
 
 fn contribution_level(value: &str) -> u8 {
@@ -1181,6 +1271,8 @@ fn record(snapshot: &mut Snapshot, source: &str, complete: bool) {
 
 #[cfg(test)]
 mod tests {
+    mod releases;
+
     use super::*;
     use std::{
         io::{Read, Write},
@@ -1771,7 +1863,7 @@ mod tests {
             .discovery_prefixes = vec!["Example.Migrations".into()];
 
         let packages = collector
-            .discover_packages(&config, "example-labs", None)
+            .discover_packages(&config, "example-labs", None, &mut BTreeMap::new())
             .await
             .unwrap();
 
@@ -1801,7 +1893,7 @@ mod tests {
         collector.nuget_api = endpoint;
 
         let result = collector
-            .discover_packages(&config(), "example-labs", None)
+            .discover_packages(&config(), "example-labs", None, &mut BTreeMap::new())
             .await;
 
         worker.join().unwrap();
@@ -1855,7 +1947,7 @@ mod tests {
             .discovery_prefixes = vec!["Example.Migrations".into()];
 
         let result = collector
-            .discover_packages(&config, "example-labs", None)
+            .discover_packages(&config, "example-labs", None, &mut BTreeMap::new())
             .await;
 
         worker.join().unwrap();
@@ -1985,7 +2077,7 @@ mod tests {
         let config = full_config();
 
         let result = collector
-            .discover_packages(&config, "second-labs", None)
+            .discover_packages(&config, "second-labs", None, &mut BTreeMap::new())
             .await
             .unwrap();
 
@@ -2007,7 +2099,7 @@ mod tests {
         config.publications[0].owner = Some("second-labs".into());
 
         let result = collector
-            .discover_packages(&config, "second-labs", None)
+            .discover_packages(&config, "second-labs", None, &mut BTreeMap::new())
             .await
             .unwrap();
 
@@ -2043,7 +2135,7 @@ mod tests {
         let mut warnings = Vec::new();
 
         let packages = collector
-            .collect_packages(&config, &mut warnings, &endpoint)
+            .collect_packages(&config, &mut warnings, &endpoint, &mut BTreeMap::new())
             .await;
 
         worker.join().unwrap();
@@ -2063,7 +2155,12 @@ mod tests {
         let mut warnings = Vec::new();
 
         let result = collector
-            .collect_packages(&full_config(), &mut warnings, &endpoint)
+            .collect_packages(
+                &full_config(),
+                &mut warnings,
+                &endpoint,
+                &mut BTreeMap::new(),
+            )
             .await;
 
         worker.join().unwrap();

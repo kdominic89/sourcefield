@@ -419,6 +419,8 @@ fn validate_configuration(
 
     let mut packages = BTreeSet::new();
     let mut discovery_roots = Vec::<&str>::new();
+    let mut policies = BTreeSet::new();
+
     for publication in &config.publications {
         if publication.registry != "nuget" {
             return Err(ValidationError::InvalidValue(
@@ -491,6 +493,21 @@ fn validate_configuration(
         }
 
         if let Some(family) = &publication.family_info {
+            if family.release_policy {
+                let repository = crate::release_repository(config, publication).ok_or_else(|| {
+                    ValidationError::InvalidValue(format!(
+                        "{} requires a visible public project and NuGet owner for release lines",
+                        publication.id
+                    ))
+                })?;
+
+                if !policies.insert(repository.to_ascii_lowercase()) {
+                    return Err(ValidationError::InvalidValue(
+                        "only one release policy per repository is supported".into(),
+                    ));
+                }
+            }
+
             for plan in &family.planned {
                 insert(&mut packages, &plan.id.to_ascii_lowercase())?;
                 if crate::publication_owner(config, publication).is_none()
@@ -754,7 +771,7 @@ fn validate_github_handle(value: &str) -> Result<(), ValidationError> {
 }
 
 /// Validate the owner/repository shorthand before constructing its public URL.
-fn repository_name(value: &str) -> Result<(), ValidationError> {
+pub fn repository_name(value: &str) -> Result<(), ValidationError> {
     let Some((owner, name)) = value.split_once('/') else {
         return Err(ValidationError::InvalidValue("repository name".into()));
     };
@@ -886,7 +903,7 @@ fn insert(ids: &mut BTreeSet<String>, id: &str) -> Result<(), ValidationError> {
 
 /// Bind authored NuGet links to the unversioned canonical page of the declared package.
 /// Registry API, query, fragment, and alternate-host URLs are not publication destinations.
-fn package_link(id: &str, url: &str) -> Result<(), ValidationError> {
+pub fn package_link(id: &str, url: &str) -> Result<(), ValidationError> {
     if !crate::valid_package_id(id) {
         return Err(ValidationError::InvalidValue(
             "NuGet package identifier".into(),

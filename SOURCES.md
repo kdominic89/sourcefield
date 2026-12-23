@@ -373,3 +373,21 @@ These are dated observations. Release publication remains a separate operation.
 | [actions/download-artifact v8.0.2](https://github.com/actions/download-artifact/releases/tag/v8.0.2) | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | [actions/upload-pages-artifact v5.0.1](https://github.com/actions/upload-pages-artifact/releases/tag/v5.0.1) | `184611a949513b20f61dfa428290541c8711cfdf` |
 | [actions/deploy-pages v5.0.1](https://github.com/actions/deploy-pages/releases/tag/v5.0.1) | `368f82528645a54fb793d4d04e342629a3f51346` |
+
+## NuGet release lines (2026-12-23)
+
+- [GitHub repository metadata](https://docs.github.com/en/rest/repos/repos#get-a-repository)
+  documents the repository ID, full name, private flag and visibility.
+- [GitHub REST API quotas](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+  distinguish anonymous requests per IP address from workflow requests per repository.
+- [Workflow token permissions](https://docs.github.com/en/actions/concepts/security/github_token)
+  describe the scope of the built-in installation token.
+- [GitHub repository contents](https://docs.github.com/en/rest/repos/contents#get-repository-content)
+  documents the raw media type and selection of the default branch or an explicit ref.
+- [NuGet search](https://learn.microsoft.com/en-us/nuget/api/search-query-service-resource)
+  describes package owners, listed version entries and prerelease and SemVer 2 options.
+- [NuGet package versioning](https://learn.microsoft.com/en-us/nuget/concepts/package-versioning#normalized-version-numbers)
+  describes normalization of numeric components, revisions and build metadata.
+
+The opt-in policy file, supported literal build-property subset and display limits are
+[Sourcefield conventions](docs/families.md#release-lines).

@@ -16,6 +16,9 @@ mod tests;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicationFamily {
+    /// Read active package majors and target frameworks from the paired public repository.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub release_policy: bool,
     /// Optional family-specific text accent when it differs from the project orbit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<crate::IconColor>,
@@ -120,7 +123,10 @@ impl PublicationFamily {
 
 /// Validate detached historical state independently of the authored configuration.
 pub(crate) fn validate_families(state: &ProfileState) -> Result<(), ValidationError> {
-    if !state.nodes.iter().any(|node| node.family_info.is_some()) {
+    crate::release_lines::validate_lines(&state.release_lines)?;
+
+    if state.release_lines.is_empty() && !state.nodes.iter().any(|node| node.family_info.is_some())
+    {
         return Ok(());
     }
 
@@ -164,6 +170,8 @@ pub(crate) fn validate_families(state: &ProfileState) -> Result<(), ValidationEr
         }
     }
 
+    let mut repositories = BTreeSet::new();
+
     for node in &state.nodes {
         let Some(family) = &node.family_info else {
             continue;
@@ -189,7 +197,16 @@ pub(crate) fn validate_families(state: &ProfileState) -> Result<(), ValidationEr
             }
         }
 
-        family.validate(members.remove(node.id.as_str()).into_iter().flatten())?;
+        let ids = members.remove(node.id.as_str()).unwrap_or_default();
+        family.validate(ids.iter().copied())?;
+
+        if family.release_policy {
+            crate::release_lines::validate_members(state, node, ids, &mut repositories)?;
+        }
+    }
+
+    if repositories.len() != state.release_lines.len() {
+        return Err(invalid("unexpected repository in release lines"));
     }
 
     Ok(())

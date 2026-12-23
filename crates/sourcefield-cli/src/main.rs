@@ -253,13 +253,14 @@ async fn collect_live(
     include_private: bool,
     token: Option<String>,
     profile_token: Option<String>,
+    policy_cache: Option<&Snapshot>,
 ) -> Result<Snapshot> {
     let collector = Collector::new(token)
         .context("create public signal collector")?
         .with_private_token(profile_token);
 
     collector
-        .collect(config, include_private)
+        .collect_with_policy_cache(config, include_private, policy_cache)
         .await
         .context("collect configured sources")
 }
@@ -276,6 +277,7 @@ where
         bool,
         Option<String>,
         Option<String>,
+        Option<&'a Snapshot>,
     ) -> Result<Snapshot>,
 {
     let GenerateOptions {
@@ -387,10 +389,13 @@ where
             include_private_counts,
             token,
             profile_token.clone(),
+            mode.permits_fallback().then_some(captured.as_ref()),
         )
         .await?;
 
-        restore_package_cache(&mut snapshot, &captured, &config);
+        if mode.permits_fallback() {
+            restore_package_cache(&mut snapshot, &captured, &config);
+        }
 
         Ok(snapshot)
     })

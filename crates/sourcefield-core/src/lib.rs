@@ -21,6 +21,11 @@ mod model;
 mod organizations;
 mod privacy;
 mod registry;
+mod release_lines;
+pub use release_lines::{
+    RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, normalized_version, release_repository,
+    restore_release_policies, stable_version,
+};
 mod repository_captions;
 mod surface_labels;
 mod validate;
@@ -32,11 +37,14 @@ pub use organizations::*;
 pub use privacy::scope_snapshot;
 pub use registry::{
     PackageIndex, expanded_config, package_label, package_matches, publication_owner,
-    render_package_readme_prepared, render_project_readme, restore_package_cache,
-    usable_observation, valid_package_id,
+    publication_repository, render_package_readme_prepared, render_project_readme,
+    restore_package_cache, usable_observation, valid_package_id,
 };
 pub use repository_captions::{RepositoryCaptionConfig, RepositoryCaptionSource};
-pub use validate::{ValidationError, validate_config, validate_state};
+pub use validate::{
+    ValidationError, package_link as validate_package_link,
+    repository_name as validate_repository_name, validate_config, validate_state,
+};
 
 #[cfg(test)]
 mod tests {

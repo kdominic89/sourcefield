@@ -4,19 +4,38 @@ use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
 use sourcefield_collector::CollectorWarning;
-use sourcefield_core::{Config, DataStatus, Snapshot, SnapshotMode};
+use sourcefield_core::{
+    Config, DataStatus, RELEASE_POLICY_SOURCE, Snapshot, SnapshotMode, release_repository,
+};
 
 use crate::observations::{FALLBACK_WARNING, PREVIEW_WARNING, PRIVATE_COUNT_WARNING};
 
 /// Refuse incomplete strict publication while exposing only approved source names and fixed text.
 pub(crate) fn require_live(config: &Config, snapshot: &Snapshot, strict: bool) -> Result<()> {
-    if !strict
-        || (snapshot.mode == SnapshotMode::Live
-            && snapshot.warnings.is_empty()
-            && snapshot
-                .sources
-                .iter()
-                .all(|source| source.status == DataStatus::Live))
+    if !strict {
+        return Ok(());
+    }
+
+    let missing_policies = config
+        .publications
+        .iter()
+        .filter_map(|group| release_repository(config, group))
+        .filter(|repo| {
+            snapshot.repository_lines(repo).is_empty()
+                || !snapshot
+                    .sources
+                    .iter()
+                    .any(|source| source.source.strip_prefix(RELEASE_POLICY_SOURCE) == Some(*repo))
+        })
+        .collect::<Vec<_>>();
+
+    if missing_policies.is_empty()
+        && snapshot.mode == SnapshotMode::Live
+        && snapshot.warnings.is_empty()
+        && snapshot
+            .sources
+            .iter()
+            .all(|source| source.status == DataStatus::Live)
     {
         return Ok(());
     }
@@ -42,6 +61,10 @@ pub(crate) fn require_live(config: &Config, snapshot: &Snapshot, strict: bool) -
     }
 
     for group in &config.publications {
+        if let Some(repo) = release_repository(config, group) {
+            approved.insert(format!("{RELEASE_POLICY_SOURCE}{repo}"));
+        }
+
         if let Some(owner) = sourcefield_core::publication_owner(config, group) {
             approved.insert(format!("nuget:owner:{}", owner.to_ascii_lowercase()));
         }
@@ -51,7 +74,11 @@ pub(crate) fn require_live(config: &Config, snapshot: &Snapshot, strict: bool) -
         }
     }
 
-    let mut details = BTreeSet::new();
+    let mut details = missing_policies
+        .into_iter()
+        .map(|repo| format!("{RELEASE_POLICY_SOURCE}{repo}=Missing"))
+        .collect::<BTreeSet<_>>();
+
     let mut withheld = 0;
     for source in &snapshot.sources {
         if source.status == DataStatus::Live {

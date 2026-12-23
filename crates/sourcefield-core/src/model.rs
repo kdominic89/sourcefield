@@ -438,6 +438,9 @@ pub struct Snapshot {
     /// Observed public package metadata.
     #[serde(default)]
     pub packages: Vec<PackageSnapshot>,
+    /// Active NuGet release lines keyed by the exact public owner/repository name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub release_lines: crate::ReleaseLines,
     /// Sanitized public diagnostics; never raw upstream errors.
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -632,6 +635,9 @@ pub struct ProfileState {
     pub activity: Vec<ActivityDay>,
     /// Observed public package metadata.
     pub packages: Vec<PackageSnapshot>,
+    /// Active NuGet release lines keyed by the exact public owner/repository name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub release_lines: crate::ReleaseLines,
     /// Sanitized public diagnostics; never raw upstream errors.
     pub warnings: Vec<String>,
 }
@@ -1009,6 +1015,7 @@ impl Default for Snapshot {
             contributions: None,
             private_repository_count: None,
             packages: Vec::new(),
+            release_lines: Default::default(),
             warnings: Vec::new(),
         }
     }

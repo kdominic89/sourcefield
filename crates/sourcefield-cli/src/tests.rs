@@ -1282,11 +1282,11 @@ async fn permissive_refresh_restores_real_dated_package_observations() {
 #[test]
 fn mixed_case_owner_is_authorized() {
     let mut config = fixture_config();
-    config.publications[0].owner = Some("Third-Review-Owner".into());
+    config.publications[0].owner = Some("Example-Owner".into());
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
         sources: vec![sourcefield_core::SourceStatus {
-            source: "nuget:owner:third-review-owner".into(),
+            source: "nuget:owner:example-owner".into(),
             status: sourcefield_core::DataStatus::Missing,
         }],
         ..Snapshot::default()
@@ -1297,7 +1297,7 @@ fn mixed_case_owner_is_authorized() {
         .to_string();
 
     assert!(
-        message.contains("nuget:owner:third-review-owner=Missing"),
+        message.contains("nuget:owner:example-owner=Missing"),
         "{message}"
     );
     assert!(!message.contains("withheld"), "{message}");
@@ -1438,11 +1438,11 @@ fn forged_metadata_warning_stays_redacted() {
 #[test]
 fn unconfigured_owner_remains_redacted() {
     let mut config = fixture_config();
-    config.publications[0].owner = Some("Third-Review-Owner".into());
+    config.publications[0].owner = Some("Example-Owner".into());
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
         sources: vec![sourcefield_core::SourceStatus {
-            source: "nuget:owner:third-review-owner-secret".into(),
+            source: "nuget:owner:example-owner-secret".into(),
             status: sourcefield_core::DataStatus::Missing,
         }],
         ..Snapshot::default()
@@ -1453,7 +1453,7 @@ fn unconfigured_owner_remains_redacted() {
         .to_string();
 
     assert!(message.contains("withheld"), "{message}");
-    assert!(!message.contains("third-review-owner-secret"));
+    assert!(!message.contains("example-owner-secret"));
 }
 
 #[test]

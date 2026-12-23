@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
-"""Require the complete release matrix and emit the consumer lock plus checksums."""
+"""Require the complete release matrix and emit the consumer lock plus checksums.
+
+Why Python: The release job assembles archives for foreign hosts without executing them.
+"""
 
 import argparse
 import json
 import tomllib
-import zipfile
 from pathlib import Path
 
-from sourcefield_tools.artifacts import digest_file
-from sourcefield_tools.release import AssetIdentity, ReleaseLock, TARGETS, read_lock, release_metadata
+from sourcefield_tools.release import TARGETS, ReleaseLock, read_lock
+from sourcefield_tools.release_archives import (
+    CHECKSUMS,
+    LOCK,
+    check_directory,
+    checksum_summary,
+    inspect_archive,
+)
 
 
 def manifest(directory: Path, source_commit: str, release: str) -> Path:
     """Reject mixed-source or incomplete assets before constructing a consumable lock."""
-    assets: dict[str, AssetIdentity] = {}
-    for target in sorted(set(TARGETS.values()) | {"browser"}):
-        archive = directory / f"sourcefield-{target}.zip"
-        with zipfile.ZipFile(archive) as bundle:
-            metadata = json.loads(bundle.read("release-metadata.json"))
-            if metadata != release_metadata(source_commit, release, target):
-                raise ValueError(f"release metadata mismatch: {target}")
-
-            if bundle.testzip() is not None:
-                raise ValueError(f"corrupt release archive: {target}")
-
-        assets[target] = {"name": archive.name, "sha256": digest_file(archive)}
+    check_directory(directory, assembled=False)
+    assets = {
+        target: inspect_archive(directory, target, source_commit, release)
+        for target in sorted(set(TARGETS.values()) | {"browser"})
+    }
 
     lock: ReleaseLock = {
         "schema_version": 1,
@@ -35,14 +36,12 @@ def manifest(directory: Path, source_commit: str, release: str) -> Path:
         "assets": assets,
     }
 
-    destination = directory / "sourcefield.lock.json"
+    destination = directory / LOCK
     destination.write_text(
         json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     read_lock(destination)
-    checksums = [f"{item['sha256']}  {item['name']}\n" for item in assets.values()]
-    checksums.append(f"{digest_file(destination)}  {destination.name}\n")
-    (directory / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
+    (directory / CHECKSUMS).write_bytes(checksum_summary(lock, destination))
 
     return destination
 

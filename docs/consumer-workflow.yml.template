@@ -28,6 +28,7 @@ jobs:
   publish:
     outputs:
       pages_artifact: ${{ steps.artifact_name.outputs.name }}
+      published_commit: ${{ steps.publication.outputs.commit }}
     needs: generate
     runs-on: ubuntu-24.04
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -51,11 +52,12 @@ jobs:
           ARTIFACT_NAME: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
         run: printf 'name=%s\n' "$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
       # Prepare the immutable deployment artifact before any Git publication can succeed.
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: ${{ steps.artifact_name.outputs.name }}
           path: ${{ runner.temp }}/candidate/docs
       - name: Apply only owned files and publish against the expected source revision
+        id: publication
         env:
           EXPECTED_COMMIT: ${{ github.sha }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
@@ -65,6 +67,8 @@ jobs:
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore(profile): refresh generated sourcefield'
             git push origin "HEAD:refs/heads/$TARGET_BRANCH"
           fi
+          published_commit="$(git rev-parse HEAD)"
+          printf 'commit=%s\n' "$published_commit" >> "$GITHUB_OUTPUT"
   deploy:
     needs: publish
     runs-on: ubuntu-24.04
@@ -77,6 +81,17 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       # Re-running a failed deployment reuses the uploaded Pages artifact; it never republishes Git.
+      - name: Confirm the candidate still matches the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED_COMMIT: ${{ needs.publish.outputs.published_commit }}
+        run: |
+          # WHY: The event SHA predates publication and a deploy retry may follow another update.
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits?per_page=1" --jq '.[0].sha')"
+          if [[ ! "$PUBLISHED_COMMIT" =~ ^[0-9a-f]{40}$ || "$head" != "$PUBLISHED_COMMIT" ]]; then
+            echo "The default branch changed after publication. Run a fresh update." >&2
+            exit 1
+          fi
       - name: Deploy the same validated candidate after repository publication
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Publish a complete owner-authorized release, creating its version tag last."""
+"""Publish a complete owner-authorized release, creating its version tag last.
+
+Why Python: A single host publishes verified builds for all target platforms using the GitHub CLI.
+"""
 
 import argparse
 import json
@@ -7,8 +10,13 @@ import os
 import subprocess
 from pathlib import Path
 
-from sourcefield_tools.artifacts import digest_file
-from sourcefield_tools.release import ReleaseLock, read_lock, verify_asset, verify_provenance
+from sourcefield_tools.release import (
+    ReleaseLock,
+    read_lock,
+    verify_asset,
+    verify_provenance,
+)
+from sourcefield_tools.release_archives import LOCK, Inventory, verified_candidate
 
 
 def existing_release(repository: str, release: str) -> dict | None:
@@ -18,8 +26,10 @@ def existing_release(repository: str, release: str) -> dict | None:
     response = subprocess.run(
         [
             "gh", "api", "--paginate", f"repos/{repository}/releases?per_page=100",
-            "--jq", f".[] | select(.tag_name == {json.dumps(release)}) | "
-            "{draft, target_commitish, assets: [.assets[] | {name, size, digest}]}",
+            "--jq", (
+                f".[] | select(.tag_name == {json.dumps(release)}) | "
+                "{draft, target_commitish, assets: [.assets[] | {name, size, digest}]}"
+            ),
         ],
         check=True,
         capture_output=True,
@@ -33,15 +43,11 @@ def existing_release(repository: str, release: str) -> dict | None:
     if not matches:
         return None
 
-    result = matches[0]
-    if (
-        not isinstance(result, dict)
-        or not isinstance(result.get("draft"), bool)
-        or not isinstance(result.get("target_commitish"), str)
-    ):
-        raise ValueError("invalid release identity returned by GitHub")
-
-    return result
+    match matches[0]:
+        case {"draft": bool(), "target_commitish": str()} as result:
+            return result
+        case _:
+            raise ValueError("invalid release identity returned by GitHub")
 
 
 def require_absent_tag(repository: str, release: str) -> None:
@@ -60,39 +66,41 @@ def require_absent_tag(repository: str, release: str) -> None:
         raise ValueError("release tag already exists before publication; refusing to reuse it")
 
 
-def verify_inventory(directory: Path, existing: dict) -> None:
-    """Require the complete remote asset set and exact uploaded bytes before publication."""
-    expected = {
-        path.name: (path.stat().st_size, f"sha256:{digest_file(path)}")
-        for path in directory.iterdir() if path.is_file()
-    }
-
-    assets = existing.get("assets")
-    if not isinstance(assets, list):
-        raise ValueError("release asset inventory is missing")
-
-    actual = {}
+def _index_remote_assets(assets: list[object]) -> Inventory:
+    """Index the remote upload by name without silently replacing duplicate entries."""
+    inventory: Inventory = {}
     for asset in assets:
-        if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
-            raise ValueError("invalid release asset inventory")
+        match asset:
+            case {"name": str() as name, "size": int() as size, "digest": str() as digest}:
+                if name in inventory:
+                    raise ValueError("duplicate asset in release inventory")
 
-        name = asset["name"]
-        if name in actual:
-            raise ValueError("duplicate asset in release inventory")
+                inventory[name] = (size, digest)
+            case _:
+                raise ValueError("invalid release asset inventory")
 
-        actual[name] = (asset.get("size"), asset.get("digest"))
+    return inventory
+
+
+def verify_inventory(expected: Inventory, existing: dict) -> None:
+    """Require the complete remote asset set and exact uploaded bytes before publication."""
+    match existing:
+        case {"assets": list() as assets}:
+            actual = _index_remote_assets(assets)
+        case _:
+            raise ValueError("release asset inventory is missing")
 
     if actual != expected:
         raise ValueError("uploaded release assets differ from the complete verified candidate")
 
 
-def verify_published(directory: Path, lock: ReleaseLock) -> None:
+def verify_published(directory: Path, lock: ReleaseLock, expected: Inventory | None = None) -> None:
     """Confirm the final immutable release and every uploaded asset without changing it."""
     existing = existing_release(lock["repository"], lock["release"])
     if existing is None or existing["draft"] or existing["target_commitish"] != lock["source_commit"]:
         raise ValueError("published release identity differs from the verified candidate")
 
-    verify_inventory(directory, existing)
+    verify_inventory(expected if expected is not None else verified_candidate(directory, lock), existing)
     resolved = subprocess.run(
         ["gh", "api", f"repos/{lock['repository']}/commits/tags/{lock['release']}", "--jq", ".sha"],
         check=True,
@@ -106,13 +114,14 @@ def verify_published(directory: Path, lock: ReleaseLock) -> None:
     subprocess.run(
         ["gh", "release", "verify", lock["release"], "--repo", lock["repository"]], check=True
     )
+
     for target, asset in lock["assets"].items():
         verify_asset(lock, directory / asset["name"], target)
 
 
 def publish(directory: Path, repository: str, source_commit: str, release: str) -> None:
     """Verify all inputs before creating a draft, then publish its tag at the fixed source SHA."""
-    lock = read_lock(directory / "sourcefield.lock.json")
+    lock = read_lock(directory / LOCK)
     if (repository, source_commit, release) != (
         lock["repository"], lock["source_commit"], lock["release"],
     ):
@@ -124,12 +133,9 @@ def publish(directory: Path, repository: str, source_commit: str, release: str) 
             "enable immutable releases and confirm SOURCEFIELD_IMMUTABLE_RELEASES=true before publication"
         )
 
-    for target, asset in lock["assets"].items():
-        path = directory / asset["name"]
-        if digest_file(path) != asset["sha256"]:
-            raise ValueError(f"release archive changed after manifest generation: {target}")
-
-        verify_provenance(lock, path)
+    expected = verified_candidate(directory, lock)
+    for asset in lock["assets"].values():
+        verify_provenance(lock, directory / asset["name"])
 
     existing = existing_release(repository, release)
     if existing is not None:
@@ -138,7 +144,7 @@ def publish(directory: Path, repository: str, source_commit: str, release: str) 
 
         if not existing["draft"]:
             # A retry after publication or a failed final verification must never edit immutable assets.
-            verify_published(directory, lock)
+            verify_published(directory, lock, expected)
 
             return
 
@@ -153,21 +159,24 @@ def publish(directory: Path, repository: str, source_commit: str, release: str) 
             check=True,
         )
 
-    files = sorted(path for path in directory.iterdir() if path.is_file())
+    # WHY: Only upload names from preflight, and compare the remote bytes to the same snapshot.
+    files = [directory / name for name in sorted(expected)]
     subprocess.run(
         ["gh", "release", "upload", release, *map(str, files), "--repo", repository, "--clobber"],
         check=True,
     )
+
     uploaded = existing_release(repository, release)
     if uploaded is None or not uploaded["draft"] or uploaded["target_commitish"] != source_commit:
         raise ValueError("draft identity changed before publication")
 
-    verify_inventory(directory, uploaded)
+    verify_inventory(expected, uploaded)
     require_absent_tag(repository, release)
     subprocess.run(
         ["gh", "release", "edit", release, "--repo", repository, "--draft=false"], check=True
     )
-    verify_published(directory, lock)
+
+    verify_published(directory, lock, expected)
 
 
 def main() -> int:

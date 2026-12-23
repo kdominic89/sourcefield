@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build deterministic native/browser release ZIPs with explicit source identity."""
+"""Build deterministic native/browser release ZIPs with explicit source identity.
+
+Why Python: All target runners package the same portable ZIP format without additional build tools.
+"""
 
 from __future__ import annotations
 
@@ -10,9 +13,14 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from sourcefield_tools.runtime import RUNTIME_FILES
 from sourcefield_tools.artifacts import digest_file, zip_info
 from sourcefield_tools.release import release_metadata
+from sourcefield_tools.release_archives import (
+    BROWSER_FILES,
+    METADATA,
+    native_executable,
+)
+from sourcefield_tools.runtime import RUNTIME_FILES
 
 
 def package(
@@ -30,7 +38,7 @@ def package(
     entries = []
     if target == "browser":
         runtime = root / "runtime"
-        for required in (*RUNTIME_FILES, "runtime-manifest.json"):
+        for required in BROWSER_FILES:
             if not (runtime / required).is_file():
                 raise ValueError(f"incomplete browser runtime: {required}")
 
@@ -57,22 +65,21 @@ def package(
         # Package the runtime contract only, never incidental build-tool metadata or typings.
         entries = [
             (runtime / name, f"runtime/{name}")
-            for name in (*RUNTIME_FILES, "runtime-manifest.json")
+            for name in BROWSER_FILES
         ]
 
     else:
         if binary is None or not binary.is_file():
             raise ValueError("native release requires its compiled executable")
 
-        entries = [
-            (
-                binary,
-                "sourcefield.exe" if target.endswith("windows-msvc") else "sourcefield",
-            )
-        ]
+        entries = [(binary, native_executable(target))]
 
     if any(path.is_symlink() for path, _ in entries):
         raise ValueError("release assets must not contain symlinks")
+
+    for path, name in entries:
+        if not path.stat().st_size:
+            raise ValueError(f"empty release member: {name}")
 
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"sourcefield-{target}.zip"
@@ -87,7 +94,7 @@ def package(
                 shutil.copyfileobj(source, destination, length=1024 * 1024)
 
         bundle.writestr(
-            zip_info("release-metadata.json"),
+            zip_info(METADATA),
             json.dumps(metadata, sort_keys=True) + "\n",
         )
 

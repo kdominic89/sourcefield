@@ -182,7 +182,7 @@ impl<'a> View<'a> {
         Label::mono(18.0, self.palette.text).draw(output, x + 52.0, y - 5.0, row.label, width);
 
         for (line, summary) in wrapped_lines(row.description, PACKAGE_SUMMARY_COLUMNS).enumerate() {
-            Label::new(16.5, self.palette.muted, 400).draw(
+            Label::summary(16.5, self.palette.muted).draw(
                 output,
                 x + 52.0,
                 y + 21.0 + line as f32 * 20.0,

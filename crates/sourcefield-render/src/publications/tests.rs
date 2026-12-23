@@ -327,3 +327,23 @@ fn narrow_glyphs_are_not_stretched_to_the_summary_width() {
     // Assert
     assert!(!svg.contains("textLength="));
 }
+
+#[test]
+fn nearly_full_summary_bounds_fallback_fonts_without_filling_the_column() {
+    // Arrange
+    let mut config = fixture();
+    config.publications[0].summary = "a".repeat(42);
+
+    // Act
+    let svg = render_view(&config);
+
+    // Assert
+    let line = svg
+        .split_once(&format!(">{}</text>", "a".repeat(42)))
+        .unwrap()
+        .0;
+    let text = line.rsplit_once("<text ").unwrap().1;
+
+    assert!(text.contains("textLength="));
+    assert!(!text.contains("textLength=\"418\""));
+}

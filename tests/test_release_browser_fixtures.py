@@ -93,6 +93,21 @@ class IconFixtureTests(unittest.TestCase):
             for source, original in originals.items():
                 self.assertEqual(source.read_bytes(), original)
 
+    def test_compact_fixture_exercises_a_version_before_a_second_icon(self) -> None:
+        """Exercise wide digits and punctuation next to an actual provider target."""
+        with tempfile.TemporaryDirectory() as temporary:
+            # Arrange
+            target = Path(temporary) / "profile.toml"
+
+            # Act
+            publication_fixture(ROOT / "config/profile.toml", target, "compact")
+
+            # Assert
+            config = tomllib.loads(target.read_text(encoding="utf-8"))
+            badges = config["publications"][0]["family_info"]["badges"]
+            self.assertEqual(badges[0]["label"], "MySQL 8.0.36 (2024-01-16)")
+            self.assertIn("icon", badges[1])
+
     def test_unknown_publication_layout_is_rejected_before_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "profile.toml"
@@ -135,6 +150,25 @@ class IconFixtureTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(AssertionError, "mixed published"):
                     require_layout_evidence(report, "detailed")
+
+    def test_compact_evidence_requires_a_measured_pair(self) -> None:
+        """A wrapped fixture cannot exercise a neighboring icon on the same row."""
+        # Arrange
+        report = self.layout_report()
+        report["checks"]["publications"].update(layout="compact", summaries=1, badgePairs=0)
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, "adjacent badges"):
+            require_layout_evidence(report, "compact")
+
+    def test_detailed_evidence_requires_measured_summaries(self) -> None:
+        """A nominal detailed layout must exercise the rendered summary bounds."""
+        # Arrange
+        report = self.layout_report()
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, "summary"):
+            require_layout_evidence(report, "detailed")
 
     def test_ci_and_release_share_the_required_fixture_gate(self) -> None:
         validation = (ROOT / ".github/workflows/validate.yml").read_text()

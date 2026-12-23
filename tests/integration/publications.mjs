@@ -34,7 +34,6 @@ export async function runPublicationChecks({ browser, base }) {
             assert.equal(planned.length, plannedCount);
         }
 
-
         for (const id of packages) {
             assert.ok(state.nodes.some(node => node.kind === 'package' && node.id === id));
         }
@@ -57,6 +56,9 @@ export async function runPublicationChecks({ browser, base }) {
             assert.equal(await link.evaluate(element => document.activeElement === element), true);
         }
 
+        // Measure the loaded SVG before Systems replaces it with the interactive canvas.
+        const text = await panel.evaluate(measurePublicationText);
+
         if (layout === 'compact') await checkFamilySelection(page, state);
 
         if (layout === 'detailed' && packages.length && await page.locator('#domain-button').isVisible()) {
@@ -64,12 +66,60 @@ export async function runPublicationChecks({ browser, base }) {
         }
 
         return { present: true, layout: layout ?? 'legacy', families, packages: packages.length,
-            planned: planned.length, keyboardLinks: count };
+            planned: planned.length, keyboardLinks: count, ...text };
     } finally {
         await page.close();
     }
 }
 
+/** Check actual font metrics in SVG coordinates and neighboring targets in viewport coordinates. */
+export async function measurePublicationText(panel) {
+    await panel.ownerDocument.fonts.ready;
+
+    const summaries = panel.querySelectorAll('text[data-summary-width]');
+    let badgePairs = 0;
+
+    for (const line of summaries) {
+        const bounds = line.getBBox();
+        const width = Number(line.dataset.summaryWidth);
+
+        // SVG textLength and getBBox can differ by a subpixel after glyph positioning.
+        if (!(bounds.width > 0 && bounds.width <= width + 0.5)) {
+            throw new Error(`Publication summary width ${bounds.width} exceeds its ${width} unit column`);
+        }
+    }
+
+    for (const family of panel.querySelectorAll('[data-node-kind="publication"]')) {
+        let previous;
+
+        for (const label of family.querySelectorAll('text[data-badge-end]')) {
+            const box = label.getBBox();
+            const end = Number(label.dataset.badgeEnd);
+
+            if (!(box.width > 0 && box.x + box.width <= end + 0.5)) {
+                throw new Error(`Badge exceeds the column in ${family.dataset.nodeId}`);
+            }
+
+            const current = label.getBoundingClientRect();
+
+            if (previous && previous.y === label.getAttribute('y')) {
+                // The transparent circle is clickable and can extend beyond the painted icon.
+                const target = label.previousElementSibling?.querySelector(':scope > circle');
+                const left = target?.getBoundingClientRect().left ?? current.left;
+
+                if (previous.right >= left) {
+                    throw new Error(`Badge overlaps the next target in ${family.dataset.nodeId}`);
+                }
+
+                badgePairs++;
+            }
+
+            previous = { y: label.getAttribute('y'), right: current.right };
+        }
+    }
+
+    return { summaries: summaries.length, badgePairs };
+}
 
 /** Select a shared anchor, then open a non-primary package without following an external link. */
 async function checkFamilySelection(page, state) {

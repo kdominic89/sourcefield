@@ -84,6 +84,22 @@ export function options(args = process.argv.slice(2), environment = process.env)
     return values;
 }
 
+// Assertion messages and Playwright call logs may include authored profile data. Keep only
+// local source locations rather than serializing exception text or partial check payloads.
+/** Extract portable integration and runner coordinates from V8 frames. */
+function localFrames(error) {
+    const stack = String(error?.stack ?? '').replaceAll('\\', '/');
+    const locations = [];
+
+    for (const line of stack.split('\n')) {
+        const match = line.match(/^\s+at .+\/((?:tests\/integration|scripts)\/[\w-]+\.mjs:\d+:\d+)\)?$/);
+
+        if (match) locations.push(match[1]);
+    }
+
+    return locations;
+}
+
 /** Load the existing library and require genuine WASM before beginning the end-to-end checks. */
 async function run(settings) {
     for (const name of ['sourcefield_wasm.js', 'sourcefield_wasm_bg.wasm']) {
@@ -116,6 +132,8 @@ async function run(settings) {
     const server = await serveDocs(resolve(settings.site));
     let browser;
     const report = { passed: false, checks: {} };
+    const results = [];
+    let group = 'launch';
 
     try {
         browser = await chromium.launch({ executablePath: settings.browser, headless: true, chromiumSandbox: true });
@@ -125,15 +143,25 @@ async function run(settings) {
         const { runSimulationChecks } = await import('../tests/integration/simulation.mjs');
         const context = { browser, base: server.url, output };
 
+        group = 'icons';
         report.checks.icons = await runIconChecks({ ...context, requireIcons: settings['require-icons'] });
+        group = 'simulation';
         report.checks.simulation = await runSimulationChecks(context);
-        report.checks.interactions = await runInteractionChecks(context);
+        group = 'interactions';
+        report.checks.interactions = await runInteractionChecks({ ...context, results });
+        group = 'field';
         report.checks.field = await runFieldChecks(context);
         report.passed = true;
         console.log(`Browser verification passed. Evidence: ${output}`);
     } catch (error) {
-        report.error = error.message;
-        throw error;
+        const completed = [...Object.keys(report.checks), ...results.map(result => result.check)];
+        const stack = localFrames(error);
+        report.error = { group, completed, stack };
+        report.checks = {};
+
+        if (group === 'launch') throw error;
+
+        throw new Error(`${group} checks failed at ${stack[0] ?? 'unknown location'}. See results.json.`);
     } finally {
         // A failed assertion or browser launch must not leave a listening preview server behind.
         try {

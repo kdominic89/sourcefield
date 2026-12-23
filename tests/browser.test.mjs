@@ -10,6 +10,7 @@ async function browserHarness({ reducedMotion = false } = {}) {
         children: [],
         textContent: '',
         dataset: {},
+        addEventListener() {},
         append(...children) { this.children.push(...children); },
         replaceChildren(...children) { this.children = children; },
     });
@@ -403,7 +404,7 @@ test('organization identity links maintainer and derives namespaces from state',
     assert.equal(identity.href,'https://github.com/example-org');
     assert.equal(label.textContent,'/ example-org');
     assert.ok(links.some(link => link.href === 'https://github.com/maintainer'));
-    assert.deepEqual([...harness.evaluate('app.domainCycle')], ['all','example-org','second']);
+    assert.deepEqual([...harness.evaluate('app.domainCycle')], [null,'example-org','second']);
     assert.equal(harness.evaluate("app.organizationDomains.has('second')"),true);
 });
 
@@ -687,7 +688,7 @@ test('personal ownership uses domain scope with arbitrary identifiers', async ()
     const links=harness.elements.get('.footer-links').children;
 
     assert.equal(links.filter(link => link.href==='https://github.com/person').length,1);
-    assert.deepEqual([...harness.evaluate('app.domainCycle')],['all','my-space','first','second']);
+    assert.deepEqual([...harness.evaluate('app.domainCycle')],[null,'my-space','first','second']);
     assert.deepEqual([...harness.evaluate('app.organizationDomains')],['first','second']);
     assert.equal(harness.evaluate('app.domainNodes.length'),3);
 });
@@ -892,5 +893,170 @@ for (const body of ['<stylesheet />', '<styleable />', '<s:stylesheet xmlns:s="h
         harness.evaluate('parseProfileSvg(source)');
 
         assert.deepEqual(harness.parses, [{ markup: source, type: 'image/svg+xml' }]);
+    });
+}
+
+/** Prepare an active, previously filtered graph with one selectable archive. */
+async function historyHarness(overrides) {
+    const harness = await browserHarness();
+    const hash = '0123456789abcdef';
+    const state = {
+        schema_version: 3, profile: { variant: 'personal', username: 'owner' }, stats: {}, mode: 'preview',
+        semantic_hash: hash, canvas: { width: 100, height: 100 }, edges: [],
+        nodes: [{ id: 'a', label: 'A', x: 1, y: 1, display_stack: ['Rust'] }], ...overrides,
+    };
+
+    harness.context.fetch = async path => ({ ok: true, json: async () => path.endsWith('index.json')
+        ? { schema_version: 3, states: [{ hash, file: `${hash}.json` }] } : state });
+    harness.context.document.querySelector('.identity').querySelector = () => ({});
+    harness.context.document.querySelector('#node-list').append('previous');
+    const dimmed = { dataset: { domain: 'other' }, classList: { toggle(_, active) { dimmed.active = active; } },
+        active: true };
+
+    harness.context.document.querySelectorAll = selector => selector === '#profile-view [data-domain]' ? [dimmed] : [];
+    harness.evaluate(`globalThis.released = false; app.simulator = {free() { released = true; }};
+        createSimulator = async () => ({ engineLabel: 'new', reset: () => [] });
+        app.renderer = { name: 'test', resize() {} }; app.domain = 'first'; app.state = { semantic_hash: 'current' };
+        renderMetrics = () => {}; updateLayer = () => {}; resetView = () => {};`);
+    await harness.evaluate('loadHistory()');
+    const select = harness.elements.get('#history-select');
+    select.value = hash;
+
+    return { harness, select, dimmed, change: harness.handlers.get('#history-select:change') };
+}
+
+for (const [field, overrides] of [
+    ['display stack', { nodes: [{ id: 'a', label: 'A', x: 1, y: 1, display_stack: 0 }] }],
+    ['surface label', { nodes: [{ id: 'a', label: 'A', x: 1, y: 1, surface_label: 42 }] }],
+    ['summary', { nodes: [{ id: 'a', label: 'A', x: 1, y: 1, summary: { toString: 'invalid' } }] }],
+    ['learning note', { presentation: { learning_note: {} } }],
+    ['hardware', { presentation: { hardware: [null] } }],
+    ['main stack', { presentation: { main_stack: {} } }],
+    ['membership', { learning: [null] }],
+    ['interest', { interests: {} }],
+]) {
+    test(`malformed archived ${field} preserves the previous graph and engine`, async () => {
+        // Arrange
+        const { harness, change, select } = await historyHarness(overrides);
+
+        // Act
+        await change();
+
+        // Assert
+        assert.equal(harness.evaluate('released'), false);
+        assert.equal(harness.evaluate('app.state.semantic_hash'), 'current');
+        assert.equal(harness.elements.get('#state-label').textContent, 'SNAPSHOT UNAVAILABLE');
+        assert.deepEqual(harness.elements.get('#node-list').children, ['previous']);
+        assert.equal(select.value, '');
+    });
+}
+
+test('returning to Current clears dimming from a previous namespace', async () => {
+    // Arrange
+    const { harness, change, select, dimmed } = await historyHarness();
+    await change();
+    select.value = '';
+    dimmed.active = true;
+
+    // Act
+    await change();
+
+    // Assert
+    assert.equal(harness.elements.get('#domain-label').textContent, 'All namespaces');
+    assert.equal(harness.elements.get('#node-list').children.length, 1);
+    assert.equal(dimmed.active, false);
+});
+
+for (const reducedMotion of [true, false]) {
+    test(`changing namespace repaints once while paused, reduced motion ${reducedMotion}`, async () => {
+        // Arrange
+        const harness = await browserHarness({ reducedMotion });
+        let draws = 0;
+        harness.context.requestAnimationFrame = () => {};
+        harness.context.renderer = { render() { draws++; } };
+        harness.evaluate(`app.renderer = renderer; app.layer = 'systems'; app.running = false; app.dirty = false;
+            app.domainCycle.push('first'); app.state = {profile: {variant: 'personal'}}; app.palette = {};
+            buildVisualFrame = () => ({}); drawOverlay = () => {};`);
+
+        // Act
+        harness.handlers.get('#domain-button:click')();
+        harness.evaluate('frame(16); frame(32); frame(48)');
+
+        // Assert
+        assert.equal(draws, 1);
+        assert.equal(harness.evaluate('app.running'), false);
+    });
+}
+
+test('a domain named all can be selected and does not trap the filter', async () => {
+    // Arrange
+    const harness = await browserHarness();
+    const labels = [];
+    harness.context.document.querySelector('.identity').querySelector = () => ({});
+    harness.elements.get('#domain-button').setAttribute = (key, value) => {
+        if (key === 'aria-label') labels.push(value);
+    };
+    harness.evaluate(`app.state = {profile: {variant:'personal', username:'owner'}, edges: [], nodes: [
+        {kind:'domain', label:'First', domain:'all'}, {kind:'domain', label:'Second', domain:'other'}
+    ]}; configureIdentity(app.state);`);
+
+    // Act
+    for (let index = 0; index < 3; index++) harness.handlers.get('#domain-button:click')();
+
+    // Assert
+    assert.deepEqual(labels, ['All namespaces', 'First', 'Second', 'All namespaces']
+        .map(label => `Change namespace filter, current selection ${label}`));
+});
+
+for (const ok of [true, false]) {
+    test(`stale light response cannot replace a newer dark SVG, success ${ok}`, async () => {
+        // Arrange
+        const harness = await browserHarness();
+        const light = Promise.withResolvers();
+        harness.context.fetch = path => path.includes('light') ? light.promise : { ok: true, text: () => 'dark' };
+        harness.evaluate(`app.renderer = {}; mediaLight.matches = true; updateMotionButton = () => {};
+            parseProfileSvg = name => ({ name, setAttribute() {}, querySelectorAll: () => [] });
+            updateLayer = () => {};`);
+        const first = harness.evaluate('loadProfile()');
+        await harness.evaluate('mediaLight.matches = false; loadProfile()');
+
+        // Act
+        light.resolve({ ok, text: () => 'light' });
+        await first;
+
+        // Assert
+        assert.equal(harness.elements.get('#profile-view').children[0].name, 'dark');
+        assert.equal(harness.elements.get('#profile-view').textContent, '');
+    });
+}
+
+test('resizing the overview leaves hidden canvas backing stores untouched', async () => {
+    // Arrange
+    const harness = await browserHarness();
+    harness.evaluate(`app.renderer = { resize() { throw Error('hidden resize'); } };
+        stage.getBoundingClientRect = () => ({ width: 900, height: 700 });`);
+
+    // Act
+    harness.evaluate('resize()');
+
+    // Assert
+    assert.equal(harness.elements.get('#gl-canvas').width, undefined);
+    assert.equal(harness.elements.get('#label-canvas').height, undefined);
+});
+
+for (const [offset, expected] of [[0, 'near'], [13, 'near'], [14, undefined]]) {
+    test(`panned and zoomed hit targets retain their minimum screen radius at offset ${offset}`, async () => {
+        // Arrange
+        const harness = await browserHarness();
+        harness.evaluate(`app.layer = 'systems'; app.size = { width: 900, height: 840, fit: .5 };
+            app.camera = { x: 30, y: 40, zoom: 2 };
+            app.nodes = [{ kind: 'component', id: 'far' }, { kind: 'component', id: 'near' }];
+            app.positions = [894, 840, 900, 840];`);
+
+        // Act
+        const hit = harness.evaluate(`hitTest(${480 + offset}, 460)`);
+
+        // Assert
+        assert.equal(hit?.id, expected);
     });
 }

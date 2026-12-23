@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises';
 
 /**
  * Exercise keyboard, touch, WASM, responsive layout, and failure recovery in Chromium.
- * @param {{browser: import('playwright').Browser, base: string, output: string}} options Runtime and artifact location.
+ * @param {{browser: import('playwright').Browser, base: string, output: string, results?: object[]}} options
+ * Browser, site, output directory and optional progress collector.
  * @returns {Promise<{results: object[]}>} Results for all interaction groups.
  */
-export async function runInteractionChecks({ browser, base, output }) {
+export async function runInteractionChecks({ browser, base, output, results = [] }) {
     const context = await browser.newContext({
         viewport: { width: 1500, height: 1100 },
         colorScheme: 'dark',
@@ -15,7 +16,6 @@ export async function runInteractionChecks({ browser, base, output }) {
     });
 
     try {
-        const results = [];
         const errors = [];
         const page = await context.newPage();
         page.on('pageerror', error => errors.push(error.message));
@@ -25,7 +25,9 @@ export async function runInteractionChecks({ browser, base, output }) {
             }
         });
 
+        await checkMobileStartup(context, base);
         await page.goto(base);
+        await page.waitForSelector('.topbar:not([inert])');
         await page.waitForFunction(() => document.querySelector('#engine-label').textContent.includes('RUST/WASM'));
         await page.waitForSelector('#profile-view svg');
 
@@ -84,16 +86,10 @@ export async function runInteractionChecks({ browser, base, output }) {
         results.push({ check: 'variant-owned personal and organization chrome in dark and light', ...chrome });
 
         const projectButton = page.locator('#node-list button').first();
-        await page.locator('.semantic-profile summary').click();
-        await projectButton.focus();
-        await page.keyboard.press('Enter');
-
-        assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false');
-        assert.equal(await page.locator('#detail-close').evaluate(element => document.activeElement === element), true);
-        await page.keyboard.press('Escape');
-
-        assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'true');
-        assert.equal(await projectButton.evaluate(element => document.activeElement === element), true);
+        await checkKeyboardDetails(page, false);
+        await checkKeyboardDismissal(page);
+        await checkKeyboardDetails(page, true);
+        await checkKeyboardDismissal(page);
 
         const packageLinks = await page.locator('#profile-view a[href*="nuget.org"]')
             .evaluateAll(elements => elements.map(element => element.getAttribute('href')));
@@ -106,8 +102,13 @@ export async function runInteractionChecks({ browser, base, output }) {
         await firstPackage.focus();
 
         assert.equal(await firstPackage.evaluate(element => document.activeElement === element), true);
-        results.push({ check: 'keyboard details, focus return, package links', packageLinks });
+        results.push({
+            check: 'keyboard details and focus return with closed/open navigation, package links',
+            packageLinks,
+        });
 
+        // A previous keyboard check leaves the disclosure open. Exercise the transition from closed.
+        await page.locator('.semantic-profile details').evaluate(element => { element.open = false; });
         await page.setViewportSize({ width: 390, height: 600 });
         await page.evaluate(async () => {
             window.scrollTo(0, 0);
@@ -242,6 +243,8 @@ export async function runInteractionChecks({ browser, base, output }) {
         await fallback.waitForFunction(() => document.querySelector('#engine-label').textContent
             .includes('JAVASCRIPT FALLBACK / CANVAS2D'));
 
+        await fallback.waitForSelector('#profile-view svg');
+
         assert.equal(await fallback.locator('#profile-view svg').count(), 1);
         results.push({
             check: 'intentional missing WASM and unavailable WebGL fallback',
@@ -266,12 +269,20 @@ export async function runInteractionChecks({ browser, base, output }) {
 
         await history.goto(base);
         await history.waitForFunction(() => document.querySelector('#history-select').options.length === 2);
+        const namespace = history.locator('#domain-button');
+
+        if (await namespace.isVisible()) {
+            await namespace.click();
+            assert.ok(await history.locator('#profile-view .is-filtered').count() > 0);
+        }
+
         await history.locator('#history-select').selectOption(hash.toLowerCase());
         await history.waitForFunction(() => document.querySelector('#state-label').textContent.toLowerCase().includes('abcd'));
 
         assert.equal(await history.locator('[data-layer="overview"]').isDisabled(), true);
         await history.locator('#history-select').selectOption('');
         await history.waitForFunction(() => !document.querySelector('[data-layer="overview"]').disabled);
+        assert.equal(await history.locator('#profile-view .is-filtered').count(), 0);
         results.push({ check: 'historical snapshot and current-state restoration' });
 
         await history.unroute(`**/history/${filename}`);
@@ -326,6 +337,101 @@ export async function runInteractionChecks({ browser, base, output }) {
     } finally {
         await context.close();
     }
+}
+
+/**
+ * Open a cold mobile page while optional history is pending, then operate the visible controls.
+ * @param {import('playwright').BrowserContext} context Isolated browser context.
+ * @param {string} base Root of the generated site.
+ */
+async function checkMobileStartup(context, base) {
+    // Arrange
+    const page = await context.newPage();
+    const history = Promise.withResolvers();
+
+    try {
+        await page.setViewportSize({ width: 390, height: 600 });
+        await page.route('**/history/index.json', async route => {
+            await history.promise;
+            await route.fulfill({ json: { schema_version: 3, states: [] } });
+        });
+
+        // Act
+        await Promise.all([page.waitForRequest('**/history/index.json'), page.goto(base)]);
+        await page.waitForSelector('#profile-view svg', { state: 'attached' });
+        const motion = page.locator('#motion-button');
+        await motion.click();
+
+        // Assert
+        assert.equal(await motion.getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.locator('.semantic-profile details').evaluate(element => element.open), true);
+
+        if (await page.locator('#domain-button').isVisible()) {
+            await checkMobileNamespace(page);
+        }
+    } finally {
+        history.resolve();
+        await page.close();
+    }
+}
+
+/** Check that a narrow viewport exposes the selected namespace in text and to assistive technology. */
+async function checkMobileNamespace(page) {
+    // Arrange
+    const button = page.locator('#domain-button');
+    const label = page.locator('#domain-label');
+    const before = await label.textContent();
+
+    // Act
+    await button.click();
+
+    // Assert
+    const current = await label.textContent();
+    assert.notEqual(current, before);
+    assert.equal(await label.isVisible(), true);
+    assert.ok((await button.getAttribute('aria-label')).includes(current));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+}
+
+/**
+ * Open details by keyboard without assuming the navigation's initial disclosure state.
+ * @param {import('playwright').Page} page Loaded interactive profile.
+ * @param {boolean} initiallyOpen Disclosure state for this independent regression case.
+ * @returns {Promise<void>} Resolves after keyboard activation and focus checks pass.
+ */
+async function checkKeyboardDetails(page, initiallyOpen) {
+    // Arrange
+    const navigation = page.locator('.semantic-profile details');
+    const projectButton = page.locator('#node-list button').first();
+    await navigation.evaluate((element, open) => { element.open = open; }, initiallyOpen);
+
+    // A blind toggle closes an expanded list, leaving keyboard focus on its summary.
+    if (!await navigation.evaluate(element => element.open)) {
+        await page.locator('.semantic-profile summary').click();
+    }
+
+    await projectButton.focus();
+
+    // Act
+    await page.keyboard.press('Enter');
+
+    // Assert
+    assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false',
+        `Keyboard activation must open details with initially ${initiallyOpen ? 'open' : 'closed'} navigation.`);
+    assert.equal(await page.locator('#detail-close').evaluate(element => document.activeElement === element), true);
+}
+
+/** Verify Escape closes the inspector and restores focus to its initiating project button. */
+async function checkKeyboardDismissal(page) {
+    // Arrange
+    const projectButton = page.locator('#node-list button').first();
+
+    // Act
+    await page.keyboard.press('Escape');
+
+    // Assert
+    assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'true');
+    assert.equal(await projectButton.evaluate(element => document.activeElement === element), true);
 }
 
 /**

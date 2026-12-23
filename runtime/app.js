@@ -35,8 +35,10 @@ const app = {
     simulator: null,
     engine: 'JAVASCRIPT FALLBACK',
     layer: 'overview',
-    domain: 'all',
-    domainCycle: ['all'],
+    // Domain IDs may literally be 'all', so the unfiltered choice needs a non-string value.
+    domain: null,
+    domainCycle: [null],
+    profileRequest: 0,
     domainLabels: new Map(),
     organizationDomains: new Set(),
     domainNodes: [],
@@ -66,7 +68,6 @@ async function boot() {
     LOGICAL_HEIGHT = app.state.canvas.height;
     app.nodes = app.state.nodes;
     configureIdentity(app.state);
-    document.querySelector('#mobile-identity').textContent = app.state.profile?.tagline ?? '';
     app.edges = app.state.edges;
     app.nodeById = new Map(app.nodes.map((node, index) => [node.id, { node, index }]));
     app.positions = new Float32Array(app.nodes.flatMap(node => [node.x, node.y]));
@@ -80,12 +81,15 @@ async function boot() {
     stateLabel.textContent = `STATE ${formatHash(app.state.semantic_hash)} / ${app.state.mode.toUpperCase()}`;
     renderMetrics();
     renderNavigation();
-    await loadProfile();
-    await loadHistory();
     bindEvents();
     updateMotionButton();
-    resize();
+    updateLayer();
+    document.querySelector('.topbar').inert = false;
     requestAnimationFrame(frame);
+
+    // History is optional and can respond much later than the interactive graph.
+    void loadHistory();
+    await loadProfile();
 }
 
 /** Apply public identity using DOM text APIs so authored labels cannot inject markup. */
@@ -129,9 +133,9 @@ function configureIdentity(state) {
         if (node.scope === 'organization') app.organizationDomains.add(node.domain);
     }
 
-    app.domainCycle = ['all', ...app.domainLabels.keys()];
-    app.domain = 'all';
-    domainLabel.textContent = 'All namespaces';
+    app.domainCycle = [null, ...app.domainLabels.keys()];
+    app.domain = null;
+    updateProfileFilter();
     domainButton.hidden = app.domainLabels.size < 2;
     const links = document.querySelector('.footer-links');
     links.replaceChildren();
@@ -232,8 +236,6 @@ function bindEvents() {
     domainButton.addEventListener('click', () => {
         const current = app.domainCycle.indexOf(app.domain);
         app.domain = app.domainCycle[(current + 1) % app.domainCycle.length];
-        domainLabel.textContent = app.domain === 'all' ? 'All namespaces' :
-            app.domainLabels.get(app.domain) ?? app.domain;
         renderNavigation();
         updateProfileFilter();
         intro.classList.add('is-muted');
@@ -404,6 +406,13 @@ function resize() {
         document.querySelector('.semantic-profile details').open = true;
     }
 
+    // The full-length SVG can be much taller than the viewport. It needs no canvas backing store.
+    if (app.layer === 'overview') {
+        syncProfileAnimations();
+
+        return;
+    }
+
     const rect = stage.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     app.size = {
@@ -413,9 +422,12 @@ function resize() {
         fit: Math.min(rect.width / LOGICAL_WIDTH, rect.height / LOGICAL_HEIGHT) * 1.08,
     };
 
+    const width = Math.round(app.size.width * dpr);
+    const height = Math.round(app.size.height * dpr);
+
     for (const canvas of [glCanvas, labelCanvas]) {
-        canvas.width = Math.round(rect.width * dpr);
-        canvas.height = Math.round(rect.height * dpr);
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
     }
 
     app.renderer.resize(app.size);
@@ -541,7 +553,7 @@ function nodeAlpha(node) {
         else alpha = .08;
     }
 
-    if (app.domain !== 'all') {
+    if (app.domain !== null) {
         if (node.domain === app.domain) alpha *= 1;
         else if (node.domain == null && node.kind === 'technology') alpha *= .74;
         else alpha *= .06;
@@ -600,12 +612,10 @@ function projectPosition(x, y, output) {
 
 /** Convert canonical coordinates through camera pan and zoom. */
 function logicalToScreen(x, y) {
-    const scale = app.size.fit * app.camera.zoom;
+    const point = {};
+    projectPosition(x, y, point);
 
-    return {
-        x: (x - LOGICAL_WIDTH / 2) * scale + app.size.width / 2 + app.camera.x,
-        y: (y - LOGICAL_HEIGHT / 2) * scale + app.size.height / 2 + app.camera.y,
-    };
+    return point;
 }
 
 /** Invert the camera transform for cursor-centered zoom. */
@@ -621,16 +631,23 @@ function screenToLogical(x, y) {
 /** Choose the nearest visible node inside a usable pointer target. */
 function hitTest(x, y) {
     let best = null;
-    let bestDistance = Infinity;
+    let bestSquared = Infinity;
+    // The camera is uniformly scaled. Invert it once per pointer event instead of projecting every node.
+    const pointer = screenToLogical(x, y);
+    const minimumRadius = 13 / (app.size.fit * app.camera.zoom);
+
     for (let index = 0; index < app.nodes.length; index++) {
         const node = app.nodes[index];
         if (nodeAlpha(node) < .08 || node.kind === 'domain') continue;
-        const position = logicalToScreen(app.positions[index * 2], app.positions[index * 2 + 1]);
-        const distance = Math.hypot(position.x - x, position.y - y);
-        const threshold = Math.max(13, nodeSize(node) * app.size.fit * app.camera.zoom * .75);
-        if (distance <= threshold && distance < bestDistance) {
+
+        const dx = app.positions[index * 2] - pointer.x;
+        const dy = app.positions[index * 2 + 1] - pointer.y;
+        const squared = dx * dx + dy * dy;
+        const radius = Math.max(minimumRadius, nodeSize(node) * .75);
+
+        if (squared <= radius * radius && squared < bestSquared) {
             best = node;
-            bestDistance = distance;
+            bestSquared = squared;
         }
     }
 
@@ -786,7 +803,7 @@ function drawOverlay(visual, palette, time) {
 function drawFieldContour(context, lx, ly, lrx, lry, color, alpha) {
     const center = logicalToScreen(lx, ly);
     const scale = app.size.fit * app.camera.zoom;
-    context.globalAlpha = alpha * (app.domain === 'all' ? 1 : .55);
+    context.globalAlpha = alpha * (app.domain === null ? 1 : .55);
     context.strokeStyle = color;
     context.lineWidth = 1;
     context.setLineDash([2, 10]);
@@ -968,16 +985,23 @@ class CanvasFallbackRenderer {
             context.stroke();
         }
 
-        for (const item of [...frame.nodes, ...frame.particles]) {
+        this.drawPoints(frame.nodes);
+        this.drawPoints(frame.particles);
+        context.shadowBlur = 0;
+        context.globalAlpha = 1;
+    }
+
+    /** Preserve draw order while reusing the two frame buffers directly. */
+    drawPoints(points) {
+        const context = this.context;
+
+        for (const item of points) {
             context.globalAlpha = item.alpha;
             context.fillStyle = item.color;
             context.shadowColor = item.color;
             context.shadowBlur = Math.min(18, item.size * .5);
             context.beginPath(); context.arc(item.x, item.y, Math.max(1.5, item.size * .28), 0, TAU); context.fill();
         }
-
-        context.shadowBlur = 0;
-        context.globalAlpha = 1;
     }
 }
 
@@ -1072,7 +1096,7 @@ function renderNavigation() {
     const list = document.querySelector('#node-list');
     list.replaceChildren();
     const nodes = app.nodes.filter(node => node.kind !== 'domain' &&
-        (app.domain === 'all' || node.domain === app.domain || node.domain == null));
+        (app.domain === null || node.domain === app.domain || node.domain == null));
 
     for (const node of nodes) {
         const item = document.createElement('li');
@@ -1268,12 +1292,18 @@ async function loadProfile() {
     const host = document.querySelector('#profile-view');
     if (!app.renderer) return;
 
+    const request = ++app.profileRequest;
+
     try {
         const response = await fetch(`./sourcefield.${mediaLight.matches ? 'light' : 'dark'}.svg`);
 
         if (!response.ok) throw new Error('Profile unavailable');
 
-        const svg = parseProfileSvg(await response.text());
+        const source = await response.text();
+
+        if (request !== app.profileRequest) return;
+
+        const svg = parseProfileSvg(source);
         // The semantic list remains the complete accessible representation of the graphic.
         svg.setAttribute('role', 'group');
         svg.setAttribute('aria-label', 'Project field. Use the project list for details.');
@@ -1298,6 +1328,8 @@ async function loadProfile() {
         updateProfileFilter();
         updateMotionButton();
     } catch {
+        if (request !== app.profileRequest) return;
+
         host.textContent = 'The field image is unavailable. All project details are available below.';
     }
 
@@ -1306,8 +1338,13 @@ async function loadProfile() {
 
 /** Apply namespace selection equally to spatial and semantic presentations. */
 function updateProfileFilter() {
+    app.dirty = true;
+    const label = app.domain === null ? 'All namespaces' : app.domainLabels.get(app.domain) ?? app.domain;
+    domainLabel.textContent = label;
+    domainButton.setAttribute('aria-label', `Change namespace filter, current selection ${label}`);
+
     for (const element of document.querySelectorAll('#profile-view [data-domain]')) {
-        element.classList.toggle('is-filtered', app.domain !== 'all' && element.dataset.domain !== app.domain);
+        element.classList.toggle('is-filtered', app.domain !== null && element.dataset.domain !== app.domain);
     }
 }
 
@@ -1315,10 +1352,6 @@ function updateProfileFilter() {
 function updateLayer() {
     app.dirty = true;
     const overview = app.layer === 'overview';
-    if (window.matchMedia('(max-width: 700px)').matches) {
-        document.querySelector('.semantic-profile details').open = true;
-    }
-
     stage.classList.toggle('profile-mode', overview);
     document.querySelector('#profile-view').hidden = !overview;
     document.querySelector('#gesture-hint').hidden = overview;
@@ -1384,9 +1417,13 @@ async function loadHistory() {
     } catch {
         // An absent archive does not invalidate the current profile.
         select.disabled = true;
+
+        return;
     }
 
     let request = 0;
+    let activeSelection = '';
+    select.disabled = files.size === 0;
 
     select.addEventListener('change', async () => {
         const currentRequest = ++request;
@@ -1410,7 +1447,8 @@ async function loadHistory() {
                 return;
             }
 
-            document.querySelector('[data-layer="overview"]').disabled = Boolean(select.value);
+            activeSelection = selected;
+            document.querySelector('[data-layer="overview"]').disabled = Boolean(selected);
             app.simulator.free?.();
             app.simulator = simulator;
             app.engine = simulator.engineLabel;
@@ -1435,18 +1473,51 @@ async function loadHistory() {
         } catch {
             if (currentRequest !== request) return;
 
+            select.value = activeSelection;
             stateLabel.textContent = 'SNAPSHOT UNAVAILABLE';
         }
     });
 }
 
 
+/** Check optional collections before the active graph can be detached by a malformed archive. */
+function optionalList(values, accepts) {
+    return values == null || (Array.isArray(values) && values.every(accepts));
+}
+
+/** Presentation text is consumed as plain strings by the inspector and navigation. */
+function isText(value) {
+    return typeof value === 'string';
+}
+
+/** Reject malformed presentation fields before any visible view or engine is replaced. */
+function validatePresentation(state) {
+    const { presentation, profile } = state;
+    const handle = profile.variant === 'organization' ? profile.organization : profile.username;
+    const labeled = value => isText(value?.label);
+    const text = [
+        state.generated_at, profile.tagline, profile.maintainer?.username, profile.maintainer?.role,
+        presentation?.platform_note, presentation?.learning_note,
+    ];
+
+    if (text.some(value => value != null && !isText(value)) ||
+        (handle != null && (!isText(handle) || !handle.isWellFormed())) ||
+        !optionalList(presentation?.main_stack, isText) ||
+        !optionalList(presentation?.supporting_stack, isText) ||
+        !optionalList(presentation?.platforms, isText) ||
+        !optionalList(presentation?.hardware, value => labeled(value) && isText(value.detail)) ||
+        !optionalList(state.interests, labeled) || !optionalList(state.learning, labeled) ||
+        !optionalList(state.organizations, value => isText(value?.id))) {
+        throw new Error('Invalid snapshot presentation');
+    }
+}
+
 /** Reject invalid snapshot geometry before replacing the active engine or graph. */
 function validateState(state) {
     if (!state || state.schema_version !== 3 || !Array.isArray(state.nodes) || !Array.isArray(state.edges) || !state.canvas ||
         !state.profile || !['personal', 'organization'].includes(state.profile.variant) ||
         !state.stats || typeof state.mode !== 'string' || state.nodes.length > 512 || state.edges.length > 8192 ||
-        !/^[a-f0-9]{16,64}$/i.test(state.semantic_hash ?? '')) {
+        !isText(state.semantic_hash) || !/^[a-f0-9]{16,64}$/i.test(state.semantic_hash)) {
         throw new Error('Invalid state');
     }
 
@@ -1459,9 +1530,11 @@ function validateState(state) {
         throw new Error('Organization state contains personal content');
     }
 
+    validatePresentation(state);
     const { width, height } = state.canvas;
 
-    if (![width, height].every(value => Number.isFinite(value) && value > 0 && value <= 100000)) {
+    if ((state.canvas.motion_seconds != null && !Number.isFinite(state.canvas.motion_seconds)) ||
+        ![width, height].every(value => Number.isFinite(value) && value > 0 && value <= 100000)) {
         throw new Error('Invalid canvas');
     }
 
@@ -1469,6 +1542,11 @@ function validateState(state) {
 
     for (const node of state.nodes) {
         if (!node || typeof node.id !== 'string' || identifiers.has(node.id) ||
+            (node.surface_label != null && !isText(node.surface_label)) ||
+            (node.summary != null && !isText(node.summary)) ||
+            (node.scope != null && !isText(node.scope)) || (node.kind != null && !isText(node.kind)) ||
+            !optionalList(node.display_stack, isText) || !optionalList(node.tags, isText) ||
+            !optionalList(node.details, isText) || (node.domain != null && !isText(node.domain)) ||
             typeof node.label !== 'string' || !Number.isFinite(node.x) || !Number.isFinite(node.y) ||
             node.x < 0 || node.y < 0 || node.x > width || node.y > height) {
             throw new Error('Invalid node');

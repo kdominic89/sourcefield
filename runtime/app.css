@@ -727,7 +727,8 @@ because shrinking long package labels makes a graph unreadable. */
   cursor: pointer;
 }
 
-#profile-view .is-filtered {
+/* Detailed package rows inherit the visual effect of their filtered family. */
+#profile-view .is-filtered:not(.is-filtered *) {
   opacity: .12;
 }
 
@@ -799,6 +800,12 @@ because shrinking long package labels makes a graph unreadable. */
   min-width: 0;
 }
 
+#detail-list button {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+#detail-list button,
 #node-list button {
   background: none;
   border: 0;

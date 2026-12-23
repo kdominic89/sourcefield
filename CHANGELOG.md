@@ -26,6 +26,8 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ### Fixed
 
+- Make individual packages selectable from compact families in Systems. Apply namespace dimming
+  once to detailed rows and restore current project details after a theme change in history.
 - Keep short badge labels at their natural width. Reserve room for hidden projects and curve
   controls, and account for custom radii and labels when placing imported projects.
 - Preserve explicit package labels on promotion. Report local manifest error positions without

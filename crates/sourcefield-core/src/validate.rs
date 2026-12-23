@@ -56,6 +56,28 @@ pub(crate) fn validate_authored_config(config: &Config) -> Result<(), Validation
     validate_configuration(config, ValidationPhase::Authored)
 }
 
+/// Check both inputs to the project radius before measuring or placing a project.
+pub(crate) fn validate_project_size(project: &crate::ProjectConfig) -> Result<(), ValidationError> {
+    if project
+        .radius
+        .is_some_and(|radius| !radius.is_finite() || !(1.0..=200.0).contains(&radius))
+    {
+        return Err(ValidationError::InvalidValue(format!(
+            "project:{} radius must be finite and in 1..=200",
+            project.id
+        )));
+    }
+
+    if !project.weight.is_finite() || !(0.0..=1.0).contains(&project.weight) {
+        return Err(ValidationError::InvalidValue(format!(
+            "project:{} weight must be finite and in 0..=1",
+            project.id
+        )));
+    }
+
+    Ok(())
+}
+
 /// Authored inputs may name selected imports that are unavailable until composition.
 #[derive(Clone, Copy)]
 enum ValidationPhase {
@@ -353,16 +375,7 @@ fn validate_configuration(
         insert(&mut ids, &format!("project:{}", project.id))?;
         domain_reference(&domains, &project.domain, &project.id)?;
         anchor(project.anchor, config, "project", &project.id)?;
-        if !project.weight.is_finite()
-            || !(0.0..=1.0).contains(&project.weight)
-            || project
-                .radius
-                .is_some_and(|radius| !radius.is_finite() || !(1.0..=200.0).contains(&radius))
-        {
-            return Err(ValidationError::InvalidValue(
-                "project weight or radius".into(),
-            ));
-        }
+        validate_project_size(project)?;
 
         if let Some(repository) = &project.repository {
             if project.visibility == Visibility::PrivateAbstract {

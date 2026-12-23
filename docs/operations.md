@@ -17,6 +17,10 @@ including the shared manifest revision. Never edit generated archives to bypass 
 A syntax error in a local organization manifest identifies the import and, when available, the
 line and column. Remote and replayed inputs keep a generic error. Diagnostics omit manifest text.
 
+For imported projects, check the project ID in the placement error. A radius must be finite and
+between 1 and 200 inclusive. If a label cannot fit even in the middle column, shorten its surface
+label or prefix. If the grid has no free slot, check the occupied positions and radii instead.
+
 ## Explicit destinations
 
 `sourcefield generate --root PATH` resolves consumer input/output paths below that root. Select asset

@@ -34,6 +34,7 @@ records actual publication and its date. Unassigned future changes belong under 
   exposing manifest contents.
 - Check both adaptive layouts with generated browser fixtures. Reject SVG declarations before
   parsing, isolate native WASM build tools from loader overrides and update temporary clone cleanup.
+- Identify invalid project sizes, labels that cannot fit and exhausted placement grids separately.
 
 ## 0.1.4
 

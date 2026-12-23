@@ -1028,3 +1028,154 @@ fn stale_domain_radius_identifies_the_missing_domain() {
     assert!(error.contains("radius"));
     assert!(error.contains("domain:absent"));
 }
+
+#[test]
+fn automatic_grid_reports_the_invalid_radius_before_testing_label_width() {
+    // Arrange
+    let mut config = base();
+    let mut group = organization("alpha");
+    group.projects[0].surface_label = "W".repeat(200);
+
+    config
+        .layout
+        .radii
+        .insert("project:alpha/database".into(), 201.0);
+
+    // Act
+    let result = compose_organizations(&config, &[group], &LayoutAssignments::new());
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("project:alpha/database"));
+    assert!(error.contains("radius"));
+    assert!(error.contains("1..=200"));
+}
+
+#[test]
+fn automatic_grid_identifies_an_impossibly_wide_title() {
+    // Arrange
+    let config = base();
+    let mut group = organization("alpha");
+    group.projects[0].surface_label = "W".repeat(200);
+
+    // Act
+    let result = compose_organizations(&config, &[group], &LayoutAssignments::new());
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("project:alpha/database"));
+    assert!(error.contains("surface label cannot fit canvas"));
+    assert!(error.contains("Shorten"));
+}
+
+#[test]
+fn automatic_grid_distinguishes_exhaustion_from_a_label_that_cannot_fit() {
+    // Arrange
+    let config = base();
+    let mut group = orbital_organization("alpha", 401);
+    // The title fits only the middle column. Reserve all 400 rows of that column.
+    group.projects[0].surface_label = "W".repeat(40);
+    let retained = (0..400)
+        .map(|row| {
+            let key = format!("project:alpha/next-{}", row + 1);
+
+            (key, [900.0, 610.0 + row as f32 * 240.0])
+        })
+        .collect();
+
+    // Act
+    let result = compose_organizations(&config, &[group], &retained);
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("project:alpha/database"));
+    assert!(error.contains("no free slot"));
+}
+
+#[test]
+fn automatic_grid_preserves_explicit_and_retained_slots_at_the_radius_limits() {
+    // Arrange
+    let mut config = base();
+    let group = orbital_organization("alpha", 2);
+    let retained = [("project:alpha/next-1".into(), [1400.0, 850.0])].into();
+
+    config
+        .layout
+        .overrides
+        .insert("project:alpha/database".into(), [280.0, 850.0]);
+    config
+        .layout
+        .radii
+        .insert("project:alpha/database".into(), 1.0);
+    config
+        .layout
+        .radii
+        .insert("project:alpha/next-1".into(), 200.0);
+
+    // Act
+    let (_, positions) = compose_organizations(&config, &[group], &retained).unwrap();
+
+    // Assert
+    assert_eq!(positions["project:alpha/database"], [280.0, 850.0]);
+    assert_eq!(positions["project:alpha/next-1"], [1400.0, 850.0]);
+}
+
+#[test]
+fn automatic_grid_rejects_a_nonfinite_retained_radius_before_collision_checks() {
+    // Arrange
+    let mut config = base();
+    let group = organization("alpha");
+    let retained = [("project:alpha/database".into(), [900.0, 400.0])].into();
+
+    config
+        .layout
+        .radii
+        .insert("project:alpha/database".into(), f32::INFINITY);
+
+    // Act
+    let result = compose_organizations(&config, &[group], &retained);
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("project:alpha/database"));
+    assert!(error.contains("finite"));
+    assert!(error.contains("radius"));
+}
+
+#[test]
+fn automatic_grid_uses_the_center_for_titles_that_cannot_fit_the_outer_columns() {
+    // Arrange
+    let config = base();
+    let mut group = organization("alpha");
+    group.projects[0].surface_label = "W".repeat(40);
+
+    // Act
+    let (_, positions) =
+        compose_organizations(&config, &[group], &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    assert_eq!(positions["project:alpha/database"], [900.0, 610.0]);
+}
+
+#[test]
+fn invalid_inline_weight_override_identifies_the_project_and_weight_bounds() {
+    // Arrange
+    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let key = format!("project:{}", config.projects[0].id);
+
+    config.layout.weights.insert(key.clone(), -0.5);
+
+    // Act
+    let result = compose_organizations(&config, &[], &LayoutAssignments::new());
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains(&key));
+    assert!(error.contains("weight"));
+    assert!(error.contains("0..=1"));
+}

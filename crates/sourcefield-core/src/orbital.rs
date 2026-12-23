@@ -23,6 +23,16 @@ impl ConnectionControls {
         }
     }
 
+    /// SVG reflects the second control at the join. The implied handle can leave the
+    /// viewport even when all four explicitly authored coordinates fit.
+    pub(crate) fn reflected_handle(&self) -> Option<[f32; 2]> {
+        let Self::Smooth([_, b, join, _]) = self else {
+            return None;
+        };
+
+        Some([2.0 * join[0] - b[0], 2.0 * join[1] - b[1]])
+    }
+
     /// Reject malformed routes before their numeric coordinates reach SVG attributes.
     pub(crate) fn validate(
         &self,
@@ -42,16 +52,12 @@ impl ConnectionControls {
             )));
         }
 
-        if let Self::Smooth([_, b, join, _]) = self {
-            // SVG reflects the second control at the join, which can leave the viewport
-            // even when all four explicitly authored coordinates fit.
-            let reflected = [2.0 * join[0] - b[0], 2.0 * join[1] - b[1]];
-
-            if !id.starts_with("domain:") || !inside(reflected) {
-                return Err(ValidationError::InvalidValue(format!(
-                    "smooth bridge: {id}"
-                )));
-            }
+        if let Some(reflected) = self.reflected_handle()
+            && (!id.starts_with("domain:") || !inside(reflected))
+        {
+            return Err(ValidationError::InvalidValue(format!(
+                "smooth bridge: {id}"
+            )));
         }
 
         Ok(())

@@ -274,3 +274,56 @@ fn legacy_does_not_build_a_second_family_index() {
     // Assert
     assert!(prepared.families.is_empty());
 }
+
+#[test]
+fn compact_badges_and_readable_summaries_keep_their_natural_width() {
+    // Arrange
+    let mut config = fixture();
+    let group = &mut config.publications[0];
+    group.summary = "EF Core provider, spatial types and caching".into();
+    let info = group.family_info.as_mut().unwrap();
+
+    info.badges = ["MySQL", "PostgreSQL", "SQLite", "SQL Server"]
+        .map(|label| sourcefield_core::FamilyBadge {
+            label: label.to_string(),
+            icon: Some("builtin:database-safe".into()),
+            package: None,
+        })
+        .to_vec();
+
+    // Act
+    let svg = render_view(&config);
+
+    // Assert
+    assert!(svg.contains(">MySQL</text>"));
+    assert!(svg.contains(">EF Core provider, spatial types and caching</text>"));
+    assert!(!svg.contains("textLength="));
+}
+
+#[test]
+fn very_wide_badges_still_fit_the_card() {
+    // Arrange
+    let mut config = fixture();
+    let info = config.publications[0].family_info.as_mut().unwrap();
+    info.badges[0].label = "W".repeat(36);
+
+    // Act
+    let svg = render_view(&config);
+
+    // Assert
+    assert!(svg.contains("textLength=\"418\""));
+}
+
+#[test]
+fn narrow_glyphs_are_not_stretched_to_the_summary_width() {
+    // Arrange
+    let mut config = fixture();
+    config.publications[0].summary = "i".repeat(45);
+    config.publications[0].family_info = None;
+
+    // Act
+    let svg = render_view(&config);
+
+    // Assert
+    assert!(!svg.contains("textLength="));
+}

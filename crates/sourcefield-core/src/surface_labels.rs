@@ -2,6 +2,7 @@
 
 use crate::{Config, ValidationError};
 
+#[derive(Clone, Copy)]
 struct LabelBox<'a> {
     id: &'a str,
     project: bool,
@@ -11,6 +12,7 @@ struct LabelBox<'a> {
     bottom: f32,
 }
 
+#[derive(Clone, Copy)]
 struct Circle<'a> {
     id: &'a str,
     project: bool,
@@ -19,13 +21,19 @@ struct Circle<'a> {
     radius: f32,
 }
 
-/// Reject text envelopes that clip the canvas or overlap other primary labels and circles.
-pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationError> {
-    let scale = config.render.width as f32 / 1800.0;
-    let mut labels = Vec::with_capacity(config.projects.len() * 2 + config.domains.len());
-    let mut circles = Vec::with_capacity(config.projects.len() + config.domains.len());
+/// A label and its optional prefix travel together with the disk during slot search.
+/// Candidate checks use the same envelopes and intersection tests as final admission.
+#[derive(Clone, Copy)]
+pub(crate) struct Footprint<'a> {
+    disk: Circle<'a>,
+    title: LabelBox<'a>,
+    prefix: Option<LabelBox<'a>>,
+}
 
-    for domain in &config.domains {
+impl<'a> Footprint<'a> {
+    /// Measure a domain using its consumer-owned radius.
+    pub(crate) fn hub(config: &Config, domain: &'a crate::DomainConfig) -> Self {
+        let scale = config.render.width as f32 / 1800.0;
         let radius = config.domain_radius(domain);
         let style = domain
             .icon
@@ -39,7 +47,7 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
             radius + 30.0 * scale
         };
 
-        labels.push(label_box(
+        let title = label_box(
             &domain.id,
             false,
             &domain.label,
@@ -47,23 +55,30 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
             baseline,
             style.map_or(21, |label| label.size) as f32 * scale,
             style.is_some(),
-        ));
-        circles.push(Circle {
-            id: &domain.id,
-            project: false,
-            x: domain.anchor[0],
-            y: domain.anchor[1],
-            radius,
-        });
+        );
+
+        Self {
+            disk: Circle {
+                id: &domain.id,
+                project: false,
+                x: domain.anchor[0],
+                y: domain.anchor[1],
+                radius,
+            },
+            title,
+            prefix: None,
+        }
     }
 
-    for project in &config.projects {
+    /// Measure once per project, including its resolved accent artwork and title style.
+    pub(crate) fn project(config: &Config, project: &'a crate::ProjectConfig) -> Self {
+        let scale = config.render.width as f32 / 1800.0;
         let radius = crate::project_radius(project);
         let (title, prefix, style) = crate::orbital::project_title(config, project);
         let mut baseline = radius + style.map_or(25.0, |label| label.gap) * scale;
 
-        if let Some(prefix) = prefix {
-            labels.push(label_box(
+        let prefix = prefix.map(|prefix| {
+            let label = label_box(
                 &project.id,
                 true,
                 prefix,
@@ -71,11 +86,14 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
                 baseline - if style.is_some() { 5.0 * scale } else { 0.0 },
                 if style.is_some() { 13.0 } else { 12.0 } * scale,
                 style.is_some(),
-            ));
-            baseline += 26.0 * scale;
-        }
+            );
 
-        labels.push(label_box(
+            baseline += 26.0 * scale;
+
+            label
+        });
+
+        let title = label_box(
             &project.id,
             true,
             title,
@@ -83,14 +101,104 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
             baseline,
             style.map_or(23, |label| label.size) as f32 * scale,
             style.is_some(),
-        ));
-        circles.push(Circle {
-            id: &project.id,
-            project: true,
-            x: project.anchor[0],
-            y: project.anchor[1],
-            radius,
-        });
+        );
+
+        Self {
+            disk: Circle {
+                id: &project.id,
+                project: true,
+                x: project.anchor[0],
+                y: project.anchor[1],
+                radius,
+            },
+            title,
+            prefix,
+        }
+    }
+
+    /// Translate a measured envelope without remeasuring text for every grid candidate.
+    pub(crate) fn at(mut self, [x, y]: [f32; 2]) -> Self {
+        let dx = x - self.disk.x;
+        let dy = y - self.disk.y;
+
+        for label in std::iter::once(&mut self.title).chain(&mut self.prefix) {
+            label.left += dx;
+            label.right += dx;
+            label.top += dy;
+            label.bottom += dy;
+        }
+
+        self.disk.x = x;
+        self.disk.y = y;
+
+        self
+    }
+
+    /// Lowest occupied coordinate, including titles under large circles.
+    pub(crate) fn bottom(&self) -> f32 {
+        self.title.bottom.max(self.disk.y + self.disk.radius)
+    }
+
+    /// Width is fixed during placement. The canvas height grows after the last row.
+    pub(crate) fn fits_width(&self, width: f32) -> bool {
+        self.disk.x >= self.disk.radius
+            && self.disk.x + self.disk.radius <= width
+            && self
+                .labels()
+                .all(|label| label.left >= 0.0 && label.right <= width)
+    }
+
+    /// Check an automatic project against one reserved node in its owning region.
+    pub(crate) fn clears(&self, other: &Self, project_gap: f32) -> bool {
+        let dx = self.disk.x - other.disk.x;
+        let dy = self.disk.y - other.disk.y;
+        let gap = if other.disk.project { project_gap } else { 0.0 };
+
+        dx.hypot(dy) >= self.disk.radius + other.disk.radius + gap
+            && self.labels().all(|label| {
+                !label.intersects(&other.disk) && other.labels().all(|other| !label.overlaps(other))
+            })
+            && other.labels().all(|label| !label.intersects(&self.disk))
+    }
+
+    fn labels(&self) -> impl Iterator<Item = &LabelBox<'a>> {
+        std::iter::once(&self.title).chain(&self.prefix)
+    }
+}
+
+impl LabelBox<'_> {
+    fn overlaps(&self, other: &Self) -> bool {
+        self.top < other.bottom
+            && self.bottom > other.top
+            && self.left < other.right
+            && self.right > other.left
+    }
+
+    fn intersects(&self, circle: &Circle<'_>) -> bool {
+        let x = circle.x.clamp(self.left, self.right);
+        let y = circle.y.clamp(self.top, self.bottom);
+
+        (circle.x - x).hypot(circle.y - y) < circle.radius
+    }
+}
+
+/// Reject text envelopes that clip the canvas or overlap other primary labels and circles.
+pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationError> {
+    let mut labels = Vec::with_capacity(config.projects.len() * 2 + config.domains.len());
+    let mut circles = Vec::with_capacity(config.projects.len() + config.domains.len());
+    let hubs = config
+        .domains
+        .iter()
+        .map(|domain| Footprint::hub(config, domain));
+    let projects = config
+        .projects
+        .iter()
+        .map(|project| Footprint::project(config, project));
+
+    for footprint in hubs.chain(projects) {
+        labels.extend(footprint.prefix);
+        labels.push(footprint.title);
+        circles.push(footprint.disk);
     }
 
     labels.sort_by(|left, right| left.top.total_cmp(&right.top));
@@ -116,10 +224,7 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
             .iter()
             .take_while(|other| other.top < label.bottom)
         {
-            if (label.id != other.id || label.project != other.project)
-                && label.left < other.right
-                && label.right > other.left
-            {
+            if (label.id != other.id || label.project != other.project) && label.overlaps(other) {
                 return Err(ValidationError::InvalidValue(format!(
                     "surface label collision: {} and {}; adjust their layout or compact labels",
                     label.id, other.id
@@ -140,10 +245,7 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
                 continue;
             }
 
-            let x = circle.x.clamp(label.left, label.right);
-            let y = circle.y.clamp(label.top, label.bottom);
-
-            if (circle.x - x).hypot(circle.y - y) < circle.radius {
+            if label.intersects(circle) {
                 return Err(ValidationError::InvalidValue(format!(
                     "surface label overlaps circle: {} and {}; adjust their layout",
                     label.id, circle.id

@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use sourcefield_core::{
     COMPACT_ICON_OFFSET, EdgeKind, FAMILY_HEADING_OFFSET, IconDefinition, Node, NodeKind,
-    PlannedPackage, ProfileState, PublicationLayout, resolve_icon,
+    PlannedPackage, ProfileState, PublicationLayout, publication_text_width, resolve_icon,
 };
 
 use super::{Palette, PreparedPresentation, icons, open_link, path, xml};
@@ -296,9 +296,13 @@ impl<'a> Label<'a> {
             output.push_str(" class=\"mono\"");
         }
 
-        let factor = if self.mono { 0.63 } else { 0.55 };
+        let advance = if self.mono {
+            value.chars().count() as f32 * self.size * 0.63
+        } else {
+            publication_text_width(value, self.size)
+        };
 
-        if value.chars().count() as f32 * self.size * factor > width {
+        if advance > width {
             let _ = write!(
                 output,
                 " textLength=\"{width}\" lengthAdjust=\"spacingAndGlyphs\""

@@ -32,22 +32,60 @@ pub fn package_summary_extra(summary: &str) -> f32 {
         * 20.0
 }
 
+/// Maximum text width to the right of a compact family's artwork.
+pub const COMPACT_TEXT_WIDTH: f32 = 418.0;
+
+/// Estimate proportional SVG text advances in design pixels without requiring a host font.
+pub fn publication_text_width(value: &str, size: f32) -> f32 {
+    // Layout and SVG must agree before the host resolves its font stack. Classify glyphs
+    // in hundredths of an em so narrow letters and punctuation do not trigger stretching.
+    let advance: usize = value
+        .chars()
+        .map(|glyph| match glyph {
+            'i' | 'l' | '!' | '.' | ',' | ':' | ' ' | '|' => 26,
+            'f' | 'r' | 't' | 'I' | 'j' | '(' | ')' | '/' | '-' => 35,
+            'W' | '@' => 95,
+            'M' | 'm' | 'w' => 83,
+            _ if glyph.is_ascii_uppercase() => 66,
+            _ if glyph.is_ascii() => 53,
+            _ => 100,
+        })
+        .sum();
+
+    advance as f32 * size / 100.0
+}
+
+impl FamilyBadge {
+    /// Return the text inset and font size shared by row layout and SVG rendering.
+    pub fn text_metrics(&self) -> (f32, f32) {
+        if self.icon.is_some() {
+            (30.0, 15.5)
+        } else {
+            (0.0, 17.0)
+        }
+    }
+}
+
 /// Return badge offsets and widths in the same order used by the SVG and its links.
 pub fn badge_positions(badges: &[FamilyBadge]) -> impl Iterator<Item = (f32, f32, f32)> + '_ {
     let mut x = 0.0;
     let mut y = 0.0;
 
     badges.iter().map(move |badge| {
-        let inset = if badge.icon.is_some() { 30.0 } else { 0.0 };
-        let width = (inset + badge.label.chars().count() as f32 * 8.1).min(418.0);
+        let (inset, size) = badge.text_metrics();
+        let text_width = publication_text_width(&badge.label, size)
+            .ceil()
+            .min(COMPACT_TEXT_WIDTH - inset);
 
-        if x + width > 418.0 {
+        let width = inset + text_width;
+
+        if x + width > COMPACT_TEXT_WIDTH {
             x = 0.0;
             y += BADGE_ROW_HEIGHT;
         }
 
-        let position = (x, y, width - inset);
-        x += width + 15.0;
+        let position = (x, y, text_width);
+        x += width + 10.0;
 
         position
     })
@@ -128,39 +166,56 @@ fn field_bottom(config: &Config, scale: f32) -> f32 {
         domain.anchor[1] / scale + offset
     });
 
-    let projects = config
-        .projects
-        .iter()
-        .filter(|project| project.show_in_readme)
-        .map(|project| {
-            let (_, prefix, style) = crate::orbital::project_title(config, project);
-            let mut y = (project.anchor[1] + project_radius(project)) / scale;
-            y += style.map_or(25.0, |label| label.gap);
+    // Hidden projects still have interactive coordinates validated against the resized canvas.
+    let projects = config.projects.iter().map(|project| {
+        let (_, prefix, style) = crate::orbital::project_title(config, project);
+        let mut y = (project.anchor[1] + project_radius(project)) / scale;
+        y += style.map_or(25.0, |label| label.gap);
 
-            if prefix.is_some() {
-                y += 26.0;
-            }
+        if prefix.is_some() {
+            y += 26.0;
+        }
 
-            let lines = project.summary.lines().count();
+        let lines = project.summary.lines().count();
 
-            if lines > 0 {
-                let step = if style.is_some() { 21.0 } else { 20.0 };
-                y += style.map_or(24.0, |label| label.detail_gap) + (lines - 1) as f32 * step;
-            }
+        if lines > 0 {
+            let step = if style.is_some() { 21.0 } else { 20.0 };
+            y += style.map_or(24.0, |label| label.detail_gap) + (lines - 1) as f32 * step;
+        }
 
-            if config.render.show_technology_labels {
-                y += style.map_or(23.0, |label| label.detail_gap - 1.0);
-            }
+        if config.render.show_technology_labels {
+            y += style.map_or(23.0, |label| label.detail_gap - 1.0);
+        }
 
-            y
-        });
+        y
+    });
+
+    // Cubic segments stay inside the convex hull of their controls. Include the implicit
+    // smooth handle once so the resized viewport also satisfies curve validation.
+    let controls = config
+        .presentation
+        .curves
+        .values()
+        .flat_map(|curve| {
+            curve
+                .points()
+                .iter()
+                .copied()
+                .chain(curve.reflected_handle())
+        })
+        .map(|point| point[1] / scale);
 
     let margin = match config.profile.variant {
         ProfileVariant::Personal => 37.0,
         ProfileVariant::Organization => 55.0,
     };
 
-    (hubs.chain(projects).fold(260.0_f32, f32::max) + margin).ceil()
+    (hubs
+        .chain(projects)
+        .chain(controls)
+        .fold(260.0_f32, f32::max)
+        + margin)
+        .ceil()
 }
 
 /// Keep authored family order, expanding a whole row for wrapped badges and summaries.
@@ -427,5 +482,96 @@ mod tests {
         // Assert
         assert!(matches!(result, Err(ValidationError::InvalidValue(reason))
             if reason.contains("100000-pixel")));
+    }
+
+    fn tall_field(layout: PublicationLayout) -> Config {
+        let mut config = fixture(layout);
+        config.render.height = 5000;
+
+        config
+    }
+
+    fn assert_hidden_anchor(layout: PublicationLayout) {
+        // Arrange
+        let mut config = tall_field(layout);
+        config.projects[0].show_in_readme = false;
+        config.projects[0].anchor[1] = 3500.0;
+
+        // Act
+        let state = crate::build_state(&config, &crate::Snapshot::default(), "test").unwrap();
+
+        // Assert
+        let hidden = state
+            .nodes
+            .iter()
+            .find(|node| node.id == "project:agent-tools")
+            .unwrap();
+
+        assert_eq!(hidden.y, 3500.0);
+        assert!(hidden.y + hidden.radius < state.canvas.height as f32);
+        assert!(state.canvas.height < 5000);
+    }
+
+    #[test]
+    fn compact_preserves_hidden_project_geometry() {
+        assert_hidden_anchor(PublicationLayout::Compact);
+    }
+
+    #[test]
+    fn detailed_preserves_hidden_project_geometry() {
+        assert_hidden_anchor(PublicationLayout::Detailed);
+    }
+
+    fn assert_curve_bounds(layout: PublicationLayout) {
+        // Arrange
+        let mut config = tall_field(layout);
+        config.presentation.curves.insert(
+            "project:agent-tools".into(),
+            crate::ConnectionControls::Cubic([[200.0, 3300.0], [300.0, 900.0]]),
+        );
+
+        // Act
+        let state = crate::build_state(&config, &crate::Snapshot::default(), "test").unwrap();
+
+        // Assert
+        let family = state
+            .nodes
+            .iter()
+            .find(|node| node.kind == crate::NodeKind::Publication)
+            .unwrap();
+
+        assert!(family.y > 3300.0);
+        assert!(state.canvas.height < 5000);
+    }
+
+    #[test]
+    fn compact_clears_the_lowest_control_point() {
+        assert_curve_bounds(PublicationLayout::Compact);
+    }
+
+    #[test]
+    fn detailed_clears_the_lowest_control_point() {
+        assert_curve_bounds(PublicationLayout::Detailed);
+    }
+
+    #[test]
+    fn smooth_bridge_reserves_the_reflected_control_position() {
+        // Arrange
+        let mut config = tall_field(PublicationLayout::Detailed);
+        config.presentation.curves.insert(
+            "domain:sample-labs".into(),
+            crate::ConnectionControls::Smooth([
+                [500.0, 900.0],
+                [600.0, 300.0],
+                [900.0, 2000.0],
+                [970.0, 1100.0],
+            ]),
+        );
+
+        // Act
+        let state = crate::build_state(&config, &crate::Snapshot::default(), "test").unwrap();
+
+        // Assert
+        assert!(state.canvas.height >= 3700);
     }
 }

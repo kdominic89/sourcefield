@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 
 use sourcefield_core::{
-    COMPACT_FAMILY_RADIUS, COMPACT_ICON_OFFSET, FAMILY_SUMMARY_COLUMNS, badge_positions,
-    wrapped_lines,
+    COMPACT_FAMILY_RADIUS, COMPACT_ICON_OFFSET, COMPACT_TEXT_WIDTH, FAMILY_SUMMARY_COLUMNS,
+    badge_positions, wrapped_lines,
 };
 
 use super::{Family, Label, View, end_link, link, path};
@@ -49,7 +49,7 @@ impl<'a> View<'a> {
             x,
             y - 40.0,
             &group.surface_label,
-            418.0,
+            COMPACT_TEXT_WIDTH,
         );
         end_link(output, linked);
 
@@ -61,13 +61,25 @@ impl<'a> View<'a> {
 
         let linked = primary.is_some_and(|node| link(output, node.url.as_deref(), &node.label));
 
-        Label::mono(17.0, accent).draw(output, x, y - 9.0, &self.caption(family), 418.0);
+        Label::mono(17.0, accent).draw(
+            output,
+            x,
+            y - 9.0,
+            &self.caption(family),
+            COMPACT_TEXT_WIDTH,
+        );
         end_link(output, linked);
 
         let mut baseline = y + 21.0;
 
         for line in wrapped_lines(&group.summary, FAMILY_SUMMARY_COLUMNS) {
-            Label::new(18.0, self.palette.muted, 400).draw(output, x, baseline, line, 418.0);
+            Label::new(18.0, self.palette.muted, 400).draw(
+                output,
+                x,
+                baseline,
+                line,
+                COMPACT_TEXT_WIDTH,
+            );
             baseline += 22.0;
         }
 
@@ -132,7 +144,8 @@ impl<'a> View<'a> {
                 target.is_some_and(|member| link(output, member.url.as_deref(), &member.label));
 
             let baseline = y + dy;
-            let mut left = x + dx;
+            let (inset, size) = badge.text_metrics();
+            let left = x + dx;
 
             if let Some(key) = &badge.icon {
                 let _ = write!(
@@ -145,16 +158,15 @@ impl<'a> View<'a> {
                 let id = format!("badge:{index}:{}", group.id);
                 self.motif(output, group, &id, key, 13.6);
                 output.push_str("</g>");
-                left += 30.0;
             }
 
             let style = if badge.icon.is_some() {
-                Label::new(15.5, self.palette.muted, 500)
+                Label::new(size, self.palette.muted, 500)
             } else {
-                Label::new(17.0, self.accent(family), 500)
+                Label::new(size, self.accent(family), 500)
             };
 
-            style.draw(output, left, baseline, &badge.label, width);
+            style.draw(output, left + inset, baseline, &badge.label, width);
             end_link(output, linked);
         }
     }

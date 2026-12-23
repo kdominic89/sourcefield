@@ -1098,3 +1098,58 @@ test('canvas node radius is consumed while legacy nodes retain their kind defaul
     assert.equal(full, 64);
     assert.equal(legacy, 25);
 });
+
+/** Put the package first to catch ambiguous hit tests at a shared family anchor. */
+async function familyHarness(layout) {
+    const harness = await browserHarness({ reducedMotion: true });
+    harness.context.layout = layout;
+    harness.evaluate(`
+        app.state = { presentation: { publication_layout: layout } };
+        app.layer = 'systems';
+        app.nodes = [
+            { id: 'package:Core', kind: 'package', label: 'Core' },
+            { id: 'publication:core', kind: 'publication', label: 'Family', details: ['Core'] },
+        ];
+        app.nodeById = new Map(app.nodes.map((node, index) => [node.id, { node, index }]));
+        app.positions = [300, 400, 300, 400];
+        app.size = { fit: 1, width: 1800, height: 1680 };
+    `);
+
+    return harness;
+}
+
+test('compact Systems draws only the family at a shared package anchor', async () => {
+    const harness = await familyHarness('compact');
+
+    const ids = harness.evaluate('buildVisualFrame(0, {}).nodes.map(item => item.node.id)');
+
+    assert.deepEqual([...ids], ['publication:core']);
+});
+
+test('compact hit testing reaches the family regardless of package order', async () => {
+    const harness = await familyHarness('compact');
+
+    const hit = harness.evaluate('hitTest(...Object.values(logicalToScreen(300, 400)))');
+
+    assert.equal(hit.id, 'publication:core');
+});
+
+for (const layout of ['detailed', 'legacy', undefined]) {
+    test(`Systems retains individual packages for ${layout ?? 'unversioned'} profiles`, async () => {
+        const harness = await familyHarness(layout);
+
+        const ids = harness.evaluate('buildVisualFrame(0, {}).nodes.map(item => item.node.id)');
+
+        assert.deepEqual([...ids], ['package:Core', 'publication:core']);
+    });
+}
+
+test('a matching package name outside the family stays plain text', async () => {
+    const harness = await familyHarness('compact');
+    harness.evaluate("app.neighbors = new Map([['publication:core', new Set()]])");
+
+    const item = harness.evaluate("detailItem(app.nodes[1], 'Core')");
+
+    assert.equal(item.textContent, 'Core');
+    assert.equal(item.children.length, 0);
+});

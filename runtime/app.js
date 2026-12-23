@@ -39,6 +39,7 @@ const app = {
     domain: null,
     domainCycle: [null],
     profileRequest: 0,
+    archive: '',
     domainLabels: new Map(),
     organizationDomains: new Set(),
     domainNodes: [],
@@ -538,6 +539,12 @@ function buildVisualFrame(time, palette) {
 
 /** Resolve layer and namespace visibility without changing canonical state. */
 function nodeAlpha(node) {
+    // Compact members share their family's anchor. Both the renderer and the hit test
+    // must use the family as the sole spatial target, even while the simulation moves.
+    if (node.kind === 'package' && app.state.presentation?.publication_layout === 'compact') {
+        return 0;
+    }
+
     let alpha = 1;
     if (app.layer === 'overview') {
         if (node.kind === 'technology' && !node.show_in_readme) alpha = 0;
@@ -681,6 +688,25 @@ function isFocusedEdge(edge) {
     return !focus || edge.from === focus || edge.to === focus;
 }
 
+/** Let users inspect each published member at a shared family anchor. */
+function detailItem(node, value) {
+    const item = document.createElement('li');
+    const member = node.kind === 'publication' && app.state.presentation?.publication_layout === 'compact'
+        ? app.nodeById.get(`package:${value}`)?.node : null;
+
+    if (member?.kind === 'package' && app.neighbors.get(node.id)?.has(member.id)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = member.label;
+        button.addEventListener('click', () => openDetails(member));
+        item.append(button);
+    } else {
+        item.textContent = value;
+    }
+
+    return item;
+}
+
 /** Present approved node content using text nodes and safe public links. */
 function openDetails(node) {
     app.dirty = true;
@@ -694,12 +720,8 @@ function openDetails(node) {
 
         return element;
     }));
-    detailList.replaceChildren(...(node.details ?? []).map(value => {
-        const element = document.createElement('li');
-        element.textContent = value;
+    detailList.replaceChildren(...(node.details ?? []).map(value => detailItem(node, value)));
 
-        return element;
-    }));
     const maintainer = app.state?.organizations?.find(organization => organization.id === node.domain)?.maintainer;
 
     if (maintainer && safePublicUrl(maintainer.url)) {
@@ -1317,7 +1339,7 @@ function iconAnimationTiming(target) {
 /** Load the canonical renderer rather than maintaining a second factual layout. */
 async function loadProfile() {
     const host = document.querySelector('#profile-view');
-    if (!app.renderer) return;
+    if (!app.renderer || app.archive) return;
 
     const request = ++app.profileRequest;
 
@@ -1449,7 +1471,6 @@ async function loadHistory() {
     }
 
     let request = 0;
-    let activeSelection = '';
     select.disabled = files.size === 0;
 
     select.addEventListener('change', async () => {
@@ -1474,7 +1495,11 @@ async function loadHistory() {
                 return;
             }
 
-            activeSelection = selected;
+            // The SVG represents live data only. Discard in-flight theme requests and
+            // detached handlers before replacing the graph with a different snapshot.
+            app.archive = selected;
+            app.profileRequest++;
+            document.querySelector('#profile-view').replaceChildren();
             document.querySelector('[data-layer="overview"]').disabled = Boolean(selected);
             app.simulator.free?.();
             app.simulator = simulator;
@@ -1497,10 +1522,12 @@ async function loadHistory() {
             renderNavigation();
             resetView();
             updateLayer();
+
+            if (!selected) void loadProfile();
         } catch {
             if (currentRequest !== request) return;
 
-            select.value = activeSelection;
+            select.value = app.archive;
             stateLabel.textContent = 'SNAPSHOT UNAVAILABLE';
         }
     });

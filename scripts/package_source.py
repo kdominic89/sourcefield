@@ -19,6 +19,7 @@ ROOT_FILES = {
     "Cargo.lock",
     "rust-toolchain.toml",
     "rustfmt.toml",
+    "ruff.toml",
     ".editorconfig",
     ".gitignore",
     ".gitattributes",
@@ -163,9 +164,13 @@ def package(root: Path, output: Path) -> str:
             for path in paths:
                 relative = path.relative_to(root).as_posix()
                 manifest.append(f"{digest_file(path)}  {relative}\n")
-                info = zip_info(f"sourcefield/{relative}", path.suffix == ".sh")
-                with path.open("rb") as source, handle.open(info, "w") as destination:
-                    shutil.copyfileobj(source, destination, length=1024 * 1024)
+                with path.open("rb") as source:
+                    # Use the shebang because checkout permissions depend on the host filesystem.
+                    executable = path.suffix == ".sh" or (path.suffix == ".py" and source.peek(2).startswith(b"#!"))
+                    info = zip_info(f"sourcefield/{relative}", executable)
+
+                    with handle.open(info, "w") as destination:
+                        shutil.copyfileobj(source, destination, length=1024 * 1024)
 
             handle.writestr(
                 zip_info("sourcefield/SHA256SUMS"), "".join(manifest).encode("utf-8")

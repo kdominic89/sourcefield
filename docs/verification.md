@@ -8,6 +8,10 @@ root workspace, so these same Rust gates cover it. macOS and Windows CI also run
 build and portable provisioning tests. Tests must use synthetic content inside temporary
 consumer roots.
 
+Run `ruff check .` from the repository root for a local Python lint check. The source archive
+includes `ruff.toml` so checkout and archive use the same Python target and import order.
+Test support must precede imports of the uninstalled command modules.
+
 Python syntax checks include nested packages under `scripts/` and `tests/`. The portable distribution
 suite is selected with `test_distribution*.py` so splitting a test module cannot omit its cases from
 macOS/Windows CI. Those jobs also run the shared artifact, strict transport and source-archive/entrypoint

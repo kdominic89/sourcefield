@@ -25,6 +25,7 @@ fn cache_case() -> (Config, Snapshot, Snapshot) {
         packages: vec![PackageSnapshot {
             id: package.id.clone(),
             version: Some("1.0.0".into()),
+            total_downloads: Some(23),
             ..PackageSnapshot::default()
         }],
         ..Snapshot::default()
@@ -407,4 +408,114 @@ fn unsupported_configuration_keeps_configuration_diagnosis() {
         GraphError::Validation(ValidationError::UnsupportedVersion)
     ));
     assert_eq!(error.to_string(), "configuration version must be 1");
+}
+
+#[test]
+fn previously_promoted_version_without_downloads_is_not_fallback_evidence() {
+    // Arrange
+    let (config, mut current, mut cache) = cache_case();
+    cache.mode = SnapshotMode::Fallback;
+    cache.sources[0].status = DataStatus::Fallback;
+    cache.packages[0].total_downloads = None;
+
+    // Act
+    restore_package_cache(&mut current, &cache, &config);
+
+    // Assert
+    assert!(current.packages.is_empty());
+    assert_eq!(current.sources[0].status, DataStatus::Missing);
+}
+
+#[test]
+fn complete_cached_zero_downloads_is_a_valid_observation() {
+    // Arrange
+    let (config, mut current, mut cache) = cache_case();
+    cache.packages[0].total_downloads = Some(0);
+
+    // Act
+    restore_package_cache(&mut current, &cache, &config);
+
+    // Assert
+    assert_eq!(current.packages[0].total_downloads, Some(0));
+    assert_eq!(current.sources[0].status, DataStatus::Fallback);
+}
+
+#[test]
+fn discovery_appends_once_per_id_in_stable_order_without_moving_authored_rows() {
+    // Arrange
+    let mut profile = config();
+    let group = &mut profile.publications[0];
+    group.packages.reverse();
+    let snapshot = Snapshot {
+        // WHY: The suffix order is intentionally opposite to the presentation order.
+        packages: ["Zebra", "Amber", "AMBER"]
+            .map(|suffix| PackageSnapshot {
+                id: format!("Sample.EntityFrameworkCore.MySql.{suffix}"),
+                owner: Some("SAMPLE-LABS".into()),
+                version: Some("1.0.0".into()),
+                ..PackageSnapshot::default()
+            })
+            .into(),
+        ..Snapshot::default()
+    };
+
+    // Act
+    let expanded = expanded_config(&profile, &snapshot);
+
+    // Assert
+    let packages = &expanded.publications[0].packages;
+    assert_eq!(packages.len(), 5);
+    for original in &profile.publications[0].packages {
+        let retained = packages.iter().find(|item| item.id == original.id).unwrap();
+
+        assert_eq!(retained.anchor, original.anchor);
+    }
+
+    let amber = packages
+        .iter()
+        .find(|item| item.id.ends_with(".AMBER"))
+        .unwrap();
+    let zebra = packages
+        .iter()
+        .find(|item| item.id.ends_with(".Zebra"))
+        .unwrap();
+
+    assert_eq!(amber.anchor, Some([92.0, 1337.0]));
+    assert_eq!(zebra.anchor, Some([92.0, 1427.0]));
+    assert_eq!(expanded.render.height, profile.render.height + 90);
+}
+
+#[test]
+fn package_index_returns_the_last_case_insensitive_observation() {
+    // Arrange
+    let packages =
+        ["Example.Lib", "Example.Z", "EXAMPLE.LIB", "Example.A"].map(|id| PackageSnapshot {
+            id: id.into(),
+            ..PackageSnapshot::default()
+        });
+
+    let index = PackageIndex::new(&packages);
+
+    // Act
+    let observation = index.get("example.lib");
+
+    // Assert
+    assert!(std::ptr::eq(observation.unwrap(), &packages[2]));
+}
+
+#[test]
+fn absent_package_never_resolves_to_its_sort_predecessor() {
+    // Arrange
+    let packages = [PackageSnapshot {
+        id: "Example.Lib".into(),
+        ..PackageSnapshot::default()
+    }];
+
+    let index = PackageIndex::new(&packages);
+
+    // Act
+    let observation = index.get("Example.Lib.Tools");
+
+    // Assert
+    assert!(observation.is_none());
 }

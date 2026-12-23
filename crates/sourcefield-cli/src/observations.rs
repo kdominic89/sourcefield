@@ -76,8 +76,12 @@ where
 
                 let mut captured = captured.clone();
                 captured.mode = SnapshotMode::Fallback;
+                // WHY: A total outage cannot turn a missing or incomplete observation
+                // into usable evidence for a later partial refresh.
                 for source in &mut captured.sources {
-                    source.status = DataStatus::Fallback;
+                    if source.status == DataStatus::Live {
+                        source.status = DataStatus::Fallback;
+                    }
                 }
 
                 // Keep the original observation date; clearing it would make dated fallback opaque.
@@ -210,5 +214,50 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.mode, SnapshotMode::Partial);
+    }
+
+    #[tokio::test]
+    async fn outage_does_not_promote_incomplete_package_evidence() {
+        // Arrange
+        use sourcefield_core::SourceStatus;
+
+        let statuses = [
+            DataStatus::Missing,
+            DataStatus::Preview,
+            DataStatus::Partial,
+            DataStatus::Fallback,
+            DataStatus::Live,
+        ];
+
+        let captured = Snapshot {
+            mode: SnapshotMode::Partial,
+            fetched_at: "2026-10-01T00:00:00Z".into(),
+            sources: statuses
+                .into_iter()
+                .enumerate()
+                .map(|(index, status)| SourceStatus {
+                    source: format!("nuget:example.package{index}"),
+                    status,
+                })
+                .collect(),
+            ..Snapshot::default()
+        };
+
+        // Act
+        let result = acquire(
+            ExecutionMode::Refresh(FailurePolicy::AllowFallback),
+            &captured,
+            || async { anyhow::bail!("simulated total outage") },
+        )
+        .await
+        .unwrap();
+
+        // Assert
+        assert_eq!(result.mode, SnapshotMode::Fallback);
+        assert_eq!(result.sources[0].status, DataStatus::Missing);
+        assert_eq!(result.sources[1].status, DataStatus::Preview);
+        assert_eq!(result.sources[2].status, DataStatus::Partial);
+        assert_eq!(result.sources[3].status, DataStatus::Fallback);
+        assert_eq!(result.sources[4].status, DataStatus::Fallback);
     }
 }

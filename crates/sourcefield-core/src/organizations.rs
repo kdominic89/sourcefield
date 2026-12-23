@@ -316,6 +316,8 @@ pub fn compose_organizations(
 
         for technology in &organization.technologies {
             validate_local_id(&technology.id)?;
+            crate::validate::unique_affinities(technology)?;
+
             if technology
                 .affinities
                 .iter()

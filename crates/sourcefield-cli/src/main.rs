@@ -426,6 +426,12 @@ where
     let project_readme = render_project_readme(&config);
     let prepared = prepare_profile(&config, &snapshot)?;
 
+    // WHY: Scoping can downgrade an apparently live observation after an account switch.
+    // Keep the earlier check so filtering cannot erase a diagnostic from a failed source.
+    if prepared.snapshot().mode != snapshot.mode {
+        require_live(&config, prepared.snapshot(), mode.is_strict())?;
+    }
+
     let config = prepared.config();
     let snapshot = if mode.is_replay() {
         std::borrow::Cow::Borrowed(prepared.snapshot())

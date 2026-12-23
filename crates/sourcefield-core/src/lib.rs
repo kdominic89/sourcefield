@@ -25,7 +25,7 @@ pub use model::*;
 pub use organizations::*;
 pub use privacy::scope_snapshot;
 pub use registry::{
-    expanded_config, package_label, package_matches, publication_owner,
+    PackageIndex, expanded_config, package_label, package_matches, publication_owner,
     render_package_readme_prepared, render_project_readme, restore_package_cache,
     usable_observation, valid_package_id,
 };

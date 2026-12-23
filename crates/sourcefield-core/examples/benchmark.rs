@@ -12,8 +12,8 @@ use std::{
 };
 
 use sourcefield_core::{
-    Config, Snapshot, build_prepared_state, prepare_profile, render_package_readme_prepared,
-    render_project_readme,
+    Config, PackageSnapshot, Snapshot, build_prepared_state, prepare_profile,
+    render_package_readme_prepared, render_project_readme,
 };
 
 struct MeasuredAllocator;
@@ -78,6 +78,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         serde_json::from_str(include_str!("../../../config/offline-snapshot.json"))?;
 
     measure("synthetic-profile", &config, &snapshot, iterations)?;
+    measure(
+        "publication-growth",
+        &config,
+        &discovery_snapshot(&config, &snapshot),
+        iterations,
+    )?;
+
     let capacity = capacity_config(&config);
 
     measure(
@@ -88,6 +95,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
 
     Ok(())
+}
+
+/// Exercise repeated discovery in all three columns, independently of graph capacity.
+fn discovery_snapshot(config: &Config, template: &Snapshot) -> Snapshot {
+    let mut snapshot = template.clone();
+
+    for group in &config.publications {
+        let prefix = &group.discovery_prefixes[0];
+        let owner = sourcefield_core::publication_owner(config, group).unwrap();
+
+        // WHY: Reversed IDs exercise deterministic placement without timing fixture setup.
+        for index in (0..100).rev() {
+            snapshot.packages.push(PackageSnapshot {
+                id: format!("{prefix}.P{index:03}"),
+                owner: Some(owner.into()),
+                version: Some("1.0.0".into()),
+                total_downloads: Some(index),
+                ..PackageSnapshot::default()
+            });
+        }
+    }
+
+    snapshot
 }
 
 fn capacity_config(template: &Config) -> Config {

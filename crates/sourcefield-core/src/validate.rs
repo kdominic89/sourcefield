@@ -233,8 +233,18 @@ fn validate_configuration(
         validate_github_handle(owner)?;
     }
 
+    let mut organizations = BTreeSet::new();
+
     for organization in &config.collection.github_organizations {
         validate_github_handle(organization)?;
+
+        if config.collection.github_organizations.len() > 1
+            && !organizations.insert(organization.to_ascii_lowercase())
+        {
+            return Err(ValidationError::InvalidValue(format!(
+                "duplicate GitHub organization '{organization}'"
+            )));
+        }
     }
 
     let mut ids = BTreeSet::new();
@@ -280,6 +290,8 @@ fn validate_configuration(
 
     for technology in &config.technologies {
         insert(&mut ids, &format!("technology:{}", technology.id))?;
+        unique_affinities(technology)?;
+
         for affinity in &technology.affinities {
             // Consumer capabilities may cross into selected canonical domains before the manifests
             // are loaded. Project and publication ownership still requires an inline domain.
@@ -362,9 +374,12 @@ fn validate_configuration(
         insert(&mut ids, &format!("publication:{}", publication.id))?;
         domain_reference(&domains, &publication.domain, &publication.id)?;
         anchor(publication.anchor, config)?;
-        for technology in &publication.technologies {
-            technology_reference(&technologies, technology, &publication.id)?;
-        }
+        technology_references(
+            &technologies,
+            &publication.technologies,
+            &publication.id,
+            "publication",
+        )?;
 
         for prefix in &publication.discovery_prefixes {
             if !crate::valid_package_id(prefix)
@@ -376,6 +391,25 @@ fn validate_configuration(
                 return Err(ValidationError::InvalidValue(
                     "ambiguous or invalid package discovery root".into(),
                 ));
+            }
+
+            // WHY: Package node IDs are global. A registry response must never move an
+            // authored package into a second group, regardless of declaration order.
+            for other in config
+                .publications
+                .iter()
+                .filter(|group| group.id != publication.id)
+            {
+                if let Some(package) = other
+                    .packages
+                    .iter()
+                    .find(|package| crate::registry::package_id_has_root(&package.id, prefix))
+                {
+                    return Err(ValidationError::InvalidValue(format!(
+                        "discovery root '{prefix}' in {} also selects package '{}' in {}",
+                        publication.id, package.id, other.id
+                    )));
+                }
             }
 
             discovery_roots.push(prefix);
@@ -453,6 +487,12 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
         state.nodes.iter().filter_map(|node| node.icon.as_deref()),
     )?;
     crate::xml_text::validate(state)?;
+
+    if state.nodes.is_empty() {
+        return Err(ValidationError::InvalidValue(
+            "state must contain nodes".into(),
+        ));
+    }
 
     if state.nodes.len() > crate::MAX_GRAPH_NODES || state.edges.len() > crate::MAX_GRAPH_EDGES {
         return Err(ValidationError::InvalidValue(
@@ -624,6 +664,38 @@ fn anchor(value: [f32; 2], config: &Config) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// Return the first repeated case-sensitive graph reference, if present.
+fn duplicate_reference(references: &[String]) -> Option<&str> {
+    // WHY: Single-domain and cross-domain pairs require at most one comparison.
+    // Avoid allocating a separate tree for every such technology and relation.
+    match references {
+        [] | [_] => None,
+        [first, second] => (first == second).then_some(second),
+        _ => {
+            let mut seen = BTreeSet::new();
+
+            references
+                .iter()
+                .map(String::as_str)
+                .find(|id| !seen.insert(*id))
+        }
+    }
+}
+
+/// Check before composition, which otherwise merges repeated imported affinities.
+pub(crate) fn unique_affinities(
+    technology: &crate::TechnologyConfig,
+) -> Result<(), ValidationError> {
+    if let Some(affinity) = duplicate_reference(&technology.affinities) {
+        return Err(ValidationError::InvalidValue(format!(
+            "duplicate affinity '{affinity}' referenced by {}",
+            technology.id
+        )));
+    }
+
+    Ok(())
+}
+
 fn domain_reference(
     domains: &BTreeSet<&str>,
     domain: &str,
@@ -646,16 +718,14 @@ fn technology_references(
     owner: &str,
     relation: &str,
 ) -> Result<(), ValidationError> {
-    let mut seen = BTreeSet::new();
-
     for technology in references {
         technology_reference(technologies, technology, owner)?;
+    }
 
-        if !seen.insert(technology.as_str()) {
-            return Err(ValidationError::InvalidValue(format!(
-                "duplicate {relation} technology '{technology}' referenced by {owner}"
-            )));
-        }
+    if let Some(technology) = duplicate_reference(references) {
+        return Err(ValidationError::InvalidValue(format!(
+            "duplicate {relation} technology '{technology}' referenced by {owner}"
+        )));
     }
 
     Ok(())

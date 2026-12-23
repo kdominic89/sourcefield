@@ -7,11 +7,32 @@ use crate::{
 
 /// Remove metadata outside the explicitly selected owners and publication groups.
 ///
-/// Organization profiles never publish personal contribution or private-count aggregates.
+/// Organization profiles and captures naming a different GitHub user discard personal metadata.
+/// A private count may be authorized independently when the public account was unavailable.
 /// Filtering the raw snapshot as well as graph nodes prevents unrelated data leaking through
 /// downloadable JSON, warnings, or a later renderer that exposes additional fields.
 pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
     let mut scoped = snapshot.clone();
+    // WHY: Counts, activity and diagnostics have no independent owner field. A changed
+    // login invalidates them together, even when the previous capture was complete.
+    let personal = config.profile.variant == ProfileVariant::Personal
+        && (snapshot.user.login.is_empty()
+            || snapshot
+                .user
+                .login
+                .eq_ignore_ascii_case(&config.collection.github_user));
+
+    if !personal {
+        scoped.user = AccountSnapshot::default();
+        scoped.contributions = None;
+        scoped.private_repository_count = None;
+        scoped.warnings.clear();
+
+        if config.profile.variant == ProfileVariant::Personal && scoped.mode == SnapshotMode::Live {
+            scoped.mode = SnapshotMode::Partial;
+        }
+    }
+
     let owner_selected = |owner: &str| {
         if config.profile.variant == ProfileVariant::Organization {
             return owner.eq_ignore_ascii_case(&config.profile.organization);
@@ -133,13 +154,8 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
             "github:repositories" => repository_collection_selected,
             "nuget:service-index" => nuget_selected,
             "collection:partial" => snapshot.mode == SnapshotMode::Partial,
-            "github:user" | "github:private-count" => {
-                config.profile.variant == ProfileVariant::Personal
-            }
-            "github:contributions" => {
-                config.profile.variant == ProfileVariant::Personal
-                    && config.collection.collect_contributions
-            }
+            "github:user" | "github:private-count" => personal,
+            "github:contributions" => personal && config.collection.collect_contributions,
             _ => package_sources.contains(&source.source.to_ascii_lowercase()),
         }
     });
@@ -163,15 +179,6 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
             source: "collection:partial".into(),
             status: DataStatus::Partial,
         });
-    }
-
-    if config.profile.variant == ProfileVariant::Organization {
-        scoped.user = AccountSnapshot::default();
-        scoped.contributions = None;
-        scoped.private_repository_count = None;
-        // Diagnostics can contain source identifiers; organization outputs expose only
-        // structured, selected source statuses rather than caller-wide diagnostics.
-        scoped.warnings.clear();
     }
 
     scoped

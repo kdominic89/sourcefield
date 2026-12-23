@@ -574,4 +574,17 @@ mod tests {
         // Assert
         assert!(state.canvas.height >= 3700);
     }
+
+    #[test]
+    fn invalid_anchor_diagnostic_identifies_the_exact_node() {
+        // Arrange
+        let mut config = fixture(PublicationLayout::Compact);
+        config.projects[0].anchor[1] = f32::NAN;
+
+        // Act
+        let error = crate::validate_config(&config).unwrap_err();
+
+        // Assert
+        assert!(error.to_string().contains("project:agent-tools"));
+    }
 }

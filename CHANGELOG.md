@@ -28,7 +28,8 @@ records actual publication and its date. Unassigned future changes belong under 
 
 - Keep short badge labels at their natural width. Reserve room for hidden projects and curve
   controls, and account for custom radii and labels when placing imported projects.
-- Preserve explicit package labels on promotion.
+- Preserve explicit package labels on promotion. Report local manifest error positions without
+  exposing manifest contents.
 
 ## 0.1.4
 

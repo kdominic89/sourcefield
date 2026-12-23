@@ -313,7 +313,7 @@ fn validate_configuration(
             validate_maintainer(maintainer)?;
         }
 
-        anchor(domain.anchor, config)?;
+        anchor(domain.anchor, config, "domain", &domain.id)?;
         let radius = config.domain_radius(domain);
 
         if let Some(icon) = &domain.icon {
@@ -352,7 +352,7 @@ fn validate_configuration(
     for project in &config.projects {
         insert(&mut ids, &format!("project:{}", project.id))?;
         domain_reference(&domains, &project.domain, &project.id)?;
-        anchor(project.anchor, config)?;
+        anchor(project.anchor, config, "project", &project.id)?;
         if !project.weight.is_finite()
             || !(0.0..=1.0).contains(&project.weight)
             || project
@@ -419,7 +419,7 @@ fn validate_configuration(
 
         insert(&mut ids, &format!("publication:{}", publication.id))?;
         domain_reference(&domains, &publication.domain, &publication.id)?;
-        anchor(publication.anchor, config)?;
+        anchor(publication.anchor, config, "publication", &publication.id)?;
         technology_references(
             &technologies,
             &publication.technologies,
@@ -473,7 +473,7 @@ fn validate_configuration(
             insert(&mut packages, &package.id.to_ascii_lowercase())?;
             package_link(&package.id, &package.url)?;
             if let Some(value) = package.anchor {
-                anchor(value, config)?;
+                anchor(value, config, "package", &package.id)?;
             }
         }
 
@@ -760,7 +760,7 @@ fn repository_name(value: &str) -> Result<(), ValidationError> {
 }
 
 /// Reject invalid authored coordinates rather than silently altering the intended composition.
-fn anchor(value: [f32; 2], config: &Config) -> Result<(), ValidationError> {
+fn anchor(value: [f32; 2], config: &Config, kind: &str, id: &str) -> Result<(), ValidationError> {
     if !value[0].is_finite()
         || !value[1].is_finite()
         || value[0] < 0.0
@@ -768,7 +768,10 @@ fn anchor(value: [f32; 2], config: &Config) -> Result<(), ValidationError> {
         || value[0] > config.render.width as f32
         || value[1] > config.render.height as f32
     {
-        return Err(ValidationError::InvalidValue("anchor".into()));
+        return Err(ValidationError::InvalidValue(format!(
+            "anchor for {kind}:{id} must be finite and within the {} x {} canvas",
+            config.render.width, config.render.height
+        )));
     }
 
     Ok(())

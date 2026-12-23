@@ -1280,7 +1280,7 @@ async fn permissive_refresh_restores_real_dated_package_observations() {
 }
 
 #[test]
-fn third_review_mixed_case_owner_is_authorized() {
+fn mixed_case_owner_is_authorized() {
     let mut config = fixture_config();
     config.publications[0].owner = Some("Third-Review-Owner".into());
     let snapshot = Snapshot {
@@ -1304,7 +1304,7 @@ fn third_review_mixed_case_owner_is_authorized() {
 }
 
 #[test]
-fn third_review_known_source_warning_is_actionable() {
+fn known_source_warning_is_actionable() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1321,7 +1321,7 @@ fn third_review_known_source_warning_is_actionable() {
 }
 
 #[test]
-fn third_review_known_package_match_warning_is_actionable() {
+fn known_package_match_warning_is_actionable() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1341,7 +1341,7 @@ fn third_review_known_package_match_warning_is_actionable() {
 }
 
 #[test]
-fn third_review_known_package_metadata_warning_is_actionable() {
+fn known_package_metadata_warning_is_actionable() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1361,7 +1361,7 @@ fn third_review_known_package_metadata_warning_is_actionable() {
 }
 
 #[test]
-fn third_review_unconfigured_source_warning_stays_redacted() {
+fn unconfigured_source_warning_stays_redacted() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1379,7 +1379,7 @@ fn third_review_unconfigured_source_warning_stays_redacted() {
 }
 
 #[test]
-fn third_review_unconfigured_package_warning_stays_redacted() {
+fn unconfigured_package_warning_stays_redacted() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1397,7 +1397,7 @@ fn third_review_unconfigured_package_warning_stays_redacted() {
 }
 
 #[test]
-fn third_review_forged_source_warning_stays_redacted() {
+fn forged_source_warning_stays_redacted() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1415,7 +1415,7 @@ fn third_review_forged_source_warning_stays_redacted() {
 }
 
 #[test]
-fn third_review_forged_metadata_warning_stays_redacted() {
+fn forged_metadata_warning_stays_redacted() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1436,7 +1436,7 @@ fn third_review_forged_metadata_warning_stays_redacted() {
 }
 
 #[test]
-fn third_review_unconfigured_owner_remains_redacted() {
+fn unconfigured_owner_remains_redacted() {
     let mut config = fixture_config();
     config.publications[0].owner = Some("Third-Review-Owner".into());
     let snapshot = Snapshot {
@@ -1457,7 +1457,7 @@ fn third_review_unconfigured_owner_remains_redacted() {
 }
 
 #[test]
-fn third_review_service_source_cannot_authorize_package_match() {
+fn service_source_cannot_authorize_package_match() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1474,7 +1474,7 @@ fn third_review_service_source_cannot_authorize_package_match() {
 }
 
 #[test]
-fn third_review_service_source_cannot_authorize_package_metadata() {
+fn service_source_cannot_authorize_package_metadata() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,
@@ -1491,7 +1491,7 @@ fn third_review_service_source_cannot_authorize_package_metadata() {
 }
 
 #[test]
-fn third_review_service_index_source_warning_is_actionable() {
+fn service_index_source_warning_is_actionable() {
     let config = fixture_config();
     let snapshot = Snapshot {
         mode: SnapshotMode::Partial,

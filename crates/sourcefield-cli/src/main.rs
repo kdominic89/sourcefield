@@ -15,7 +15,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use diagnostics::require_live;
 use modes::ExecutionMode;
@@ -29,6 +28,7 @@ use sourcefield_core::{
 };
 use sourcefield_render::{PreparedPresentation, Theme, render_svg};
 use sourcefield_workspace::{Transaction, file_sha256};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Debug, Parser)]
 #[command(name = "sourcefield")]
@@ -415,7 +415,7 @@ where
     } else if mode.is_offline() {
         "1970-01-01T00:00:00Z".to_string()
     } else {
-        Utc::now().to_rfc3339()
+        OffsetDateTime::now_utc().format(&Rfc3339)?
     };
 
     let resolved_config_bytes = serde_json::to_vec_pretty(&config)?;
@@ -852,7 +852,7 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
             bail!("history metadata does not match archived state");
         }
 
-        chrono::DateTime::parse_from_rfc3339(&entry.generated_at)
+        OffsetDateTime::parse(&entry.generated_at, &Rfc3339)
             .context("invalid archive timestamp")?;
     }
 
@@ -1142,9 +1142,9 @@ fn stage_history(
 
     if append {
         index.states.sort_by(|left, right| {
-            chrono::DateTime::parse_from_rfc3339(&right.generated_at)
+            OffsetDateTime::parse(&right.generated_at, &Rfc3339)
                 .ok()
-                .cmp(&chrono::DateTime::parse_from_rfc3339(&left.generated_at).ok())
+                .cmp(&OffsetDateTime::parse(&left.generated_at, &Rfc3339).ok())
                 .then_with(|| left.hash.cmp(&right.hash))
         });
         index.states.truncate(limit.max(1));

@@ -7,7 +7,6 @@ pub use diagnostics::CollectorWarning;
 
 use std::collections::BTreeSet;
 
-use chrono::{Duration, Utc};
 use reqwest::{
     Client, StatusCode,
     header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT},
@@ -15,6 +14,11 @@ use reqwest::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
+use time::{
+    Date, Duration, OffsetDateTime,
+    format_description::well_known::{Rfc2822, Rfc3339},
+    macros::format_description,
+};
 
 use sourcefield_core::{
     AccountSnapshot, ActivityDay, Config, ContributionSnapshot, DataStatus, PackageSnapshot,
@@ -39,6 +43,9 @@ pub enum CollectorError {
         /// Status without URL or response payload.
         status: StatusCode,
     },
+    /// The local clock cannot be represented in the public timestamp format.
+    #[error("local time is outside the RFC 3339 range")]
+    Timestamp(#[from] time::error::Format),
     /// GraphQL rejected the request.
     #[error("GitHub GraphQL returned errors")]
     GraphQl,
@@ -116,7 +123,7 @@ impl Collector {
     ) -> Result<Snapshot, CollectorError> {
         let mut snapshot = Snapshot {
             mode: SnapshotMode::Live,
-            fetched_at: Utc::now().to_rfc3339(),
+            fetched_at: OffsetDateTime::now_utc().format(&Rfc3339)?,
             ..Snapshot::default()
         };
 
@@ -681,7 +688,7 @@ impl Collector {
             ));
         }
 
-        let to = Utc::now();
+        let to = OffsetDateTime::now_utc();
         let from = to - Duration::days(364);
         let query = r#"
 query SourcefieldProfile($login: String!, $from: DateTime!, $to: DateTime!) {
@@ -712,8 +719,8 @@ query SourcefieldProfile($login: String!, $from: DateTime!, $to: DateTime!) {
             "query": query,
             "variables": {
                 "login": login,
-                "from": from.to_rfc3339(),
-                "to": to.to_rfc3339(),
+                "from": from.format(&Rfc3339)?,
+                "to": to.format(&Rfc3339)?,
             }
         });
 
@@ -780,7 +787,9 @@ query SourcefieldProfile($login: String!, $from: DateTime!, $to: DateTime!) {
                 let date = day
                     .get("date")
                     .and_then(Value::as_str)
-                    .filter(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok())
+                    .filter(|date| {
+                        Date::parse(date, format_description!("[year]-[month]-[day]")).is_ok()
+                    })
                     .ok_or_else(|| CollectorError::Response("invalid contribution date".into()))?;
 
                 let count = day
@@ -947,7 +956,12 @@ fn retry_delay(
     headers: &HeaderMap,
     fallback: std::time::Duration,
 ) -> Option<std::time::Duration> {
-    retry_delay_at(status, headers, fallback, Utc::now().timestamp())
+    retry_delay_at(
+        status,
+        headers,
+        fallback,
+        OffsetDateTime::now_utc().unix_timestamp(),
+    )
 }
 
 /// Evaluate every server timestamp against one instant, avoiding clock drift between headers.
@@ -975,9 +989,9 @@ fn retry_delay_at(
         let seconds = if let Ok(seconds) = value.parse::<u64>() {
             seconds
         } else {
-            chrono::DateTime::parse_from_rfc2822(value)
+            OffsetDateTime::parse(value, &Rfc2822)
                 .ok()?
-                .timestamp()
+                .unix_timestamp()
                 .saturating_sub(now)
                 .max(0) as u64
         };
@@ -1843,6 +1857,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contribution_calendar_rejects_nonexistent_leap_day() {
+        let body = contribution_body().replace("2026-09-05", "2026-02-29");
+        let (endpoint, _, worker) = fixture(vec![(200, body)]);
+        let mut collector = Collector::new(Some("token".into())).unwrap();
+        collector.graphql_api = endpoint;
+
+        let result = collector.fetch_contributions("owner").await;
+
+        worker.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(CollectorError::Response(reason)) if reason == "invalid contribution date"
+        ));
+    }
+
+    #[tokio::test]
     async fn invalid_contribution_level() {
         assert_contribution(
             contribution_body().replace("FIRST_QUARTILE", "UNKNOWN"),
@@ -2211,12 +2241,11 @@ mod tests {
     #[test]
     fn http_date_retry_after_is_honored() {
         let now = 1_700_000_000;
-        let retry_at = chrono::DateTime::from_timestamp(now + 120, 0)
-            .unwrap()
-            .format("%a, %d %b %Y %H:%M:%S GMT")
-            .to_string();
         let mut headers = HeaderMap::new();
-        headers.insert("retry-after", HeaderValue::from_str(&retry_at).unwrap());
+        headers.insert(
+            "retry-after",
+            HeaderValue::from_static("Tue, 14 Nov 2023 22:15:20 GMT"),
+        );
 
         let delay = retry_delay_at(
             StatusCode::SERVICE_UNAVAILABLE,

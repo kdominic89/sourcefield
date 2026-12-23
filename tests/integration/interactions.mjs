@@ -258,6 +258,12 @@ export async function runInteractionChecks({ browser, base, output, results = []
         assert.ok(response.ok(), 'The current profile state must be available for the history fixture.');
 
         const current = await response.json();
+        const archived = structuredClone(current);
+
+        for (const node of archived.nodes) {
+            if (node.kind === 'project') node.label = 'Archived project';
+        }
+
         const hash = 'ABCDEF0123456789';
         const filename = `${hash.toLowerCase()}.json`;
         const generatedAt = '2026-09-01T00:00:00Z';
@@ -265,7 +271,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
             json: { schema_version:3, states: [{ hash, generated_at: generatedAt, file: filename }] },
         }));
         await history.route(`**/history/${filename}`, route => route.fulfill({
-            json: { ...current, semantic_hash: hash, generated_at: generatedAt },
+            json: { ...archived, semantic_hash: hash, generated_at: generatedAt },
         }));
 
         await history.goto(base);
@@ -281,10 +287,27 @@ export async function runInteractionChecks({ browser, base, output, results = []
         await history.waitForFunction(() => document.querySelector('#state-label').textContent.toLowerCase().includes('abcd'));
 
         assert.equal(await history.locator('[data-layer="overview"]').isDisabled(), true);
+        await history.emulateMedia({ colorScheme: 'light' });
+        await history.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
         await history.locator('#history-select').selectOption('');
         await history.waitForFunction(() => !document.querySelector('[data-layer="overview"]').disabled);
         assert.equal(await history.locator('#profile-view .is-filtered').count(), 0);
-        results.push({ check: 'historical snapshot and current-state restoration' });
+        await history.click('[data-layer="overview"]');
+        await history.waitForSelector('#profile-view svg');
+        const project = history.locator('#profile-view [data-node-kind="project"][role="button"]').first();
+
+        if (await project.count()) {
+            const id = await project.getAttribute('data-node-id');
+            const live = current.nodes.find(node => node.id === id);
+
+            await project.press('Enter');
+
+            assert.equal(await project.getAttribute('aria-label'), `Details: ${live.label}`);
+            assert.equal(await history.locator('#detail-title').textContent(), live.label);
+            await history.click('#detail-close');
+        }
+
+        results.push({ check: 'theme change in history restores current SVG labels and details' });
 
         await history.unroute(`**/history/${filename}`);
         await history.route(`**/history/${filename}`, route => route.fulfill({

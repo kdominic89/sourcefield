@@ -62,15 +62,19 @@ async function checkMotion(page, state) {
             const full = node => Boolean(node.icon && state.icons?.[node.icon]?.layers);
             const domains = visible.filter(node => node.kind === 'domain' && !full(node));
             const projects = visible.filter(node => node.kind === 'project' && !full(node));
-            const personalDomains = domains.filter(node => node.scope !== 'organization');
-            const personalProjects = projects.filter(project => personalDomains.some(domain => domain.domain === project.domain));
             const layout = state.presentation?.publication_layout ?? 'legacy';
             const publicationRows = [...svg.querySelectorAll('[data-package-row]')];
             const fallbackRows = publicationRows.filter(row => !row.querySelector('[data-icon]')).length;
             const legacyPackages = layout === 'legacy' ? packages.length : 0;
             const expectedRings = domains.length * 2 + projects.length * 2 +
                 (layout === 'detailed' ? fallbackRows : legacyPackages);
-            const expectedSignals = personalProjects.length + legacyPackages;
+            // Satellites belong to each classic hub, independently of the layout below it
+            // and of the artwork used by the projects in its domain.
+            const expectedSignals = domains.reduce((count, domain) => {
+                const kind = domain.scope === 'organization' ? 'package' : 'project';
+
+                return count + visible.filter(node => node.kind === kind && node.domain === domain.domain).length;
+            }, 0);
 
             if (directions.length !== expectedRings || signals.length !== expectedSignals) {
                 throw new Error(`Missing animation markers: ${directions.length} rings, ${signals.length} signals`);

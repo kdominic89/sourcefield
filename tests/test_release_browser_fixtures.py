@@ -1,13 +1,16 @@
 """Keep mandatory icon coverage isolated from the legacy source fixtures."""
 
-from pathlib import Path
 import tempfile
 import tomllib
 import unittest
+from pathlib import Path
+from typing import Any
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import ROOT
-from release_browser_fixtures import ICON_KEYS, icon_fixture
+from release_browser_fixtures import (
+    ICON_KEYS, fixture_compositions, icon_fixture, publication_fixture, require_layout_evidence,
+)
 
 
 class IconFixtureTests(unittest.TestCase):
@@ -47,6 +50,93 @@ class IconFixtureTests(unittest.TestCase):
             self.assertEqual([project["radius"] for project in configurations[0]["projects"]],
                              [project["radius"] for project in
                               tomllib.loads(originals[sources[0]].decode())["projects"]])
+
+    def test_release_matrix_keeps_legacy_and_requires_both_layouts_for_both_variants(self) -> None:
+        expected = {"personal", "organization", "multiple-organizations", "personal-compact",
+                    "personal-detailed", "organization-compact", "organization-detailed"}
+
+        actual = fixture_compositions(ROOT)
+
+        self.assertEqual({name for name, _, _ in actual}, expected)
+        self.assertEqual(len(actual), 7)
+
+    def test_new_layouts_include_layered_hub_curve_badges_and_mixed_inventory(self) -> None:
+        sources = [ROOT / "config/profile.toml", ROOT / "config/organization-profile.toml"]
+        originals = {source: source.read_bytes() for source in sources}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            for source in sources:
+                for layout in ["compact", "detailed"]:
+                    with self.subTest(source=source.name, layout=layout):
+                        target = Path(temporary) / source.stem / layout / "profile.toml"
+
+                        publication_fixture(source, target, layout)
+                        config = tomllib.loads(target.read_text())
+
+                        self.assertEqual(config["presentation"]["publication_layout"], layout)
+                        self.assertEqual(config["domains"][0]["icon"], "browser-hub")
+                        self.assertEqual(len(config["icons"]["browser-hub"]["layers"]), 2)
+                        self.assertEqual(len(config["presentation"]["curves"]), 1)
+                        family = config["publications"][0]
+                        self.assertGreater(len(family["packages"]), 1)
+                        planned = family["family_info"]["planned"][0]["id"]
+                        self.assertNotIn(planned, {item["id"] for item in family["packages"]})
+                        self.assertEqual(len(family["family_info"]["badges"]), 2)
+                        self.assertEqual(family["family_info"]["badges"][1]["package"], planned)
+                        self.assertEqual(tuple(project["icon"] for project in config["projects"][:3]), ICON_KEYS)
+
+            for source, original in originals.items():
+                self.assertEqual(source.read_bytes(), original)
+
+    def test_unknown_publication_layout_is_rejected_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "profile.toml"
+
+            with self.assertRaisesRegex(ValueError, "compact or detailed"):
+                publication_fixture(ROOT / "config/profile.toml", target, "expanded")
+
+            self.assertFalse(target.exists())
+
+    @staticmethod
+    def layout_report() -> dict[str, Any]:
+        """Return independent evidence so each failure changes just one condition."""
+        return {"passed": True, "checks": {
+            "icons": {"fullLayers": {"count": 1}},
+            "publications": {"layout": "detailed", "families": 1, "planned": 1, "packages": 2},
+            "field": {"connections": {"authoredCurves": 1}},
+        }}
+
+    def test_browser_layout_evidence_requires_the_declared_layout(self) -> None:
+        report = self.layout_report()
+
+        with self.assertRaisesRegex(AssertionError, "required publication layout"):
+            require_layout_evidence(report, "compact")
+
+    def test_browser_layout_evidence_requires_all_feature_checks(self) -> None:
+        for key, message in [("icons", "layered hub"), ("publications", "publication layout"),
+                             ("field", "authored curve")]:
+            with self.subTest(missing=key):
+                report = self.layout_report()
+                del report["checks"][key]
+
+                with self.assertRaisesRegex(AssertionError, message):
+                    require_layout_evidence(report, "detailed")
+
+    def test_detailed_evidence_requires_mixed_inventory(self) -> None:
+        for field in ["planned", "packages"]:
+            with self.subTest(empty=field):
+                report = self.layout_report()
+                report["checks"]["publications"][field] = 0
+
+                with self.assertRaisesRegex(AssertionError, "mixed published"):
+                    require_layout_evidence(report, "detailed")
+
+    def test_ci_and_release_share_the_required_fixture_gate(self) -> None:
+        validation = (ROOT / ".github/workflows/validate.yml").read_text()
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+
+        self.assertIn("scripts/release_browser_fixtures.py --binary", validation)
+        self.assertIn("uses: ./.github/workflows/validate.yml", release)
 
     def test_import_escape_is_rejected_before_reading_outside_fixture(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -3,14 +3,16 @@
 These checks inspect block-mapping, literal ``uses`` scalars and ignore YAML block-scalar
 bodies. They do not parse or validate arbitrary YAML; workflow execution and YAML syntax
 remain GitHub's responsibility. ``check_pin`` separately authenticates lock/pin equality.
+
+Why Python: The validator reads caller workflows without executing them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from pathlib import Path
 import re
-
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
 
 GENERATOR = "kdominic89/sourcefield/.github/workflows/generate.yml"
 USES_KEY = re.compile(r"^\s*(?:-\s+)?(?:uses|\"uses\"|'uses')\s*:\s*(.*?)\s*$")
@@ -39,11 +41,29 @@ def _literal_reference(value: str, path: Path, number: int) -> str:
     return reference
 
 
-def _uses_references(text: str, path: Path) -> Iterator[str]:
+@dataclass(frozen=True)
+class UsesReference:
+    """A literal workflow reference and its exact character offset inside the source."""
+
+    value: str
+    start: int
+
+    @property
+    def is_generator(self) -> bool:
+        """Match only the reusable generator, irrespective of its current revision."""
+        return self.value.partition("@")[0] == GENERATOR
+
+
+def _uses_references(text: str, path: Path) -> Iterator[UsesReference]:
     """Yield declared literal references without interpreting comments or shell block content."""
     block_indent: int | None = None
 
-    for number, line in enumerate(text.splitlines(), start=1):
+    offset = 0
+
+    for number, raw in enumerate(text.splitlines(keepends=True), start=1):
+        line_start = offset
+        offset += len(raw)
+        line = raw.rstrip("\r\n")
         stripped = line.lstrip(" ")
 
         if not stripped or stripped.startswith("#"):
@@ -60,10 +80,27 @@ def _uses_references(text: str, path: Path) -> Iterator[str]:
         match = USES_KEY.fullmatch(line)
 
         if match is not None:
-            yield _literal_reference(match.group(1), path, number)
+            scalar = match.group(1)
+            reference = _literal_reference(scalar, path, number)
+            # WHY: The same SHA may also appear in a comment or a shell body. Retain the scalar span.
+            start = line_start + match.start(1) + int(scalar.startswith(("'", '"')))
+            yield UsesReference(reference, start)
         elif BLOCK_SCALAR.fullmatch(stripped):
             # The dash owns a sequence entry; its mapping key is two columns farther in.
             block_indent = indent + (2 if stripped.startswith("- ") else 0)
+
+
+def generator_reference(text: str, path: Path) -> UsesReference:
+    """Select exactly one generator pin using the same scalar rules as workflow validation."""
+    try:
+        matches = [item for item in _uses_references(text, path) if item.is_generator]
+    except AssertionError as error:
+        raise ValueError(str(error)) from error
+
+    if len(matches) != 1 or not matches[0].value.partition("@")[2]:
+        raise ValueError("exactly one Sourcefield generator pin is required")
+
+    return matches[0]
 
 
 def _validate_reference(reference: str) -> None:
@@ -108,9 +145,9 @@ def validate_workflows(root: Path) -> None:
             raise AssertionError("workflows must consume the committed Cargo.lock")
 
         for reference in _uses_references(text, path):
-            _validate_reference(reference)
+            _validate_reference(reference.value)
 
-            if name == "update-profile.yml" and reference.partition("@")[0] == GENERATOR:
+            if name == "update-profile.yml" and reference.is_generator:
                 generator_count += 1
 
     if generator_count != 1:

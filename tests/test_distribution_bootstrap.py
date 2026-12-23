@@ -9,14 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support.releases import make_assets, release_lock
+from support.transports import installation_transport
+
 import bootstrap_release as bootstrap
 import check_pin
 from sourcefield_tools import release
 from sourcefield_tools.artifacts import digest_file
 from sourcefield_tools.release import read_lock
-from support.releases import make_assets, release_lock
-from support.transports import installation_transport
 
 
 class LockTests(unittest.TestCase):
@@ -147,11 +147,11 @@ class ExtractionTests(unittest.TestCase):
     def test_expansion_limit_is_enforced(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with zipfile.ZipFile(root / "asset.zip", "w") as bundle:
-                bundle.writestr("large", b"12345")
+            with zipfile.ZipFile(root / "asset.zip", "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr("large", bytes(1024))
 
             with (
-                patch.object(bootstrap, "MAX_ARCHIVE_BYTES", 4),
+                patch.object(release, "MAX_ARCHIVE_BYTES", 512),
                 self.assertRaisesRegex(ValueError, "resource limits"),
             ):
                 bootstrap.extract_archive(root / "asset.zip", root / "output")

@@ -173,6 +173,78 @@ class ConsumerWorkflowRecoveryTests(unittest.TestCase):
         self.assertIn("artifact_name: ${{ needs.publish.outputs.pages_artifact }}", template[deployment:])
         self.assertIn("pages_artifact: ${{ steps.artifact_name.outputs.name }}", template[:deployment])
 
+    def test_deployment_checks_the_published_head_before_deploying_pages(self) -> None:
+        """Check the output contract even on systems without a POSIX shell."""
+        # Arrange
+        template = (SCRIPTS.parent / "docs/consumer-workflow.yml.template").read_text(encoding="ascii")
+
+        # Act
+        publish, deploy = template.split("  deploy:\n", 1)
+
+        # Assert
+        self.assertIn("published_commit: ${{ steps.publication.outputs.commit }}", publish)
+        self.assertLess(publish.index("id: publication"), publish.index("git push"))
+        self.assertLess(publish.index("git push"), publish.index("git rev-parse HEAD"))
+        self.assertIn("PUBLISHED_COMMIT: ${{ needs.publish.outputs.published_commit }}", deploy)
+        self.assertLess(deploy.index("gh api"), deploy.index("uses: actions/deploy-pages@"))
+
+
+@unittest.skipUnless(os.name == "posix", "The deployment guard requires a POSIX shell.")
+class PagesHeadGuardTests(unittest.TestCase):
+    """Run the actual deployment guard with deterministic local GitHub CLI responses."""
+
+    def guard_result(self, head: str, api_exit: int = 0) -> subprocess.CompletedProcess[str]:
+        """Run the guard without reading credentials or contacting GitHub."""
+        template = (SCRIPTS.parent / "docs/consumer-workflow.yml.template").read_text(encoding="ascii")
+        deploy = template.split("  deploy:\n", 1)[1]
+        block = deploy.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
+        script = "\n".join(line[10:] for line in block.splitlines())
+        stub = (
+            'gh() { [[ "$*" == "api repos/example/profile/commits?per_page=1 --jq .[0].sha" ]] '
+            '|| return 98\n echo "$HEAD_RESPONSE"\n return "$API_EXIT"\n}\n'
+        )
+
+        return subprocess.run(
+            ["bash", "-e", "-c", stub + script],
+            env={"PATH": os.defpath, "PUBLISHED_COMMIT": "a" * 40, "GITHUB_REPOSITORY": "example/profile",
+                 "HEAD_RESPONSE": head, "API_EXIT": str(api_exit)},
+            check=False, capture_output=True, text=True,
+        )
+
+    def test_current_head_allows_retry(self) -> None:
+        """A deployment-only retry with the original published commit remains available."""
+        # Arrange
+        head = "a" * 40
+
+        # Act
+        result = self.guard_result(head)
+
+        # Assert
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_advanced_head_rejects_retry(self) -> None:
+        """A previous run must never roll back a newer default branch publication."""
+        # Arrange
+        newer = "b" * 40
+
+        # Act
+        result = self.guard_result(newer)
+
+        # Assert
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("default branch changed", result.stderr)
+
+    def test_api_failure_prevents_deployment(self) -> None:
+        """A matching value from a failed lookup must not authorize deployment."""
+        # Arrange
+        head = "a" * 40
+
+        # Act
+        result = self.guard_result(head, api_exit=7)
+
+        # Assert
+        self.assertEqual(result.returncode, 7)
+
 
 if __name__ == "__main__":
     unittest.main()

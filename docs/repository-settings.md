@@ -61,7 +61,9 @@ The root Cargo workspace also owns the native WASM binding adapter and its exact
 from `tools/binaryen.json`, verifying the archive and every required executable/library by size and
 SHA-256. Immediately before execution it copies and authenticates the optimizer and required
 library into a private build tree; PATH tools are not accepted.
-A weekly read-only release check reports a stale optimizer pin or changed assets. Prepare a reviewed
+A weekly read-only release check reports a stale optimizer pin or changed assets. Its metadata
+step passes `github.token` as `SOURCEFIELD_BINARYEN_TOKEN` to the official API only. No new secret
+is required. Archive downloads and redirects never receive this header. Prepare a reviewed
 manifest change with `python3 scripts/tool_versions.py --update`, then rebuild and verify it before
 opening a PR. Invalid or unavailable release metadata fails visibly; a failed lookup is never
 evidence of freshness. No token with write permissions or automatic PR creation is needed.

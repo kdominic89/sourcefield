@@ -57,8 +57,8 @@ On interrupted local promotion, use `sourcefield recover --root PATH` according 
 journal; establish that the original process has stopped before releasing a stale lock. Restore the
 whole runtime/data/index set. Never downgrade only the executable against a newer state format.
 
-If the generated README commit succeeds but Pages fails, retry deployment of that same candidate.
-Do not collect new live observations merely to retry deployment. Verify the served version afterward.
+If the generated README commit succeeds but Pages fails, retry that deployment while its commit
+is still current. A newer default branch tip requires a fresh update. Verify the served version.
 
 ## Dependency updates
 

@@ -82,8 +82,9 @@ actual manifest bytes even when the test forces `core.autocrlf=true`. This keeps
 portable without weakening the production provenance check.
 
 The caller template keeps Pages deployment in a separate job after publication. Re-running failed
-deployment jobs reuses the existing Pages artifact and does not rerun the stale-HEAD publication
-check or collect new data. Keep the run's artifacts until deployment succeeds.
+deployment jobs reuses the existing Pages artifact without collecting new data. Each deployment
+rechecks the default branch tip against the published commit. Keep the run's artifacts until
+deployment succeeds.
 
 ## Browser build-tool boundary
 
@@ -94,6 +95,11 @@ The adapter emits web ES modules, TypeScript declarations and the existing defau
 Binaryen consumes the existing `-O` preset and six enabled feature flags from `tools/binaryen.json`.
 Optimization remains required; a failed compilation, binding stage or optimization must not publish
 a new successful runtime manifest from stale files.
+
+The optimizer manifest records the numeric tool version and exact release tag separately.
+A packaging revision such as `version_134.a` is part of the archive name, extraction root and
+cache identity. The build holds a kernel lock on `build/.wasm-build.lock`. The file persists
+between runs. Its presence does not indicate a busy build. Never unlink it during a build.
 
 Provisioning authenticates the official Binaryen archive before reading its tar members. Only the
 pinned regular executable and required macOS `libbinaryen.dylib` are written to the ignored build
@@ -114,6 +120,11 @@ publishers, the compiler or native optimizer contain no unknown vulnerabilities.
 scan covers known Rust advisories in the selected lockfile, not Binaryen's C++ implementation.
 
 ## Artifact and preview commands
+
+The Pages validator checks both theme SVGs against the generated assets and checks runtime files
+against the bundle manifest. With `--require-wasm`, both the binding module and its compiled WASM
+payload are required. The source packer rejects archive or checksum destinations that alias a
+source file, including paths through a parent directory.
 
 After generation, run native validation followed by the supplemental Python artifact validator.
 With default paths, use `sourcefield validate --root CONSUMER` and then

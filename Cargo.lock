@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-cli"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-collector"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-core"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "hex",
  "serde",
@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-io"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-render"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "sourcefield-core",
@@ -1420,14 +1420,14 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-wasm"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "sourcefield-wasm-build"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "wasm-bindgen-cli-support",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-workspace"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",

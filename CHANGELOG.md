@@ -6,6 +6,24 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## Unreleased
 
+## 0.2.0
+
+### Added
+
+- Define complete hub and project orbits with typed layers, theme colors, gradients, dashes,
+  glow and independent motion. Set custom hub radii and curved connections in each consumer.
+- Choose compact NuGet families with provider badges or detailed package columns. Planned
+  packages have no NuGet link or version until a verified observation confirms publication.
+- Share hub, project, badge and package artwork through organization imports and extraction.
+  Existing profiles keep the original layout and inset icons when new fields are absent.
+
+### Changed
+
+- Allow up to 1 MiB per canonical manifest within the existing 8 MiB aggregate budget.
+  Serialize layered configurations and states compactly and reuse state bytes for history.
+- Validate layered output and family layouts in the browser and artifact checks. Upgrade the
+  generator and runtime together before enabling these fields in any shared manifest.
+
 ## 0.1.4
 
 ### Changed

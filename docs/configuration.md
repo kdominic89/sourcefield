@@ -65,6 +65,43 @@ list. Package IDs are global. An explicit package ID must not fall under a diffe
 discovery prefix, even for a different owner. A package group without a matching project links to its owning domain.
 Package version labels use registry observations, independently of descriptive text.
 
+## Orbital layout
+
+A domain selects a complete [layered icon](icons.md#complete-orbital-artwork) with
+`icon = "beacon"`. In an organization manifest this is a top-level field. The importer
+qualifies the key and retains control of placement. A project can use a full motif or an
+inset. Domains need the full motif to replace their default rings.
+
+For the sample profile, add the following tables and select the beacon on the personal domain.
+The controls are absolute canvas coordinates in the same units as anchors. Merge these keys
+into existing tables if present.
+
+```toml
+[layout.radii]
+"domain:personal" = 72.0
+
+[presentation.curves]
+"project:agent-tools" = [[400, 390], [370, 360]]
+"domain:sample-labs" = [[650, 522], [740, 498], [850, 500], [1000, 519]]
+```
+
+- A custom hub radius must be in `1..=200` and the disk must fit the canvas. Allow space
+  below the orbit for its name and caption. Satellite count is part of the drawing and
+  independent of changing repository counts. In combined orbital profiles the group headings
+  sit in the header divider above their hubs. When horizontal space runs out, the hub captions
+  identify the groups on their own.
+- A project key connects its visible domain to that project. Use the complete scoped key
+  after import. A domain key connects the preceding visible hub in left-to-right order.
+- Two control points define a cubic. A bridge can also specify a second handle, a smooth
+  join and the final handle after its first handle. Sourcefield reflects the second handle
+  at the join and checks the reflected point against the canvas.
+- The first and last handles set radial directions. Endpoints land on the two disk boundaries.
+  Reject intersecting disks, handles inside their endpoint disks, paths that enter those
+  disks and references to hidden or missing targets. Other connections use automatic routing.
+
+See [NuGet families](families.md) for compact and detailed layouts, icons, release detection
+and presentation of planned entries. The default `legacy` layout retains fixed coordinates.
+
 ## Repository captions
 
 Each ownership domain can opt into a compact caption below its name. The profile owns the setting

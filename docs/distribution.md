@@ -136,7 +136,10 @@ leaves the expected Git revision unchanged and publication can be retried safely
 job depends on successful publication; an uploaded artifact alone never authorizes deployment.
 Each publication attempt uses a distinct Pages artifact name. The completed publication job exposes
 that exact name as an output; deployment retries consume the saved output instead of reconstructing
-a name from their newer run attempt.
+a name from their newer run attempt. The caller also records the published commit, including
+the unchanged HEAD on a no-op. Immediately before deploying, it checks that the default branch
+still points to that commit. A failed lookup or changed tip stops deployment. Existing consumers
+must adopt the updated deploy and publish steps from the template to obtain this check.
 
 Candidate preparation validates every tracked repository pathname before cloning or creating the
 candidate directory, including files outside the selected configuration and README destinations.
@@ -172,7 +175,13 @@ The dispatch fixes `github.sha` for validation, every build, package, attestatio
 Before any target build, the version must match `Cargo.toml` and its tag must be absent. This read-only
 preflight rejects an already-used version without repeating the build matrix; draft identity is
 checked later with publication permissions. All five native targets and the complete browser bundle
-must pass before publication. The publisher verifies checksums and build
+must pass before publication. Each ZIP is limited to 256 entries, 256 MiB on disk and 256 MiB
+unpacked. Native archives must contain exactly the target executable and release metadata.
+The browser archive requires metadata and the complete runtime. Every member must be nonempty.
+Release metadata is limited to 64 KiB. Prepare exactly six ZIPs and their matching
+`.zip.sha256` files. Assembly adds `sourcefield.lock.json` and `SHA256SUMS`. Unexpected files,
+unsafe member paths and inconsistent digests stop publication before draft creation.
+The publisher verifies checksums and build
 provenance, creates a draft without a Git tag, uploads all files and checks their exact remote
 inventory and SHA-256 digests. Publishing the complete draft creates the tag at that same commit.
 A failed build or upload does not reserve a version tag. A failed upload can leave a resumable draft.

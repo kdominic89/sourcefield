@@ -330,3 +330,46 @@ GitHub's generated release notes; it does not import or rewrite the repository c
 - Release-asset verification: https://cli.github.com/manual/gh_release_verify-asset
 - Attestation source/signer constraints: https://cli.github.com/manual/gh_attestation_verify
 - Generated release notes: https://cli.github.com/manual/gh_release_create
+
+## Local 0.1.4 verification (December 23, 2026)
+
+The direct Rust pins below matched the latest stable, non-yanked registry entries at the
+time of the check. The registry checksums matched Cargo.lock. The Playwright pair matched
+the npm integrity values. The workflow and caller template pins matched the release commits.
+These are dated observations. Release publication remains a separate operation.
+
+- [Rust stable channel](https://static.rust-lang.org/dist/channel-rust-stable.toml) at 1.100.1
+- [Chrono maintenance advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
+- [OffsetDateTime parsing and formatting](https://docs.rs/time/0.3.55/time/struct.OffsetDateTime.html)
+- [Binaryen release and archive digests](https://api.github.com/repos/WebAssembly/binaryen/releases/tags/version_134.a)
+- [GitHub REST API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+- [Default branch commit listing](https://docs.github.com/en/rest/commits/commits#list-commits)
+- [Python file locks on Unix](https://docs.python.org/3/library/fcntl.html#fcntl.flock)
+- [Python file locks on Windows](https://docs.python.org/3/library/msvcrt.html#msvcrt.locking)
+
+| Dependency | Verified version |
+| --- | --- |
+| [anyhow](https://crates.io/api/v1/crates/anyhow/1.0.105) | 1.0.105 |
+| [clap](https://crates.io/api/v1/crates/clap/4.6.10) | 4.6.10 |
+| [hex](https://crates.io/api/v1/crates/hex/0.4.3) | 0.4.3 |
+| [reqwest](https://crates.io/api/v1/crates/reqwest/0.13.5) | 0.13.5 |
+| [serde](https://crates.io/api/v1/crates/serde/1.0.230) | 1.0.230 |
+| [serde_json](https://crates.io/api/v1/crates/serde_json/1.0.157) | 1.0.157 |
+| [sha2](https://crates.io/api/v1/crates/sha2/0.11.3) | 0.11.3 |
+| [thiserror](https://crates.io/api/v1/crates/thiserror/2.0.21) | 2.0.21 |
+| [time](https://crates.io/api/v1/crates/time/0.3.55) | 0.3.55 |
+| [tokio](https://crates.io/api/v1/crates/tokio/1.55.0) | 1.55.0 |
+| [toml](https://crates.io/api/v1/crates/toml/1.2.3+spec-1.1.0) | 1.2.3+spec-1.1.0 |
+| [wasm-bindgen](https://crates.io/api/v1/crates/wasm-bindgen/0.2.130) | 0.2.130 |
+| [wasm-bindgen-cli-support](https://crates.io/api/v1/crates/wasm-bindgen-cli-support/0.2.130) | 0.2.130 |
+| [playwright](https://registry.npmjs.org/playwright/1.66.1) | 1.66.1 |
+| [playwright-core](https://registry.npmjs.org/playwright-core/1.66.1) | 1.66.1 |
+
+| Action release | Commit |
+| --- | --- |
+| [actions/checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| [actions/attest v4.2.2](https://github.com/actions/attest/releases/tag/v4.2.2) | `1e69f48acb82d1966a394da916b4c1698aa569d6` |
+| [actions/upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
+| [actions/download-artifact v8.0.2](https://github.com/actions/download-artifact/releases/tag/v8.0.2) | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| [actions/upload-pages-artifact v5.0.1](https://github.com/actions/upload-pages-artifact/releases/tag/v5.0.1) | `184611a949513b20f61dfa428290541c8711cfdf` |
+| [actions/deploy-pages v5.0.1](https://github.com/actions/deploy-pages/releases/tag/v5.0.1) | `368f82528645a54fb793d4d04e342629a3f51346` |

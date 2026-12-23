@@ -4,6 +4,41 @@ Changes are grouped by their intended version. A version heading does not establ
 assets or deployment exist. [GitHub Releases](https://github.com/kdominic89/sourcefield/releases)
 records actual publication and its date. Unassigned future changes belong under Unreleased.
 
+## Unreleased
+
+## 0.1.4
+
+### Changed
+
+- Use time 0.3.55 for UTC timestamps, contribution dates and retry deadlines. Existing RFC 3339
+  timestamps remain readable. This removes the unmaintained chrono dependency.
+- Pin Binaryen 134.a and preserve packaging revisions in the metadata check, download and cache.
+  The scheduled check authenticates GitHub API requests with its read-only workflow token.
+- Reuse package indexes and available layout slots, validate each history generation once per
+  location, and reduce per-frame allocations and pointer hit-testing work in the browser.
+- Update serde to 1.0.230, serde_json to 1.0.157, sha2 to 0.11.3,
+  Tokio to 1.55.0, the paired Playwright browser tools to 1.66.1 and the Pages upload
+  action in the consumer template to v5.0.1.
+
+### Fixed
+
+- Update the locked URL parser to 2.5.9, resolving RUSTSEC-2026-0592, and replace the
+  withdrawn pin-project-lite 0.2.17 with 0.2.19.
+- Open project navigation only when closed during browser keyboard checks. Cover both initial
+  disclosure states while retaining inspector activation, Escape dismissal, and focus-return checks.
+- Preserve owned archives when the history index is missing or incomplete. Reject overlapping
+  README regions and incomplete migration records before writing. Make interrupted rollback retryable.
+- Discard personal observations from a different account. Preserve missing package status through
+  outages, reject duplicate relationships and ambiguous package ownership, and require a nonempty
+  graph. Resolve package links by domain and version labels from structured observations.
+- Preserve the last usable view after invalid history loads. Synchronize filters, paused canvases,
+  theme requests and mobile selection labels. Keep controls responsive while history loads.
+- Protect source files from archive path aliases. Check both SVG themes and the complete runtime.
+  Use the same workflow reference parser for validation and upgrades. Preserve preview root checks
+  and release build locks automatically on process exit.
+- Verify archive limits, sidecars and the exact upload inventory before creating a draft. The
+  consumer template checks the published commit again before deploying a Pages artifact.
+
 ## 0.1.3
 
 ### Changed

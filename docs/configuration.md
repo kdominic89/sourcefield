@@ -57,6 +57,14 @@ Package versions are observed data. Approved owner/family discovery can include 
 packages automatically. Repository discovery does not automatically approve a new prominent project,
 its description or access to private implementation details.
 
+## Input consistency
+
+A profile must produce at least one node. List each GitHub organization once, ignoring case.
+Each technology affinity and each technology within a publication must also be unique in its
+list. Package IDs are global. An explicit package ID must not fall under a different group's
+discovery prefix, even for a different owner. A package group without a matching project links to its owning domain.
+Package version labels use registry observations, independently of descriptive text.
+
 ## Repository captions
 
 Each ownership domain can opt into a compact caption below its name. The profile owns the setting

@@ -42,6 +42,12 @@ semantic hash is already archived; the original matching archive bytes and times
 Expired owned archives are removed only by that allowed live retention operation. Unindexed files
 outside Sourcefield ownership remain outside the retention inventory and are never swept.
 
+If an owned archive is absent from the index, generation stops before publishing any changes.
+Restore the index and matching archives from the same revision and use the original `--docs` path.
+An empty index is safe only when no owned archives remain. Do not remove ownership entries to
+force a refresh. Recovery copies each backup into transaction storage before replacing the
+destination, so an interrupted copy can be retried without exposing partial backup bytes.
+
 History admission validates maintainer roles as well as current state. A supplied empty or whitespace-only
 role in an archive produced by an older generator now rejects generation. Inspect historical data before
 upgrading; omitted optional maintainer attribution remains valid. Supplied attribution requires a
@@ -64,6 +70,12 @@ effective rendering input is captured separately in `assets/render-snapshot.json
 remain empty and current private-count policy applies to that input. Locked replay uses the recorded
 effective input rather than reapplying today's credential selection. Initial direct offline authoring
 without a retained capture stores only its policy-filtered seed as the first source snapshot.
+
+Live account responses must match the requested login, ignoring case. Strict refresh also checks
+for a downgrade after scoping the collected data to the selected account.
+When a capture names a different GitHub user, the rendered snapshot drops that account's
+statistics, contributions and private aggregate. Refresh online after changing accounts.
+Previous captures and Git history can still contain previously approved data.
 
 A first online refresh does not require a seed or an existing observation capture. Absence allows
 fresh collection; malformed files, unsupported snapshot schemas and filesystem errors remain fatal.
@@ -127,7 +139,8 @@ in the migration tool. Do not substitute today's metrics for absent historical f
 For the existing README format, migration wraps the exact legacy Projects table in managed
 project markers while preserving its original text. Duplicate headings, partial markers and
 intervening prose fail with a diagnostic. Already marked sections remain unchanged. Normal
-generation requires explicit complete marker pairs and never guesses authored boundaries.
+generation requires one complete pair per section. The two ranges may appear in either order,
+but must be disjoint. A nested or crossed pair stops generation before any README is replaced.
 
 ## Updating repository captions
 
@@ -208,5 +221,6 @@ Without a lock, run `sourcefield recover --root PATH`. Do not
 manually mix candidate files with live output. Recovery restores the matching complete file set.
 
 README commits and Pages deployments are separate. A deployment failure after a successful push is
-a partial publication, not a successful update. Retry deployment of the existing candidate and check
-the served identity. Keep replay inputs under version control so artifact expiration is survivable.
+a partial publication. Retry deployment while the published commit is still the default branch
+tip. After a newer push, start a fresh update from that revision. Verify the served identity and
+keep replay inputs under version control so artifact expiration is survivable.

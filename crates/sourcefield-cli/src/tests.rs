@@ -226,7 +226,7 @@ fn publish_history(
         &mut transaction,
         root,
         Path::new("docs"),
-        current,
+        (current, &document_bytes(current, false).unwrap()),
         limit,
         true,
         false,

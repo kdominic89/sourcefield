@@ -420,7 +420,11 @@ where
         OffsetDateTime::now_utc().format(&Rfc3339)?
     };
 
-    let resolved_config_bytes = serde_json::to_vec_pretty(&config)?;
+    // Deeply nested vector commands spend more space on indentation than content.
+    // Preserve the original readable encoding for every existing inset-only profile.
+    let layered = config.icons.values().any(|icon| icon.is_full());
+    let resolved_config_bytes = document_bytes(&config, layered)?;
+
     // Graph normalization sorts facts for stable hashes. README order belongs to the
     // authored composition.
     let project_readme = render_project_readme(&config);
@@ -449,12 +453,15 @@ where
 
     preserve_generation_time(&mut state, &assets_dir.join("profile-state.json"))?;
 
+    // Serialize once for both public copies and the optional new history entry.
+    let state_bytes = document_bytes(&state, layered)?;
+
     // Validate the originals once here. The final check reads the independently staged bytes.
     stage_history(
         &mut transaction,
         root,
         &docs_relative,
-        &state,
+        (&state, &state_bytes),
         config.collection.history_limit,
         !no_history && !mode.is_offline() && state.mode == SnapshotMode::Live,
         adopt_existing,
@@ -473,20 +480,17 @@ where
         })
         .collect::<Result<Vec<_>>>()?;
 
-    stage_generated(
-        &mut transaction,
-        root,
-        &assets_relative.join("profile-state.json"),
-        &serde_json::to_vec_pretty(&state)?,
-        adopt_existing,
-    )?;
-    stage_generated(
-        &mut transaction,
-        root,
-        &docs_relative.join("profile-state.json"),
-        &serde_json::to_vec_pretty(&state)?,
-        adopt_existing,
-    )?;
+    for directory in [&assets_relative, &docs_relative] {
+        stage_generated(
+            &mut transaction,
+            root,
+            &directory.join("profile-state.json"),
+            &state_bytes,
+            adopt_existing,
+        )?;
+    }
+
+    drop(state_bytes);
     let render_snapshot_bytes = serde_json::to_vec_pretty(&snapshot)?;
     let source_snapshot_bytes = if mode.is_offline() {
         published_capture
@@ -1135,12 +1139,21 @@ fn verify_history_coverage(
     Ok(())
 }
 
+/// Keep vector-heavy public JSON compact without changing its semantic contents.
+fn document_bytes(value: &impl Serialize, compact: bool) -> serde_json::Result<Vec<u8>> {
+    if compact {
+        serde_json::to_vec(value)
+    } else {
+        serde_json::to_vec_pretty(value)
+    }
+}
+
 /// Stage the entire retained history set so ownership cleanup cannot discard live archives.
 fn stage_history(
     transaction: &mut Transaction,
     root: &Path,
     docs: &Path,
-    state: &ProfileState,
+    (state, state_bytes): (&ProfileState, &[u8]),
     limit: usize,
     append: bool,
     adopt: bool,
@@ -1197,9 +1210,9 @@ fn stage_history(
 
     for entry in &index.states {
         let bytes = if new_archive.as_deref() == Some(&entry.file) {
-            serde_json::to_vec_pretty(state)?
+            std::borrow::Cow::Borrowed(state_bytes)
         } else {
-            read_bounded(&directory.join(&entry.file))?
+            std::borrow::Cow::Owned(read_bounded(&directory.join(&entry.file))?)
         };
 
         stage_generated(transaction, root, &history.join(&entry.file), &bytes, adopt)?;

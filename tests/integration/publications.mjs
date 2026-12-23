@@ -103,9 +103,15 @@ export async function measurePublicationText(panel) {
             const current = label.getBoundingClientRect();
 
             if (previous && previous.y === label.getAttribute('y')) {
-                // The transparent circle is clickable and can extend beyond the painted icon.
-                const target = label.previousElementSibling?.querySelector(':scope > circle');
-                const left = target?.getBoundingClientRect().left ?? current.left;
+                // Only an adjacent artwork group belongs to this label. A text-only badge
+                // can follow a link containing the preceding badge's icon.
+                const group = label.previousElementSibling;
+                const target = group?.matches('g[aria-hidden="true"]')
+                    ? group.querySelector(':scope > circle[pointer-events="all"]') ?? group.querySelector('[data-icon]')
+                    : null;
+
+                // Layered icons have a dedicated hit circle. Inset icons use their painted bounds.
+                const left = target ? Math.min(current.left, target.getBoundingClientRect().left) : current.left;
 
                 if (previous.right >= left) {
                     throw new Error(`Badge overlaps the next target in ${family.dataset.nodeId}`);

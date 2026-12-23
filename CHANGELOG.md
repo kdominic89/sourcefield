@@ -36,7 +36,7 @@ records actual publication and its date. Unassigned future changes belong under 
   parsing, isolate native WASM build tools from loader overrides and update temporary clone cleanup.
 - Identify invalid project sizes, labels that cannot fit and exhausted placement grids separately.
 - Reserve space for wider fonts and version digits in provider badges and package summaries.
-  Check rendered text against column boundaries and adjacent badge targets in Chromium.
+  Check rendered text against column boundaries, layered hit circles and inset icons in Chromium.
 
 ## 0.1.4
 

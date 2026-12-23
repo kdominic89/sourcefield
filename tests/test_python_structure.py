@@ -94,7 +94,9 @@ class PythonStructureTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), f"v{version}")
             self.assertIn("sourcefield/ruff.toml", names)
 
-            for name in ("__init__", "artifacts", "release", "consumer", "presentation", "workflow_policy"):
+            for name in (
+                "__init__", "artifacts", "release", "consumer", "presentation", "release_lines", "workflow_policy"
+            ):
                 self.assertIn(f"sourcefield/scripts/sourcefield_tools/{name}.py", names)
 
             self.assertIn("sourcefield/tests/support/__init__.py", names)

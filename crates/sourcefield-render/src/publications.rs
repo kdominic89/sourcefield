@@ -4,26 +4,89 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use sourcefield_core::{
     COMPACT_ICON_OFFSET, EdgeKind, FAMILY_HEADING_OFFSET, IconDefinition, Node, NodeKind,
-    PUBLICATION_FONT_FACTOR, PlannedPackage, ProfileState, PublicationLayout,
-    publication_text_width, resolve_icon,
+    PUBLICATION_FONT_FACTOR, PlannedPackage, ProfileState, PublicationLayout, ReleaseLine,
+    compact_release_extra, publication_text_width, resolve_icon,
 };
 
 use super::{Palette, PreparedPresentation, icons, open_link, path, xml};
 
 mod compact;
 mod detailed;
+mod releases;
 
 #[cfg(test)]
 mod tests;
+
+/// Distinguish incomplete observations from disagreement across a family's providers.
+enum Coverage<'a> {
+    Missing,
+    Partial,
+    Mixed,
+    Common(&'a str),
+}
+
+impl<'a> Coverage<'a> {
+    /// Evaluate a release policy line and an unversioned caption by the same rule.
+    fn measure(members: &[&Node], lookup: impl Fn(&Node) -> Option<&'a str>) -> Self {
+        let mut observed = members.iter().filter_map(|member| lookup(member));
+        let Some(first) = observed.next() else {
+            return Self::Missing;
+        };
+
+        let mut seen = 1;
+        let mut mixed = false;
+
+        for version in observed {
+            seen += 1;
+            mixed |= version != first;
+        }
+
+        if seen < members.len() {
+            Self::Partial
+        } else if mixed {
+            Self::Mixed
+        } else {
+            Self::Common(first)
+        }
+    }
+}
 
 /// One family borrows its graph identities. Plans never masquerade as package nodes.
 pub(super) struct Family<'a> {
     group: &'a Node,
     project: Option<&'a Node>,
     members: Vec<&'a Node>,
+    lines: &'a [ReleaseLine],
+    compact_shift: f32,
+    card: Option<Box<releases::Card<'a>>>,
 }
 
 impl Family<'_> {
+    /// Prefer the package matching the repository label, then its first published member.
+    fn primary(&self) -> Option<&Node> {
+        self.members
+            .iter()
+            .copied()
+            .find(|member| member.label.eq_ignore_ascii_case(&self.group.label))
+            .or_else(|| self.members.first().copied())
+    }
+
+    /// Counts refer to package IDs. The line itself carries the planned status on a
+    /// planned-only card, while the fallback caption has to supply it explicitly.
+    fn append_count(&self, output: &mut String) {
+        let planned = self.plans().len();
+        let published = self.members.len();
+        let total = if published == 0 { planned } else { published };
+        let suffix = if total == 1 { "" } else { "s" };
+        let _ = write!(output, "{total} package{suffix}");
+
+        if planned > 0 && published > 0 {
+            let _ = write!(output, " / {planned} planned");
+        } else if planned > 0 && self.lines.is_empty() {
+            output.push_str(" planned");
+        }
+    }
+
     /// Keep planned metadata out of the list of linked graph members.
     fn plans(&self) -> &[PlannedPackage] {
         self.group
@@ -61,6 +124,9 @@ pub(super) fn inventory<'a>(
             group,
             project,
             members: Vec::with_capacity(group.details.len()),
+            lines: state.publication_lines(group),
+            compact_shift: 0.0,
+            card: None,
         });
     }
 
@@ -83,6 +149,23 @@ pub(super) fn inventory<'a>(
             .then(a.group.x.total_cmp(&b.group.x))
     });
 
+    if state.presentation.publication_layout == PublicationLayout::Compact {
+        // Core centers the artwork across the whole row. Undo only the center shift for
+        // text baselines so neighboring titles stay aligned across mixed line counts.
+        for row in groups.chunks_mut(3) {
+            let count = row
+                .iter()
+                .map(|family| family.lines.len())
+                .max()
+                .unwrap_or_default();
+
+            for family in row {
+                family.compact_shift = compact_release_extra(count) / 2.0;
+                family.card = releases::Card::prepare(family);
+            }
+        }
+    }
+
     groups
 }
 
@@ -104,7 +187,7 @@ pub(super) fn render(
         PublicationLayout::Legacy => return,
     };
 
-    let top = first.group.y / prepared.policy.scale - offset;
+    let top = first.group.y / prepared.policy.scale - offset - first.compact_shift;
     let view = View {
         prepared,
         palette,
@@ -126,7 +209,10 @@ pub(super) fn render(
              role=\"group\" aria-label=\"{}\">",
             xml(&group.id),
             xml(group.domain.as_deref().unwrap_or_default()),
-            xml(&group.label)
+            xml(family
+                .card
+                .as_ref()
+                .map_or(&group.label, |card| &card.accessible))
         );
 
         if prepared.state.presentation.publication_layout == PublicationLayout::Compact {
@@ -252,12 +338,57 @@ impl<'a> View<'a> {
     }
 }
 
+// Bold release headings can exceed the regular fallback allowance in Verdana.
+// Reserve extra width for the 650 weight without stretching labels that already fit.
+const RELEASE_TITLE_FONT_FACTOR: f32 = 1.35;
+
 /// Text roles select the fitting policy and expose layout bounds to browser checks.
 enum LabelKind {
     Title,
     Mono,
     Summary,
     Badge { right: f32 },
+    ReleaseTitle,
+    ReleaseCount,
+    ReleaseVersion,
+    ReleaseFramework,
+}
+
+impl LabelKind {
+    /// Browser checks compare measured text bounds with the actual design-space budgets.
+    fn attributes(&self, output: &mut String, x: f32, width: f32) {
+        match self {
+            Self::ReleaseTitle => {
+                let _ = write!(
+                    output,
+                    r#" data-part="release-title" data-title-end="{}""#,
+                    x + width
+                );
+            }
+            Self::ReleaseCount => {
+                let _ = write!(
+                    output,
+                    r#" data-part="count" data-count-start="{}""#,
+                    x - width
+                );
+            }
+            Self::ReleaseVersion => output.push_str(r#" data-part="version""#),
+            Self::ReleaseFramework => {
+                let _ = write!(
+                    output,
+                    r#" data-part="framework" data-framework-end="{}""#,
+                    x + width
+                );
+            }
+            Self::Summary => {
+                let _ = write!(output, r#" data-summary-width="{width}""#);
+            }
+            Self::Badge { right } => {
+                let _ = write!(output, r#" data-badge-end="{right}""#);
+            }
+            Self::Mono | Self::Title => {}
+        }
+    }
 }
 
 /// A constrained label avoids spilling long package identifiers into the neighboring column.
@@ -278,6 +409,11 @@ impl<'a> Label<'a> {
             kind: LabelKind::Title,
             end: false,
         }
+    }
+
+    /// Share the same monospaced width budget with columns that depend on the label.
+    fn mono_width(value: &str, size: f32) -> f32 {
+        value.chars().count() as f32 * size * 0.63
     }
 
     fn mono(size: f32, color: &'a str) -> Self {
@@ -301,6 +437,10 @@ impl<'a> Label<'a> {
         }
     }
 
+    fn kind(self, kind: LabelKind) -> Self {
+        Self { kind, ..self }
+    }
+
     fn end(self) -> Self {
         Self { end: true, ..self }
     }
@@ -315,26 +455,23 @@ impl<'a> Label<'a> {
             self.size, self.weight, self.color
         );
 
+        self.kind.attributes(output, x, width);
+
         let advance = match self.kind {
-            LabelKind::Mono => {
+            LabelKind::Mono | LabelKind::ReleaseCount | LabelKind::ReleaseVersion => {
                 output.push_str(" class=\"mono\"");
-                value.chars().count() as f32 * self.size * 0.63
+                Self::mono_width(value, self.size)
             }
-            LabelKind::Summary => {
-                let _ = write!(output, " data-summary-width=\"{width}\"");
-                publication_text_width(value, self.size)
-            }
-            LabelKind::Badge { right } => {
-                let _ = write!(output, " data-badge-end=\"{right}\"");
-                publication_text_width(value, self.size)
-            }
-            LabelKind::Title => publication_text_width(value, self.size),
+            _ => publication_text_width(value, self.size),
         };
 
         // A fallback allowance is a layout budget. Using it as textLength would
         // stretch a shorter line to fill the spare space.
         let required = match self.kind {
-            LabelKind::Summary | LabelKind::Badge { .. } => advance * PUBLICATION_FONT_FACTOR,
+            LabelKind::ReleaseTitle => advance * RELEASE_TITLE_FONT_FACTOR,
+            LabelKind::Summary | LabelKind::Badge { .. } | LabelKind::ReleaseFramework => {
+                advance * PUBLICATION_FONT_FACTOR
+            }
             _ => advance,
         };
 

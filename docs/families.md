@@ -77,6 +77,85 @@ manifest. A subsequent run evaluates the recorded observations again, so a repla
 evidence. To keep a released package visible even without registry evidence, move the entry into
 `packages` with its public URL and family and retain any custom label in `label_overrides`.
 
+## Release lines
+
+Set `release_policy = true` in the family's existing `[publications.family_info]` table.
+The publication needs a NuGet owner, directly or through collection defaults. Its project
+must share its ID and domain, have public visibility and name a GitHub repository. Show
+both in the README. Only one enabled family may claim a repository. Other families keep
+their existing behavior and make no policy requests.
+
+Sourcefield reads two public files through GitHub's Contents API. With a public metadata
+credential (`GH_TOKEN` or `GITHUB_TOKEN`), it verifies the repository name, public visibility
+and numeric ID before and after the reads. A changed identity or missing check invalidates
+the entire policy. These checks bracket separate API reads and cannot provide an atomic
+snapshot. Without a credential the collector reads public files anonymously. It never uses
+`PROFILE_TOKEN` for policy or build files.
+
+For each family, a successful refresh requests one policy and one build file per active
+branch. Authenticated reads add two repository checks and use the authenticated quota.
+The reusable workflow already supplies the caller's `GITHUB_TOKEN`.
+
+The default branch supplies `.github/release-policy.json`. This minimal policy describes two
+maintained package majors. Additional policy fields are ignored.
+
+```json
+{
+  "schemaVersion": 1,
+  "repository": "example-labs/Example.Database",
+  "lines": [
+    { "state": "active", "packageMajor": 11, "sourceRef": "refs/heads/main" },
+    { "state": "active", "packageMajor": 10, "sourceRef": "refs/heads/maintenance/10.x" }
+  ]
+}
+```
+
+Each active branch supplies its root `Directory.Build.props`. The two lines above can declare
+`<TargetFramework>net11.0</TargetFramework>` and `<TargetFramework>net10.0</TargetFramework>`
+respectively. An independently versioned library can instead declare only package major 1 on
+`main` and use the following file to show one version for both targets.
+
+```xml
+<Project>
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+  </PropertyGroup>
+</Project>
+```
+
+Each document is limited to 64 KiB. Use one to four active lines with distinct branches
+and distinct package majors from 0 to 999. Branch names use plain ASCII path components
+(up to 128 bytes total) under `refs/heads/`. Tags and revision expressions are unsupported.
+Only `state = "active"` participates. Retiring a line removes it on the next successful refresh.
+
+The build file reader accepts a literal `<Project>` containing flat `PropertyGroup` elements
+with scalar properties. It accepts comments between elements, a UTF-8 BOM, labels and
+conditions on unrelated properties. Use exactly one unconditional `TargetFramework` or
+`TargetFrameworks` assignment with one to four distinct `netN.0` targets (N from 1 to 999).
+The plural form uses semicolons. Imports, XML declarations, entity references, conditional
+targets and computed values are outside this format. Sourcefield reports the declared targets
+and never runs MSBuild or reads project overrides.
+
+NuGet discovery still includes prereleases. The line view selects the highest listed **stable**
+version per verified package and active major, comparing numeric parts including nonzero
+revisions. Prerelease-only members have no stable version link. All published IDs still count
+once. The README retains its canonical unversioned package links.
+
+- Compact cards move the package count next to the heading. Each line shows its stable
+  version and targets. Only complete agreement links the version to the primary member.
+  A line reads `11.x mixed` when versions differ, `11.x partial` when some members lack
+  evidence and `11.x missing` when all do. These labels have no version link.
+- Detailed rows show each member's own versions. Each observed version opens its NuGet
+  version page. Planned entries show the targets with a planned label and no registry link.
+- Legacy SVGs keep their fixed layout. Package details in the interactive view use the
+  same line observations. With no policy evidence, the ordinary single-version view applies.
+
+Captures and states store `release_lines` by exact public repository name. Each entry has
+`major`, ascending `frameworks` and an optional `versions` map keyed by lowercase package ID.
+Majors are ordered newest first. Missing maps represent no observed stable versions. The
+scoped evidence participates in the semantic hash and locked replay. See
+[rollout and recovery](operations.md#rolling-out-layered-icons-and-package-families).
+
 ## Choose a layout
 
 Set the layout in the consumer's existing `[presentation]` table. Both profiles can use one
@@ -96,7 +175,7 @@ must still fit the interactive graph. Hidden publication families occupy no visi
 
 - **Compact** (`"compact"`) preserves declaration order across the row. The heading and project
   artwork open the matching repository. The count opens the published package matching the family
-  label, falling back to the first published member. It shows a version only when every published
+  label, falling back to the first published member. By default, it shows a version only when every published
   member reports the same value. Different known versions yield `Mixed versions`. Missing observations
   leave the counts alone. A family with plans only gets a planned count and no registry link.
   In Systems, select the family to open a list of its published packages. Each package opens

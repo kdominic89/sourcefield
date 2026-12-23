@@ -7,7 +7,7 @@ use sourcefield_core::{
     badge_positions, wrapped_lines,
 };
 
-use super::{Family, Label, View, end_link, link, path};
+use super::{Coverage, Family, Label, LabelKind, View, end_link, link, path};
 
 impl<'a> View<'a> {
     /// Keep a family in one card regardless of the number of registered adapters.
@@ -16,7 +16,8 @@ impl<'a> View<'a> {
         let scale = self.prepared.policy.scale;
         let center = group.x / scale;
         let x = center + 72.0;
-        let y = group.y / scale + 4.0;
+        let baseline = group.y / scale + 4.0;
+        let y = baseline - family.compact_shift;
         let accent = self.accent(family);
 
         if y > top + COMPACT_ICON_OFFSET + 5.0 {
@@ -28,7 +29,7 @@ impl<'a> View<'a> {
         let _ = write!(
             output,
             "<g transform=\"translate({center} {})\" aria-hidden=\"true\">",
-            y - 4.0
+            baseline - 4.0
         );
 
         if let Some(project) = family.project
@@ -44,33 +45,34 @@ impl<'a> View<'a> {
         }
 
         output.push_str("</g>");
-        Label::new(27.0, self.palette.text, 650).draw(
-            output,
-            x,
-            y - 40.0,
-            &group.surface_label,
-            COMPACT_TEXT_WIDTH,
-        );
+        let title = Label::new(27.0, self.palette.text, 650);
+        let (heading, width) = if let Some(card) = &family.card {
+            (title.kind(LabelKind::ReleaseTitle), card.title_width())
+        } else {
+            (title, COMPACT_TEXT_WIDTH)
+        };
+
+        heading.draw(output, x, y - 40.0, &group.surface_label, width);
         end_link(output, linked);
 
-        let primary = family
-            .members
-            .iter()
-            .find(|member| member.label.eq_ignore_ascii_case(&group.label))
-            .or_else(|| family.members.first());
+        if let Some(card) = &family.card {
+            self.release_card(output, family, card, x, y - 40.0);
+        } else {
+            let linked = family
+                .primary()
+                .is_some_and(|node| link(output, node.url.as_deref(), &node.label));
 
-        let linked = primary.is_some_and(|node| link(output, node.url.as_deref(), &node.label));
+            Label::mono(17.0, accent).draw(
+                output,
+                x,
+                y - 9.0,
+                &self.caption(family),
+                COMPACT_TEXT_WIDTH,
+            );
+            end_link(output, linked);
+        }
 
-        Label::mono(17.0, accent).draw(
-            output,
-            x,
-            y - 9.0,
-            &self.caption(family),
-            COMPACT_TEXT_WIDTH,
-        );
-        end_link(output, linked);
-
-        let mut baseline = y + 21.0;
+        let mut baseline = y + 21.0 + sourcefield_core::compact_release_extra(family.lines.len());
 
         for line in wrapped_lines(&group.summary, FAMILY_SUMMARY_COLUMNS) {
             Label::summary(18.0, self.palette.muted).draw(
@@ -88,39 +90,18 @@ impl<'a> View<'a> {
 
     /// Show one common version only when every published member has the same observation.
     fn caption(&self, family: &Family<'_>) -> String {
-        let count = family.members.len();
-        let plans = family.plans().len();
-
-        if count == 0 {
-            return match plans {
-                0 => "0 packages".to_string(),
-                1 => "1 package planned".to_string(),
-                _ => format!("{plans} packages planned"),
-            };
-        }
-
         let mut caption = String::new();
-        let mut versions = family.members.iter().map(|member| self.version(member));
-        let first = versions.next().flatten();
-        let mut mixed = false;
-        let mut missing = first.is_none();
 
-        for version in versions {
-            missing |= version.is_none();
-            mixed |= version != first;
+        match Coverage::measure(&family.members, |member| self.version(member)) {
+            Coverage::Common(version) => {
+                caption.push_str(version);
+                caption.push_str(" / ");
+            }
+            Coverage::Mixed => caption.push_str("Mixed versions / "),
+            Coverage::Partial | Coverage::Missing => {}
         }
 
-        if let Some(version) = first.filter(|_| !missing) {
-            caption.push_str(if mixed { "Mixed versions" } else { version });
-            caption.push_str(" / ");
-        }
-
-        let suffix = if count == 1 { "" } else { "s" };
-        let _ = write!(caption, "{count} package{suffix}");
-
-        if plans != 0 {
-            let _ = write!(caption, " / {plans} planned");
-        }
+        family.append_count(&mut caption);
 
         caption
     }

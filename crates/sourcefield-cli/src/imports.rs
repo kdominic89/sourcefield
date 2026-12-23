@@ -10,8 +10,8 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use sourcefield_core::{
-    Config, LayoutAssignments, OrganizationImport, OrganizationSource, compose_organizations,
-    parse_organization,
+    Config, ConfigError, LayoutAssignments, OrganizationImport, OrganizationSource,
+    compose_organizations, parse_organization,
 };
 
 // A canonical catalog with per-package geometry expands when TOML emits nested tables.
@@ -195,7 +195,7 @@ async fn resolve_at(
         charge_manifest(&mut budget, &input.manifest)?;
 
         let manifest = parse_organization(&input.manifest)
-            .map_err(|_| anyhow::anyhow!("invalid canonical organization manifest"))?;
+            .map_err(|error| manifest_error(import, options.mode, &input.manifest, error))?;
 
         if let OrganizationSource::Remote { repository, .. } = &import.source {
             let owner = repository
@@ -249,6 +249,39 @@ async fn resolve_at(
             imports: inputs,
         },
     })
+}
+
+/// Report coordinates only for authored input. Parser messages can quote private manifest data.
+fn manifest_error(
+    import: &OrganizationImport,
+    mode: ExecutionMode,
+    text: &str,
+    error: ConfigError,
+) -> anyhow::Error {
+    const MESSAGE: &str = "invalid canonical organization manifest";
+
+    // A replay of a local import still reads captured bytes, not the file on disk.
+    if !mode.is_replay()
+        && matches!(import.source, OrganizationSource::Local { .. })
+        && let ConfigError::Parse(error) = error
+        && let Some(span) = error.span()
+        && let Some(prefix) = text.get(..span.start)
+    {
+        let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let column = prefix
+            .rsplit_once('\n')
+            .map_or(prefix, |(_, tail)| tail)
+            .chars()
+            .count()
+            + 1;
+
+        return anyhow::anyhow!(
+            "{MESSAGE} for {} at line {line}, column {column}",
+            import.id
+        );
+    }
+
+    anyhow::anyhow!(MESSAGE)
 }
 
 /// Charge original UTF-8 bytes before parsing the next catalog.

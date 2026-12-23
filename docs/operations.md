@@ -14,6 +14,9 @@ Keep the previous consumer revision, pins, captures and history together. Older 
 unknown fields in configurations and stored states. A rollback must restore a compatible set
 including the shared manifest revision. Never edit generated archives to bypass validation.
 
+A syntax error in a local organization manifest identifies the import and, when available, the
+line and column. Remote and replayed inputs keep a generic error. Diagnostics omit manifest text.
+
 ## Explicit destinations
 
 `sourcefield generate --root PATH` resolves consumer input/output paths below that root. Select asset

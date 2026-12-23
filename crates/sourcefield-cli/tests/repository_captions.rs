@@ -631,6 +631,26 @@ fn validation_rejects_multiline_inline_caption_label_before_loading_artifacts() 
 }
 
 #[test]
+fn local_manifest_syntax_error_reports_location_without_source_text() {
+    // Arrange
+    let fixture = Fixture::imported(ProfileVariant::Personal);
+    let text = "# private-note\r\nid = @private-value\r\n";
+
+    fs::write(fixture.0.join("config/organization.toml"), text).unwrap();
+
+    // Act
+    let output = fixture.generate();
+
+    // Assert
+    let message = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert!(message.contains("example-labs"));
+    assert!(message.contains("line 2, column 6"));
+    assert!(!message.contains("private-"));
+}
+
+#[test]
 fn validation_rejects_unknown_captured_caption_source_even_with_rebound_digests() {
     // Arrange
     let fixture = Fixture::imported(ProfileVariant::Personal);

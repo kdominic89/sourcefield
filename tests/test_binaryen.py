@@ -6,16 +6,17 @@ import errno
 import hashlib
 import io
 import os
-from pathlib import Path
 import shutil
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import ROOT
-from support.tool_versions import HOST, Response, archive_fixture, manifest, write_manifest
+from support.tool_versions import HOST, Response, archive_fixture, future, manifest, write_manifest
+
 from sourcefield_tools import binaryen
 
 
@@ -25,7 +26,7 @@ class BinaryenPinTests(unittest.TestCase):
     def test_authored_manifest_has_both_macos_libraries(self):
         document = binaryen.read_manifest(ROOT)
 
-        self.assertEqual(document["version"], 133)
+        self.assertEqual(binaryen.Release.parse(document["tag"]).version, document["version"])
         self.assertEqual(set(document["hosts"]), set(binaryen.HOSTS))
         for host in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
             self.assertEqual([item["path"] for item in document["hosts"][host]["files"]],
@@ -49,7 +50,33 @@ class BinaryenPinTests(unittest.TestCase):
         self.assert_rejected(lambda value: value.update(version=True), "integer")
 
     def test_unknown_schema_is_rejected(self):
-        self.assert_rejected(lambda value: value.update(schema_version=2), "schema_version")
+        self.assert_rejected(lambda value: value.update(schema_version=3), "schema_version")
+
+    def test_different_numeric_tool_version_is_rejected(self) -> None:
+        """A syntactically valid tag must belong to the pinned tool."""
+        # Arrange
+        document = manifest()
+        document["tag"] = "version_134.a"
+
+        # Act
+        with self.assertRaises(ValueError) as failure:
+            binaryen.validate_manifest(document)
+
+        # Assert
+        self.assertIn("pinned tool version", str(failure.exception))
+
+    def test_missing_revision_in_archive_name_is_rejected(self) -> None:
+        """Archive names cannot silently drop a packaging suffix."""
+        # Arrange
+        document = manifest()
+        document["tag"] = "version_133.a"
+
+        # Act
+        with self.assertRaises(ValueError) as failure:
+            binaryen.validate_manifest(document)
+
+        # Assert
+        self.assertIn("archive name", str(failure.exception))
 
     def test_changed_optimizer_policy_is_rejected(self):
         self.assert_rejected(lambda value: value["optimizer_flags"].append("--skip-validation"), "policy")
@@ -111,6 +138,44 @@ class BinaryenProvisioningTests(unittest.TestCase):
         self.assertEqual(result.read_bytes(), b"optimizer fixture")
         self.assertTrue(result.is_absolute())
         self.assertTrue(all(0 < size <= binaryen.CHUNK_BYTES for size in response.read_sizes))
+
+    def test_revision_is_preserved_in_download_and_tar_root(self) -> None:
+        """Bind the pin to the exact Git tag and archive contents on disk."""
+        # Arrange
+        identity = binaryen.Release(134, "a")
+        body, record = archive_fixture([
+            ("binaryen-version_134.a/bin/wasm-opt", b"fixture revision", tarfile.REGTYPE),
+        ], identity)
+
+        document = future(self.document, 134, "a")
+        document["hosts"][HOST] = record
+        write_manifest(self.root, document)
+        url = f"{binaryen.DOWNLOAD}/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz"
+
+        # Act
+        with patch.object(binaryen, "open_response", return_value=Response(body, url=url)) as transport:
+            result = binaryen.ensure_optimizer(self.root, HOST, self.cache)
+
+        # Assert
+        transport.assert_called_once_with(url, asset=True)
+        self.assertEqual(result.read_bytes(), b"fixture revision")
+
+    def test_wrong_tar_revision_is_rejected_before_publication(self) -> None:
+        """A numeric tar root must not satisfy a lettered release pin."""
+        # Arrange
+        document = future(self.document, 133, "a")
+        write_manifest(self.root, document)
+        response = Response(self.body, url=binaryen.DOWNLOAD + "/archive")
+
+        # Act
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaisesRegex(ValueError, "unsafe"),
+        ):
+            binaryen.ensure_optimizer(self.root, HOST, self.cache)
+
+        # Assert
+        self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_verified_cache_is_reused_without_network(self):
         result, _ = self.provision()

@@ -1,4 +1,7 @@
-"""Provision only reviewed Binaryen bytes; never discover build executables on PATH."""
+"""Provision only reviewed Binaryen bytes; never discover build executables on PATH.
+
+Why Python: The native optimizer must be authenticated before the first build.
+"""
 
 from __future__ import annotations
 
@@ -8,14 +11,17 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
 import tarfile
 import tempfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.response import addinfourl
 
 PIN = "tools/binaryen.json"
 API = "https://api.github.com/repos/WebAssembly/binaryen/releases"
@@ -80,23 +86,54 @@ def required_files(host: str) -> tuple[str, ...]:
     return ("bin/wasm-opt.exe" if "windows" in host else "bin/wasm-opt",)
 
 
-def archive_name(version: int, host: str) -> str:
+@dataclass(frozen=True, order=True)
+class Release:
+    """Compare stable Binaryen releases by tool number followed by optional packaging revision."""
+
+    version: int
+    revision: str = ""
+
+    @classmethod
+    def parse(cls, tag: object) -> Release:
+        """Admit only canonical numeric tags and their single-letter stable revisions."""
+        # WHY: GitHub's display name for version_134.a omits the revision used by every archive.
+        match = re.fullmatch(r"version_([1-9][0-9]{0,5})(?:\.([a-z]))?", tag) if isinstance(tag, str) else None
+        if not match:
+            raise ValueError("Binaryen release tag must be a canonical stable version_N or version_N.a")
+
+        return cls(int(match[1]), match[2] or "")
+
+    @property
+    def tag(self) -> str:
+        """Return the exact Git tag shared by the URL, asset names and tar root."""
+        return f"version_{self}"
+
+    def __str__(self) -> str:
+        """Include packaging revisions in the offline version and update diagnostics."""
+        return f"{self.version}.{self.revision}" if self.revision else str(self.version)
+
+
+def archive_name(release: Release, host: str) -> str:
     """Construct the official release asset name from validated version and host."""
-    positive_integer(version, 999999, "Binaryen version")
     required_files(host)
 
-    return f"binaryen-version_{version}-{HOSTS[host]}.tar.gz"
+    return f"binaryen-{release.tag}-{HOSTS[host]}.tar.gz"
 
 
 def validate_manifest(document: object) -> dict:
     """Validate the complete authored pin before any download, extraction or execution."""
-    if not isinstance(document, dict) or set(document) != {"schema_version", "version", "optimizer_flags", "hosts"}:
-        raise ValueError("Binaryen manifest must contain only schema_version, version, optimizer_flags and hosts")
+    fields = {"schema_version", "version", "tag", "optimizer_flags", "hosts"}
+    if not isinstance(document, dict) or set(document) != fields:
+        raise ValueError("Binaryen manifest must contain only schema_version, version, tag, optimizer_flags and hosts")
 
-    if type(document["schema_version"]) is not int or document["schema_version"] != 1:
-        raise ValueError("Binaryen manifest schema_version must be 1")
+    if type(document["schema_version"]) is not int or document["schema_version"] != 2:
+        raise ValueError("Binaryen manifest schema_version must be 2")
 
     version = positive_integer(document["version"], 999999, "Binaryen version")
+    release = Release.parse(document["tag"])
+    if release.version != version:
+        raise ValueError("Binaryen tag does not match the pinned tool version")
+
     if document["optimizer_flags"] != list(OPTIMIZER_FLAGS):
         raise ValueError("Binaryen optimizer_flags must preserve the reviewed optimization and feature policy")
 
@@ -112,7 +149,7 @@ def validate_manifest(document: object) -> dict:
         if not isinstance(archive, dict) or set(archive) != {"name", "size", "sha256"}:
             raise ValueError("Binaryen archive pin must contain name, size and sha256")
 
-        if archive["name"] != archive_name(version, host):
+        if archive["name"] != archive_name(release, host):
             raise ValueError("Binaryen archive name does not match the version and host")
 
         positive_integer(archive["size"], MAX_ARCHIVE_BYTES, "Binaryen archive size")
@@ -190,7 +227,19 @@ class AssetRedirects(HTTPRedirectHandler):
         return Request(new_url, headers={"User-Agent": "sourcefield-build-tools/1"})
 
 
-def open_response(url: str, *, asset: bool):
+def validate_endpoint(url: str) -> None:
+    """Bind metadata and its optional credential to the repository's exact release endpoints."""
+    if url == f"{API}/latest":
+        return
+
+    prefix = f"{API}/tags/"
+    if not url.startswith(prefix):
+        raise ValueError("release metadata must use the fixed official GitHub endpoint")
+
+    Release.parse(url.removeprefix(prefix))
+
+
+def open_response(url: str, *, asset: bool) -> addinfourl:
     """Use default TLS verification without inherited proxy credentials or ambient auth."""
     https_url(url, {"github.com"} if asset else {"api.github.com"})
     request = Request(
@@ -198,9 +247,28 @@ def open_response(url: str, *, asset: bool):
         headers={"Accept": "application/octet-stream" if asset else "application/json",
                  "User-Agent": "sourcefield-build-tools/1"},
     )
+
+    if not asset:
+        validate_endpoint(url)
+        token = os.environ.get("SOURCEFIELD_BINARYEN_TOKEN")
+        if token:
+            if not token.isascii() or not token.isprintable() or " " in token:
+                raise ValueError("invalid Binaryen metadata credential")
+
+            # WHY: Only metadata consumes API quota. Credentials must never reach assets or redirects.
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
+
     opener = build_opener(ProxyHandler({}), AssetRedirects(asset))
 
-    return opener.open(request, timeout=TIMEOUT_SECONDS)
+    try:
+        return opener.open(request, timeout=TIMEOUT_SECONDS)
+    except HTTPError as error:
+        error.close()
+        exhausted = error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"
+        if not asset and (error.code == 429 or exhausted):
+            raise ValueError("GitHub API rate limit exceeded while checking Binaryen metadata") from error
+
+        raise
 
 
 def check_response(response, *, asset: bool, expected: int | None, maximum: int) -> None:
@@ -222,8 +290,7 @@ def check_response(response, *, asset: bool, expected: int | None, maximum: int)
 
 def fetch_json(url: str) -> dict:
     """Read only bounded official GitHub release metadata, with no redirects."""
-    if url != f"{API}/latest" and re.fullmatch(re.escape(API) + r"/tags/version_[1-9][0-9]{0,5}", url) is None:
-        raise ValueError("release metadata must use the fixed official GitHub endpoint")
+    validate_endpoint(url)
 
     with open_response(url, asset=False) as response:
         check_response(response, asset=False, expected=None, maximum=1024 * 1024)
@@ -242,10 +309,10 @@ def fetch_json(url: str) -> dict:
     return document
 
 
-def download_archive(version: int, record: dict, destination: Path) -> None:
+def download_archive(release: Release, record: dict, destination: Path) -> None:
     """Stream exact pinned archive bytes to disk and authenticate before opening a parser."""
     archive = record["archive"]
-    url = f"{DOWNLOAD}/version_{version}/{archive['name']}"
+    url = f"{DOWNLOAD}/{release.tag}/{archive['name']}"
     digest = hashlib.sha256()
     count = 0
     with open_response(url, asset=True) as response, destination.open("xb") as output:
@@ -314,9 +381,11 @@ class RegularTarInfo(tarfile.TarInfo):
         raise ValueError("Binaryen archive contains unsupported sparse metadata")
 
 
-def unpack_optimizer(archive: Path, version: int, record: dict, destination: Path, *, discover: bool = False) -> list:
+def unpack_optimizer(
+    archive: Path, release: Release, record: dict, destination: Path, *, discover: bool = False,
+) -> list:
     """Copy only admitted regular members, never tar paths, links, modes or extraction APIs."""
-    prefix = f"binaryen-version_{version}/"
+    prefix = f"binaryen-{release.tag}/"
     expected = {prefix + item["path"]: item for item in record["files"]}
     seen = set()
     found = []
@@ -395,7 +464,8 @@ def ensure_optimizer(root: Path, host: str, cache: Path, *, offline: bool = Fals
     record = manifest["hosts"][host]
     cache = regular_path(cache, required=False)
     cache.mkdir(parents=True, exist_ok=True)
-    key = f"binaryen-{manifest['version']}-{host}-{record['archive']['sha256']}"
+    release = Release.parse(manifest["tag"])
+    key = f"binaryen-{release}-{host}-{record['archive']['sha256']}"
     destination = cache / key
     if destination.exists() or destination.is_symlink():
         validate_cache(destination, record)
@@ -409,10 +479,10 @@ def ensure_optimizer(root: Path, host: str, cache: Path, *, offline: bool = Fals
     temporary = Path(tempfile.mkdtemp(prefix=".binaryen-", dir=cache))
     try:
         archive = temporary / "archive.tar.gz"
-        download_archive(manifest["version"], record, archive)
+        download_archive(release, record, archive)
         prepared = temporary / "ready"
         prepared.mkdir()
-        unpack_optimizer(archive, manifest["version"], record, prepared)
+        unpack_optimizer(archive, release, record, prepared)
         validate_cache(prepared, record)
         try:
             prepared.rename(destination)

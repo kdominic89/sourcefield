@@ -10,7 +10,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from runtime_manifest import RUNTIME_FILES
+from sourcefield_tools.runtime import RUNTIME_FILES
 from sourcefield_tools.artifacts import digest_file, zip_info
 from sourcefield_tools.release import release_metadata
 

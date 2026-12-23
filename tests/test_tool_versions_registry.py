@@ -5,9 +5,10 @@ from __future__ import annotations
 import unittest
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
-from support.tool_versions import manifest, release
+from support.tool_versions import future, manifest, release
+
 import tool_versions
+from sourcefield_tools import binaryen
 
 
 class ReleaseMetadataTests(unittest.TestCase):
@@ -16,9 +17,9 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_official_current_release_is_accepted(self):
         document = release()
 
-        version, archives = tool_versions.release_assets(document, 133)
+        version, archives = tool_versions.release_assets(document, "version_133")
 
-        self.assertEqual(version, 133)
+        self.assertEqual(version, binaryen.Release(133))
         self.assertEqual(set(archives), set(manifest()["hosts"]))
 
     def assert_rejected(self, change, message):
@@ -50,6 +51,31 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_prerelease_tag_is_rejected(self):
         self.assert_rejected(lambda value: value.update(tag_name="version_134-rc.1"), "canonical")
 
+    def test_multi_letter_suffix_is_rejected(self) -> None:
+        """An unknown tag grammar must not bypass release validation."""
+        # Arrange
+        document = release()
+        document["tag_name"] = "version_134.rc"
+
+        # Act
+        with self.assertRaises(ValueError) as failure:
+            tool_versions.release_assets(document)
+
+        # Assert
+        self.assertIn("canonical", str(failure.exception))
+
+    def test_numeric_tag_cannot_substitute_for_lettered_pin(self) -> None:
+        """Check exact tag equality even when the displayed tool number matches."""
+        # Arrange
+        document = release(future(manifest(), 134))
+
+        # Act
+        with self.assertRaises(ValueError) as failure:
+            tool_versions.release_assets(document, "version_134.a")
+
+        # Assert
+        self.assertIn("requested version", str(failure.exception))
+
     def test_missing_host_is_rejected(self):
         self.assert_rejected(lambda value: value["assets"].pop(), "missing")
 
@@ -78,7 +104,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         document = release()
 
         with self.assertRaisesRegex(ValueError, "requested version"):
-            tool_versions.release_assets(document, 134)
+            tool_versions.release_assets(document, "version_134")
 
 
 if __name__ == "__main__":

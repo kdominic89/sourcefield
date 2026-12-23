@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import URLError
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
 from support.tool_versions import future, manifest, release, write_manifest
+
 import tool_versions
 from sourcefield_tools import binaryen
 
@@ -43,9 +42,12 @@ class ToolVersionTests(unittest.TestCase):
 
     def test_version_is_offline(self):
         output = io.StringIO()
-        with patch.object(tool_versions, "ROOT", self.root), patch.object(binaryen, "fetch_json") as fetch:
-            with contextlib.redirect_stdout(output):
-                result = tool_versions.main(["--version"])
+        with (
+            patch.object(tool_versions, "ROOT", self.root),
+            patch.object(binaryen, "fetch_json") as fetch,
+            contextlib.redirect_stdout(output),
+        ):
+            result = tool_versions.main(["--version"])
 
         self.assertEqual((result, output.getvalue()), (0, "133\n"))
         fetch.assert_not_called()
@@ -59,6 +61,38 @@ class ToolVersionTests(unittest.TestCase):
         self.assertIn("all five", output)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_offline_version_includes_the_packaging_revision(self) -> None:
+        """Show the exact revision without querying GitHub."""
+        # Arrange
+        write_manifest(self.root, future(self.current, 134, "a"))
+        output = io.StringIO()
+
+        # Act
+        with (
+            patch.object(tool_versions, "ROOT", self.root),
+            patch.object(binaryen, "fetch_json") as fetch,
+            contextlib.redirect_stdout(output),
+        ):
+            result = tool_versions.main(["--version"])
+
+        # Assert
+        self.assertEqual((result, output.getvalue()), (0, "134.a\n"))
+        fetch.assert_not_called()
+
+    def test_lettered_stable_release_is_recognized_by_freshness_check(self) -> None:
+        """A lettered revision must report an upgrade without editing the current pin."""
+        # Arrange
+        latest = release(future(self.current, 134, "a"))
+        before = self.path.read_bytes()
+
+        # Act
+        result, output, errors = self.execute("--check", latest)
+
+        # Assert
+        self.assertEqual((result, output), (1, ""))
+        self.assertIn("latest stable is 134.a", errors)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_stale_check_is_read_only_and_actionable(self):
         before = self.path.read_bytes()
 
@@ -67,6 +101,54 @@ class ToolVersionTests(unittest.TestCase):
         self.assertEqual((result, output), (1, ""))
         self.assertIn("python3 scripts/tool_versions.py --update", errors)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_same_number_revision_is_a_distinct_upgrade(self) -> None:
+        """The explicit update must publish a lettered build even with the same tool number."""
+        # Arrange
+        candidate = future(self.current, 133, "a")
+
+        # Act
+        with patch.object(tool_versions, "candidate_manifest", return_value=candidate):
+            result, output, errors = self.execute("--update", release(candidate))
+
+        # Assert
+        self.assertEqual((result, errors), (0, ""))
+        self.assertIn("133 -> 133.a", output)
+        self.assertEqual(binaryen.read_manifest(self.root), candidate)
+
+    def test_lettered_pin_is_queried_when_a_newer_version_exists(self) -> None:
+        """Never strip the pin revision while verifying old artifacts before upgrading."""
+        # Arrange
+        pinned = future(self.current, 134, "a")
+        write_manifest(self.root, pinned)
+        documents = [release(future(self.current, 135)), release(pinned)]
+        stderr = io.StringIO()
+
+        # Act
+        with (
+            patch.object(tool_versions, "ROOT", self.root),
+            patch.object(binaryen, "fetch_json", side_effect=documents) as fetch,
+            contextlib.redirect_stderr(stderr),
+        ):
+            result = tool_versions.main(["--check"])
+
+        # Assert
+        self.assertEqual(result, 1)
+        self.assertIn("134.a is outdated", stderr.getvalue())
+        fetch.assert_called_with(binaryen.API + "/tags/version_134.a")
+
+    def test_lettered_pin_cannot_be_downgraded_to_its_base(self) -> None:
+        """A lower revision cannot replace the same tool number."""
+        # Arrange
+        pinned = future(self.current, 134, "a")
+        write_manifest(self.root, pinned)
+
+        # Act
+        with self.assertRaisesRegex(ValueError, "refusing downgrade"):
+            tool_versions.update_manifest(self.root, pinned, future(self.current))
+
+        # Assert
+        self.assertEqual(binaryen.read_manifest(self.root), pinned)
 
     def test_same_version_mutated_asset_requires_manual_review(self):
         document = release(self.current)

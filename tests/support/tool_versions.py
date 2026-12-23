@@ -6,26 +6,26 @@ import copy
 import hashlib
 import io
 import json
-from pathlib import Path
 import tarfile
+from pathlib import Path
 
 from support import ROOT
+
 from sourcefield_tools import binaryen
 
 HOST = "x86_64-unknown-linux-gnu"
+BASE_RELEASE = binaryen.Release(133)
 
 
 def manifest() -> dict:
-    """Copy the actual authored schema so tests change one boundary at a time."""
-
-    return copy.deepcopy(binaryen.read_manifest(ROOT))
+    """Keep fixture identities stable across updates of the real pin schema."""
+    return future(binaryen.read_manifest(ROOT), 133)
 
 
 def release(document: dict | None = None) -> dict:
     """Represent relevant official release metadata without contacting GitHub."""
     document = document or manifest()
-    version = document["version"]
-    tag = f"version_{version}"
+    tag = document["tag"]
 
     return {
         "tag_name": tag, "prerelease": False, "draft": False,
@@ -39,12 +39,14 @@ def release(document: dict | None = None) -> dict:
     }
 
 
-def future(document: dict, version: int = 134) -> dict:
+def future(document: dict, version: int = 134, revision: str = "") -> dict:
     """Keep fixture identities coherent while changing the release number."""
     result = copy.deepcopy(document)
+    release_id = binaryen.Release(version, revision)
     result["version"] = version
+    result["tag"] = release_id.tag
     for host, item in result["hosts"].items():
-        item["archive"]["name"] = binaryen.archive_name(version, host)
+        item["archive"]["name"] = binaryen.archive_name(release_id, host)
 
     return result
 
@@ -58,7 +60,9 @@ def write_manifest(root: Path, document: dict) -> Path:
     return path
 
 
-def archive_fixture(entries: list[tuple[str, bytes, bytes]], version: int = 133) -> tuple[bytes, dict]:
+def archive_fixture(
+    entries: list[tuple[str, bytes, bytes]], release_id: binaryen.Release = BASE_RELEASE,
+) -> tuple[bytes, dict]:
     """Create tar members with explicit names/data/types and pin their exact bytes."""
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w:gz") as archive:
@@ -71,11 +75,11 @@ def archive_fixture(entries: list[tuple[str, bytes, bytes]], version: int = 133)
 
     data = output.getvalue()
     payload = next(
-        (value for name, value, _ in entries if name == f"binaryen-version_{version}/bin/wasm-opt"), b"missing"
+        (value for name, value, _ in entries if name == f"binaryen-{release_id.tag}/bin/wasm-opt"), b"missing"
     )
 
     return data, {
-        "archive": {"name": binaryen.archive_name(version, HOST), "size": len(data),
+        "archive": {"name": binaryen.archive_name(release_id, HOST), "size": len(data),
                     "sha256": hashlib.sha256(data).hexdigest()},
         "files": [
             {"path": "bin/wasm-opt", "size": max(1, len(payload)), "sha256": hashlib.sha256(payload).hexdigest()},

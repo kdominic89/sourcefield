@@ -40,6 +40,7 @@ impl Fixture {
             "scripts/build-wasm.sh",
             "scripts/build_wasm.py",
             "scripts/sourcefield_tools/binaryen.py",
+            "scripts/sourcefield_tools/runtime.py",
             "tools/binaryen.json",
             "tools/sourcefield-wasm/Cargo.toml",
             "tools/sourcefield-wasm/src/main.rs",

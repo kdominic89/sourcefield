@@ -1,18 +1,20 @@
 """Exercise build publication boundaries without trusting installed packaging tools."""
 
-from contextlib import contextmanager
-import io
 import hashlib
+import io
 import json
 import os
-from pathlib import Path, PureWindowsPath
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 import support
+
 import build_wasm
 
 
@@ -156,7 +158,7 @@ class BuildPublicationTests(unittest.TestCase):
         self.assertEqual(self.calls[1][0], str(self.private_optimizer))
         self.assertTrue(optimizer.call_args.kwargs["offline"])
         manifest.assert_called_once()
-        self.assertFalse((self.root / "build/.wasm-build.lock").exists())
+        self.assertTrue((self.root / "build/.wasm-build.lock").is_file())
 
     def test_binding_failure_removes_old_manifest_and_preserves_old_module(self):
         # Arrange
@@ -315,6 +317,38 @@ class BuildPublicationTests(unittest.TestCase):
 
         self.assertFalse(self.manifest.exists())
         optimizer.assert_not_called()
+
+    def test_interrupted_writer_releases_the_kernel_lock(self) -> None:
+        """A hard exit bypasses Python cleanup and must still release the build slot."""
+        child = (
+            "from pathlib import Path\n"
+            "import build_wasm, os, sys\n"
+            "with build_wasm.build_lock(Path(sys.argv[1])):\n"
+            "    os._exit(23)\n"
+        )
+
+        process = subprocess.run(
+            [sys.executable, "-B", "-c", child, str(self.root)],
+            cwd=support.SCRIPTS,
+            check=False,
+            timeout=10,
+        )
+
+        with build_wasm.build_lock(self.root):
+            self.assertEqual(process.returncode, 23)
+
+    def test_symlink_lock_is_rejected(self) -> None:
+        """Refuse substituted lock targets before opening a file for writing."""
+        target = self.root / "protected"
+        target.write_bytes(b"original")
+        lock = self.root / "build/.wasm-build.lock"
+        lock.parent.mkdir(exist_ok=True)
+        lock.symlink_to(target)
+
+        with self.assertRaisesRegex(ValueError, "symlink"), build_wasm.build_lock(self.root):
+            self.fail("must not enter with a linked lock")
+
+        self.assertEqual(target.read_bytes(), b"original")
 
     def test_concurrent_publication_is_rejected(self):
         # Arrange

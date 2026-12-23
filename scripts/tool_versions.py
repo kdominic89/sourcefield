@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Check or explicitly update the content-pinned official Binaryen release."""
+"""Check or explicitly update the content-pinned official Binaryen release.
+
+Why Python: The scheduled check needs only the standard library and release metadata.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-from pathlib import Path
-import re
 import sys
 import tempfile
+from pathlib import Path
 from urllib.error import URLError
 
 from sourcefield_tools import binaryen
@@ -18,14 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PIN = binaryen.PIN
 
 
-def release_assets(document: dict, expected_version: int | None = None) -> tuple[int, dict]:
+def release_assets(document: dict, expected_tag: str | None = None) -> tuple[binaryen.Release, dict]:
     """Validate official stable release identity and all required platform archive metadata."""
-    tag = document.get("tag_name")
-    if not isinstance(tag, str) or re.fullmatch(r"version_[1-9][0-9]{0,5}", tag) is None:
-        raise ValueError("Binaryen release tag must be a canonical stable version_N")
-
-    version = int(tag.removeprefix("version_"))
-    if expected_version is not None and version != expected_version:
+    release = binaryen.Release.parse(document.get("tag_name"))
+    tag = release.tag
+    if expected_tag is not None and tag != expected_tag:
         raise ValueError("Binaryen release identity does not match the requested version")
 
     if document.get("prerelease") is not False or document.get("draft") is not False:
@@ -51,7 +50,7 @@ def release_assets(document: dict, expected_version: int | None = None) -> tuple
 
     hosts = {}
     for host in binaryen.HOSTS:
-        name = binaryen.archive_name(version, host)
+        name = binaryen.archive_name(release, host)
         item = inventory.get(name)
         if not isinstance(item, dict) or item.get("state") != "uploaded":
             raise ValueError(f"Binaryen release is missing an uploaded archive: {name}")
@@ -67,12 +66,12 @@ def release_assets(document: dict, expected_version: int | None = None) -> tuple
 
         hosts[host] = {"name": name, "size": size, "sha256": digest}
 
-    return version, hosts
+    return release, hosts
 
 
 def check_current_assets(current: dict, released: dict) -> None:
     """Detect removed or replaced content even when the release tag remains unchanged."""
-    _, assets = release_assets(released, current["version"])
+    _, assets = release_assets(released, current["tag"])
     for host, record in current["hosts"].items():
         if assets[host] != record["archive"]:
             raise ValueError("the pinned Binaryen release content changed; manual security review is required")
@@ -80,12 +79,12 @@ def check_current_assets(current: dict, released: dict) -> None:
 
 def candidate_manifest(current: dict, latest: dict) -> dict:
     """Authenticate every host archive and derive only its required file identities."""
-    version, archives = release_assets(latest)
-    if version <= current["version"]:
+    release, archives = release_assets(latest)
+    if release <= binaryen.Release.parse(current["tag"]):
         raise ValueError("Binaryen updates require a newer release; refusing downgrade or replacement")
 
     candidate = {
-        "schema_version": 1, "version": version,
+        "schema_version": 2, "version": release.version, "tag": release.tag,
         "optimizer_flags": list(current["optimizer_flags"]), "hosts": {},
     }
 
@@ -98,10 +97,10 @@ def candidate_manifest(current: dict, latest: dict) -> dict:
             }
 
             archive_path = directory / archive["name"]
-            binaryen.download_archive(version, record, archive_path)
+            binaryen.download_archive(release, record, archive_path)
             output = directory / host
             output.mkdir()
-            record["files"] = binaryen.unpack_optimizer(archive_path, version, record, output, discover=True)
+            record["files"] = binaryen.unpack_optimizer(archive_path, release, record, output, discover=True)
             candidate["hosts"][host] = record
             archive_path.unlink()
 
@@ -111,7 +110,7 @@ def candidate_manifest(current: dict, latest: dict) -> dict:
 def update_manifest(root: Path, expected: dict, candidate: dict) -> None:
     """Atomically replace one valid pin after rejecting downgrade and concurrent edits."""
     binaryen.validate_manifest(candidate)
-    if candidate["version"] <= expected["version"]:
+    if binaryen.Release.parse(candidate["tag"]) <= binaryen.Release.parse(expected["tag"]):
         raise ValueError("Binaryen updates require a newer release; refusing downgrade or replacement")
 
     path = binaryen.regular_path(root / PIN)
@@ -139,28 +138,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         current = binaryen.read_manifest(ROOT)
+        pinned = binaryen.Release.parse(current["tag"])
         if args.version:
-            print(current["version"])
+            print(pinned)
 
             return 0
 
         latest = binaryen.fetch_json(f"{binaryen.API}/latest")
         version, _ = release_assets(latest)
-        released = latest if version == current["version"] else binaryen.fetch_json(
-            f"{binaryen.API}/tags/version_{current['version']}"
-        )
+        released = latest if version == pinned else binaryen.fetch_json(f"{binaryen.API}/tags/{pinned.tag}")
         check_current_assets(current, released)
-        if version < current["version"]:
+        if version < pinned:
             raise ValueError("official latest release is older than the pin; refusing downgrade")
 
-        if version == current["version"]:
+        if version == pinned:
             print(f"Binaryen {version} is current; all five pinned release archives match.")
 
             return 0
 
         if not args.update:
             print(
-                f"Binaryen {current['version']} is outdated; latest stable is {version}. "
+                f"Binaryen {pinned} is outdated; latest stable is {version}. "
                 "Run python3 scripts/tool_versions.py --update, validate, and open a reviewed pull request.",
                 file=sys.stderr,
             )
@@ -169,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
 
         candidate = candidate_manifest(current, latest)
         update_manifest(ROOT, current, candidate)
-        print(f"Updated Binaryen pin: {current['version']} -> {version}. Validate and open a reviewed pull request.")
+        print(f"Updated Binaryen pin: {pinned} -> {version}. Validate and open a reviewed pull request.")
 
         return 0
     except (OSError, ValueError, TypeError, KeyError, RecursionError, URLError) as error:

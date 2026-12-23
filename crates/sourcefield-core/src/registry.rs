@@ -1,4 +1,6 @@
 //! Owner-scoped publication discovery, cached provenance, and README projection.
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
 use crate::{
     Config, DataStatus, PackageConfig, PublicationConfig, Snapshot, SnapshotMode, SourceStatus,
 };
@@ -175,7 +177,7 @@ pub fn package_label(group: &PublicationConfig, id: &str) -> String {
 /// does not assert freshness or authorize private data. Per-source eligibility is checked separately.
 pub fn usable_observation(snapshot: &Snapshot) -> bool {
     snapshot.mode != SnapshotMode::Preview
-        && chrono::DateTime::parse_from_rfc3339(&snapshot.fetched_at).is_ok()
+        && OffsetDateTime::parse(&snapshot.fetched_at, &Rfc3339).is_ok()
 }
 
 /// Restore NuGet observations only when their source failed; never label cached data live.

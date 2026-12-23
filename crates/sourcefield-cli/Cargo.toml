@@ -13,10 +13,10 @@ path = "src/main.rs"
 [dependencies]
 sourcefield-io.workspace = true
 anyhow.workspace = true
-chrono.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 sourcefield-core.workspace = true
 sourcefield-collector.workspace = true

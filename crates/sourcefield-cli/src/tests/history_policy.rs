@@ -189,3 +189,60 @@ fn allowed_live_history_applies_reduced_retention_to_an_already_known_hash() {
         "new archive bytes must be preserved"
     );
 }
+
+#[test]
+fn live_retention_compares_instants_across_rfc3339_offsets() {
+    // Arrange
+    let fixture = Fixture::new();
+    let mut latest = live_state("2222222222222222", 1);
+
+    latest.generated_at = "2026-09-01T22:00:00.001-03:00".into();
+    fixture.publish(&latest, 1, true).unwrap();
+    let mut earlier = live_state("1111111111111111", 2);
+
+    earlier.generated_at = "2026-09-02T03:00:00+02:00".into();
+
+    // Act
+    let result = fixture.publish(&earlier, 1, true);
+
+    // Assert
+    result.unwrap();
+    let index = load_history(&fixture.0.join("docs/history")).unwrap();
+
+    assert_eq!(index.states.len(), 1);
+    assert_eq!(index.states[0].hash, latest.semantic_hash);
+    assert_eq!(index.states[0].generated_at, latest.generated_at);
+}
+
+#[test]
+fn live_retention_rejects_an_invalid_archive_timestamp_before_deleting_anything() {
+    // Arrange
+    let fixture = Fixture::new();
+    let mut invalid = live_state("1111111111111111", 1);
+
+    invalid.generated_at = "2026-02-29T12:00:00Z".into();
+    let mut valid = invalid.clone();
+
+    valid.generated_at = "2026-02-28T12:00:00Z".into();
+    fixture.publish(&valid, 1, true).unwrap();
+    let history = fixture.0.join("docs/history");
+    let index_path = history.join("index.json");
+    let mut index: HistoryIndex = read_json(&index_path).unwrap();
+
+    index.states[0]
+        .generated_at
+        .clone_from(&invalid.generated_at);
+    let archive_path = history.join(&index.states[0].file);
+
+    fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
+    fs::write(&archive_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    let before = actual_owned_digests(&fixture.0);
+    let latest = live_state("2222222222222222", 2);
+
+    // Act
+    let result = fixture.publish(&latest, 1, true);
+
+    // Assert
+    assert_eq!(result.unwrap_err().to_string(), "invalid archive timestamp");
+    assert_eq!(actual_owned_digests(&fixture.0), before);
+}

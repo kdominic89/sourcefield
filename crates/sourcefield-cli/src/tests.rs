@@ -799,12 +799,14 @@ fn maximum_history_rollover_retains_256_valid_owned_archives() {
     let mut transaction = Transaction::begin(&directory.0).unwrap();
     let mut index = HistoryIndex::default();
     let mut current = state();
+    let first = OffsetDateTime::parse("2026-09-01T00:00:00Z", &Rfc3339).unwrap();
+
     for ordinal in 0..sourcefield_core::MAX_HISTORY_ENTRIES {
         current.semantic_hash = format!("{ordinal:016X}");
-        current.generated_at = (chrono::DateTime::parse_from_rfc3339("2026-09-01T00:00:00Z")
-            .unwrap()
-            + chrono::Duration::seconds(ordinal as i64))
-        .to_rfc3339();
+        current.generated_at = (first + time::Duration::seconds(ordinal as i64))
+            .format(&Rfc3339)
+            .unwrap();
+
         let file = format!("{}.json", current.semantic_hash.to_ascii_lowercase());
         transaction
             .stage(

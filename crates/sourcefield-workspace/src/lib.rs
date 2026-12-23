@@ -23,6 +23,68 @@ const LOCK: &str = ".sourcefield-lock";
 const OWNERSHIP: &str = ".sourcefield-owned.json";
 const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 
+/// A complete inventory of archived graph states in their published order.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryIndex {
+    /// Schema shared by the index and its referenced states.
+    pub schema_version: u32,
+    /// Explicit entries, including an empty array when no archives have been published.
+    pub states: Vec<HistoryEntry>,
+}
+
+impl Default for HistoryIndex {
+    fn default() -> Self {
+        Self {
+            schema_version: sourcefield_core::STATE_SCHEMA_VERSION,
+            states: Vec::new(),
+        }
+    }
+}
+
+/// Required metadata for one immutable graph archive.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryEntry {
+    /// Semantic identity of the archived graph.
+    pub hash: String,
+    /// Original generation timestamp, preserved verbatim.
+    pub generated_at: String,
+    /// Archive name relative to the index.
+    pub file: String,
+    /// Expected graph node count.
+    pub node_count: usize,
+    /// Expected graph edge count.
+    pub edge_count: usize,
+}
+
+impl HistoryEntry {
+    /// Compare the full recorded identity and graph size with a decoded archive.
+    pub fn matches(&self, state: &sourcefield_core::ProfileState) -> bool {
+        !self.hash.is_empty()
+            && !self.generated_at.is_empty()
+            && self.hash == state.semantic_hash
+            && self.generated_at == state.generated_at
+            && self.node_count == state.nodes.len()
+            && self.edge_count == state.edges.len()
+    }
+}
+
+/// Check that both marker-inclusive byte ranges can be replaced in either document order.
+pub fn validate_readme_sections(
+    projects: std::ops::Range<usize>,
+    packages: std::ops::Range<usize>,
+) -> Result<()> {
+    ensure!(!projects.is_empty(), "README project markers are reversed");
+    ensure!(!packages.is_empty(), "README package markers are reversed");
+    ensure!(
+        projects.end <= packages.start || packages.end <= projects.start,
+        "README project and package sections overlap"
+    );
+
+    Ok(())
+}
+
 /// Check the same lexical, portable, and reserved-name rules used by publication paths.
 ///
 /// This does not inspect the filesystem or guarantee that parent directories are free of symlinks.
@@ -158,6 +220,11 @@ impl Transaction {
             _lock: lock,
             prepared: false,
         })
+    }
+
+    /// Previously owned generated paths, including missing files but excluding authored content.
+    pub fn owned_files(&self) -> impl Iterator<Item = &Path> {
+        self.previous.files.keys().map(Path::new)
     }
 
     /// Candidate tree available for read-only validation by renderer/browser checks.
@@ -394,8 +461,7 @@ impl Transaction {
         // A durable marker distinguishes committed output from a partially applied journal.
         copy_digest(&b"complete"[..], &self.root.join(CONTROL).join("committed"))?;
         sync_directory(&self.root.join(CONTROL))?;
-        fs::remove_dir_all(self.root.join(CONTROL))?;
-        sync_directory(&self.root)?;
+        finish_transaction(&self.root, &self.root.join(CONTROL))?;
 
         Ok(CommitReport {
             written: self.staged.len(),
@@ -478,19 +544,44 @@ fn recover_locked(root: &Path) -> Result<()> {
             validate_recovery_destination(root, &control, key, digest.as_deref())?;
         }
 
+        // WHY: Only the locked transaction directory belongs entirely to us. A sibling
+        // temporary file in an authored directory could collide with an unrelated user file.
+        let pending = control.join("restore.pending");
+
+        if pending.try_exists()? {
+            fs::remove_file(&pending)?;
+        }
+
         for (key, digest) in &journal.entries {
             let target = safe_internal_path(root, key)?;
 
-            if digest.is_some() {
-                install_file(&safe_internal_path(&control.join("backup"), key)?, &target)?;
+            if let Some(digest) = digest {
+                let backup = safe_internal_path(&control.join("backup"), key)?;
+
+                restore_file(File::open(backup)?, &pending, &target, digest)?;
             } else if target.exists() {
                 ensure!(
                     target.is_file(),
                     "recovery destination is not a file: {key}"
                 );
-                fs::remove_file(target)?;
+                fs::remove_file(&target)?;
+                sync_directory(target.parent().context("missing parent")?)?;
             }
         }
+    }
+
+    finish_transaction(root, &control)
+}
+
+/// Retire the journal before removing any backup it would need on a retry.
+fn finish_transaction(root: &Path, control: &Path) -> Result<()> {
+    // WHY: Cleanup may itself be interrupted. Arbitrary directory removal order could
+    // leave a live journal with missing backups or a missing completion marker.
+    let journal = control.join("journal.json");
+
+    if journal.try_exists()? {
+        fs::remove_file(journal)?;
+        sync_directory(control)?;
     }
 
     fs::remove_dir_all(control)?;
@@ -801,11 +892,39 @@ fn copy_digest(reader: impl Read, destination: &Path) -> Result<String> {
     Ok(digest)
 }
 
+/// Restore a verified backup without ever exposing an unrecognizable partial rollback.
+fn restore_file(
+    backup: impl Read,
+    pending: &Path,
+    target: &Path,
+    expected_digest: &str,
+) -> Result<()> {
+    create_parent(target)?;
+
+    // WHY: A second crash must leave either the recognizable candidate or the complete
+    // original. A truncated original is indistinguishable from an independent edit.
+    ensure!(
+        copy_digest(backup, pending)? == expected_digest,
+        "recovery copy digest mismatch"
+    );
+
+    // WHY: Renaming replaces the inode. Preserve any stricter mode of an existing
+    // destination instead of publishing with the temporary file's default permissions.
+    if target.try_exists()? {
+        fs::set_permissions(pending, fs::metadata(target)?.permissions())?;
+    }
+
+    fs::rename(pending, target).context("restore backup on the workspace filesystem")?;
+    sync_directory(target.parent().context("missing parent")?)?;
+
+    Ok(())
+}
+
 fn install_file(source: &Path, destination: &Path) -> Result<()> {
     create_parent(destination)?;
 
-    // Copy directly under the journal: Windows rename cannot replace an existing file.
-    // Backups remain intact so interruption during this write is recoverable everywhere.
+    // WHY: A partial promotion is recognizable as a prefix of the intact candidate.
+    // Restoring backups requires a separate atomic step because they have different bytes.
     let mut input = File::open(source)?;
     let mut output = OpenOptions::new()
         .write(true)
@@ -1277,6 +1396,109 @@ mod tests {
             b"independent user change after failure"
         );
         assert!(root.0.join(CONTROL).join("journal.json").exists());
+    }
+
+    /// Arrange an interrupted promotion, followed by a truncated backup stream during rollback.
+    fn interrupted_rollback(root: &Path) -> anyhow::Error {
+        let target = root.join("README.md");
+        fs::write(&target, b"private authored original").unwrap();
+
+        let digest = file_sha256(&target).unwrap();
+        let mut transaction = Transaction::begin(root).unwrap();
+
+        transaction
+            .stage_authored("README.md", b"generated candidate", Some(&digest))
+            .unwrap();
+
+        interrupt_publication(&mut transaction, 1);
+        drop(transaction);
+
+        restore_file(
+            &b"private authored"[..],
+            &root.join(CONTROL).join("restore.pending"),
+            &target,
+            &digest,
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn short_rollback_copy_never_exposes_partial_backup_bytes() {
+        let root = TestRoot::new();
+
+        let failure = interrupted_rollback(&root.0);
+
+        assert_eq!(failure.to_string(), "recovery copy digest mismatch");
+        assert_eq!(
+            fs::read(root.0.join("README.md")).unwrap(),
+            b"generated candidate"
+        );
+        assert!(root.0.join(CONTROL).join("journal.json").is_file());
+    }
+
+    #[test]
+    fn recovery_retries_after_an_interrupted_rollback_copy() {
+        let root = TestRoot::new();
+        let _failure = interrupted_rollback(&root.0);
+
+        recover(&root.0).unwrap();
+
+        assert_eq!(
+            fs::read(root.0.join("README.md")).unwrap(),
+            b"private authored original"
+        );
+        assert!(!root.0.join(CONTROL).exists());
+    }
+
+    #[test]
+    fn rollback_retry_preserves_new_edits_even_with_a_pending_restore() {
+        let root = TestRoot::new();
+        let _failure = interrupted_rollback(&root.0);
+        let target = root.0.join("README.md");
+        fs::write(&target, b"new authored edit").unwrap();
+
+        let error = recover(&root.0).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("destination independently modified")
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"new authored edit");
+        assert!(root.0.join(CONTROL).join("journal.json").is_file());
+    }
+
+    #[test]
+    fn owned_files_excludes_authored_files_and_keeps_missing_outputs() {
+        let root = TestRoot::new();
+        let mut first = Transaction::begin(&root.0).unwrap();
+        first.stage("docs/original.json", b"state").unwrap();
+        first.stage_authored("README.md", b"intro", None).unwrap();
+        first.commit().unwrap();
+        fs::remove_file(root.0.join("docs/original.json")).unwrap();
+        let next = Transaction::begin(&root.0).unwrap();
+
+        let paths: Vec<_> = next.owned_files().collect();
+
+        assert_eq!(paths, [Path::new("docs/original.json")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_preserves_restricted_authored_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = TestRoot::new();
+        let _failure = interrupted_rollback(&root.0);
+        let target = root.0.join("README.md");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+
+        recover(&root.0).unwrap();
+
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]

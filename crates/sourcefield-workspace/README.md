@@ -33,8 +33,13 @@ Normal error returns and drops release the lock automatically.
 File replacement is recoverable, not globally atomic. Runtime consumers can see
 intermediate files; publishing jobs must deploy the validated complete candidate,
 not expose a directory while promotion runs. Recovery validates every backup before
-restoring anything and keeps a damaged journal for investigation. A completion
-marker makes cleanup after successful publication distinguishable from rollback.
+restoring anything and keeps a damaged journal for investigation. A complete,
+digest-checked backup is renamed into place from the transaction directory on
+the same filesystem. A second interruption can leave an incomplete pending
+copy there. Retry recovery under the same lock rules. It discards that copy
+only after checking the public destinations for independent edits.
+A completion marker distinguishes successful publication from rollback. Cleanup
+retires the journal before deleting its backups.
 
 Every path is relative, UTF-8, and checked for traversal, reserved generator/Git
 paths and symlinks. This is a cooperative local workspace boundary: a process with
@@ -68,6 +73,11 @@ The destination must be new and outside the source. It contains:
 | Known legacy package labels | Explicit label configuration | Records the previous renderer rules |
 | Observed snapshots | `schema_version = 1` | No fresh observations or fabricated historical values |
 | Runtime/assets | Exact original bytes | Matching recovery copies retained |
+
+Migration validates `resolved-config.json` as a configuration even when mixed
+with older graphs. Each history index requires an explicit `states` array.
+Entries must name a typed archive and include a hash, timestamp and both counts.
+The migration and normal replay paths compare the same metadata.
 
 Already migrated documents remain byte-identical. Unsupported or ambiguous versions,
 invalid handles, malformed documents, dangling history references and mismatched

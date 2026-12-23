@@ -5,12 +5,13 @@
 //! Normal runtime readers do not depend on this module.
 
 use crate::{
-    checked_workspace_root, copy_digest, create_parent, file_sha256, relative_key, safe_path,
+    HistoryIndex, checked_workspace_root, copy_digest, create_parent, file_sha256, relative_key,
+    safe_path, validate_readme_sections,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sourcefield_io::read_utf8_bounded;
+use sourcefield_io::{read_json_bounded, read_utf8_bounded};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -235,10 +236,10 @@ fn migrate_readme_file(source: &Path, target: &Path) -> Result<(String, Vec<Stri
         let start = project_start.context("README has an unmatched projects end marker")?;
         let end = project_end.context("README has an unmatched projects start marker")?;
 
-        ensure!(
-            start < end && end < package_start,
-            "README project markers are reversed or overlap packages"
-        );
+        validate_readme_sections(
+            start..end + PROJECT_END.len(),
+            package_start..package_end + PACKAGE_END.len(),
+        )?;
 
         return Ok((copy_digest(File::open(source)?, target)?, Vec::new()));
     }
@@ -363,7 +364,23 @@ fn migrate_json_file(
     let mut document: Value = serde_json::from_str(&text).context("invalid migration JSON")?;
 
     drop(text);
-    let mappings = if document.get("states").is_some() {
+
+    // WHY: The resolved config carries both profile and schema_version, like a graph.
+    // Decode its own contract before considering state migration in a mixed inventory.
+    if source.ends_with("resolved-config.json") {
+        let config = sourcefield_core::Config::deserialize(&document)
+            .context("invalid resolved configuration")?;
+
+        sourcefield_core::validate_config(&config).context("invalid resolved configuration")?;
+        ensure!(
+            document["profile"]["variant"].as_str() == Some(variant.as_str()),
+            "resolved configuration variant mismatch"
+        );
+
+        return Ok((copy_digest(File::open(source)?, target)?, Vec::new()));
+    }
+
+    let mappings = if source.ends_with("history/index.json") || document.get("states").is_some() {
         convert_index(&mut document)?
     } else if document.get("repositories").is_some() && document.get("user").is_some() {
         convert_snapshot(&mut document)?
@@ -371,7 +388,10 @@ fn migrate_json_file(
         convert_state(&mut document, variant)?
     };
 
-    if document.get("profile").is_some() && document.get("nodes").is_some() {
+    if source.ends_with("profile-state.json")
+        || document.get("nodes").is_some()
+        || document.get("edges").is_some()
+    {
         let state: sourcefield_core::ProfileState = sourcefield_core::ProfileState::deserialize(
             &document,
         )
@@ -443,15 +463,13 @@ pub fn convert_state(document: &mut Value, variant: ProfileKind) -> Result<Vec<S
         return Ok(Vec::new());
     };
 
-    if !object.contains_key("nodes")
-        && !object.contains_key("schema")
-        && !object.contains_key("schema_version")
-    {
-        return Ok(Vec::new());
-    }
+    // WHY: Both the configuration and the graph hold a versioned profile. Only graph
+    // documents carry nodes, edges or a profile paired with its semantic hash.
+    let is_graph = object.contains_key("nodes")
+        || object.contains_key("edges")
+        || (object.contains_key("profile") && object.contains_key("semantic_hash"));
 
-    // Versioned non-state metadata is not interpreted as a historical graph document.
-    if !object.contains_key("profile") && !object.contains_key("nodes") {
+    if !is_graph {
         return Ok(Vec::new());
     }
 
@@ -759,18 +777,20 @@ fn validate_history_references(root: &Path, report: &MigrationReport) -> Result<
 
         let path = safe_path(root, &entry.path)?;
         let document: Value = serde_json::from_str(&read_document(&path)?)?;
-        let Some(states) = document.get("states").and_then(Value::as_array) else {
+
+        if document.get("states").is_none() {
             continue;
-        };
+        }
+
+        // WHY: Comparing optional JSON fields can turn two missing identities into a match.
+        // Require the same metadata as normal replay, while preserving legacy filenames.
+        let index: HistoryIndex = serde_json::from_value(document)
+            .with_context(|| format!("invalid history index: {}", entry.path))?;
 
         let mut references = BTreeSet::new();
 
-        for state in states {
-            let relative = state
-                .get("file")
-                .and_then(Value::as_str)
-                .context("history entry needs a file reference")?;
-
+        for state in index.states {
+            let relative = &state.file;
             let key = relative_key(Path::new(relative))?;
 
             ensure!(
@@ -785,32 +805,12 @@ fn validate_history_references(root: &Path, report: &MigrationReport) -> Result<
                 "history reference is outside selected inventory: {relative}"
             );
 
-            let target: Value = serde_json::from_str(&read_document(&target)?)?;
+            let archive = read_json_bounded(File::open(target)?, MAX_DOCUMENT_BYTES)
+                .with_context(|| format!("invalid history archive: {relative}"))?;
 
             ensure!(
-                state.get("hash") == target.get("semantic_hash"),
-                "history hash reference mismatch: {relative}"
-            );
-            ensure!(
-                state.get("generated_at") == target.get("generated_at"),
-                "history timestamp reference mismatch: {relative}"
-            );
-
-            ensure!(
-                state.get("node_count").and_then(Value::as_u64)
-                    == target
-                        .get("nodes")
-                        .and_then(Value::as_array)
-                        .map(|nodes| nodes.len() as u64),
-                "history node count mismatch: {relative}"
-            );
-            ensure!(
-                state.get("edge_count").and_then(Value::as_u64)
-                    == target
-                        .get("edges")
-                        .and_then(Value::as_array)
-                        .map(|edges| edges.len() as u64),
-                "history edge count mismatch: {relative}"
+                state.matches(&archive),
+                "history metadata does not match archived state: {relative}"
             );
         }
     }
@@ -838,7 +838,12 @@ mod tests {
             "activity": [], "packages": [], "warnings": [],
             "semantic_hash": "ABC123",
             "generated_at": "2026-01-02T03:04:05Z",
-            "nodes": [],
+            "nodes": [{
+                "id": "domain:personal", "kind": "domain", "domain": "personal",
+                "label": "example", "surface_label": "example", "scope": "personal",
+                "x": 450.0, "y": 520.0, "radius": 60.0, "weight": 1.0,
+                "summary": "Example domain", "show_in_readme": true
+            }],
             "edges": [],
             "unknown_extension": { "count": 7, "not_observed": null }
         });
@@ -926,7 +931,8 @@ mod tests {
         fixture.as_object_mut().unwrap().remove("unknown_extension");
         let state = serde_json::to_vec_pretty(&fixture).unwrap();
         fs::write(root.0.join("history/ABC123.json"), &state).unwrap();
-        fs::write(root.0.join("history/index.json"), br#"{"states":[{"file":"ABC123.json","hash":"ABC123","generated_at":"2026-01-02T03:04:05Z","node_count":0,"edge_count":0}]}"#).unwrap();
+        let index = serde_json::json!({"states": [history_entry()]});
+        fs::write(root.0.join("history/index.json"), index.to_string()).unwrap();
         fs::write(root.0.join("app.js"), b"old matching runtime").unwrap();
         let inputs = vec![PathBuf::from("history"), PathBuf::from("app.js")];
 
@@ -968,13 +974,158 @@ mod tests {
         assert_eq!(index["states"][0]["file"], "ABC123.json");
     }
 
+    /// Build a complete index record independently of the archive under test.
+    fn history_entry() -> Value {
+        serde_json::json!({
+            "file": "ABC123.json", "hash": "ABC123", "generated_at": "2026-01-02T03:04:05Z",
+            "node_count": 1, "edge_count": 0
+        })
+    }
+
+    /// Check rejection before a migration can be reported as publishable.
+    fn assert_history_rejected(entry: Value, archive: Value, expected: &str) {
+        let root = TestRoot::new();
+        let destination = TestRoot::new();
+        let history = root.0.join("history");
+        let index = serde_json::json!({"schema_version": 3, "states": [entry]});
+
+        fs::create_dir(&history).unwrap();
+        fs::write(history.join("index.json"), index.to_string()).unwrap();
+        fs::write(history.join("ABC123.json"), archive.to_string()).unwrap();
+
+        let error = migrate_files(
+            &root.0,
+            destination.0.join("failed"),
+            &[PathBuf::from("history")],
+            ProfileKind::Personal,
+        )
+        .unwrap_err();
+
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert!(!destination.0.join("failed/migration-report.json").exists());
+    }
+
+    #[test]
+    fn missing_metadata_on_both_sides_never_matches() {
+        let entry = serde_json::json!({"file": "ABC123.json"});
+
+        assert_history_rejected(entry, serde_json::json!({}), "missing field `hash`");
+    }
+
+    #[test]
+    fn wrong_count_type_is_not_a_valid_history_reference() {
+        let mut entry = history_entry();
+        entry["edge_count"] = Value::String("0".to_owned());
+
+        assert_history_rejected(entry, serde_json::json!({}), "invalid type");
+    }
+
+    #[test]
+    fn complete_metadata_cannot_reference_non_state_json() {
+        assert_history_rejected(
+            history_entry(),
+            serde_json::json!({}),
+            "invalid history archive",
+        );
+    }
+
+    #[test]
+    fn archive_counts_must_match_the_actual_graph() {
+        let mut entry = history_entry();
+        entry["node_count"] = Value::from(2);
+        let mut state = legacy(ProfileKind::Personal);
+        state.as_object_mut().unwrap().remove("unknown_extension");
+
+        assert_history_rejected(entry, state, "history metadata does not match");
+    }
+
+    #[test]
+    fn migration_preserves_resolved_config_alongside_a_legacy_state() {
+        let root = TestRoot::new();
+        let destination = TestRoot::new();
+        let assets = root.0.join("assets");
+        let config: sourcefield_core::Config =
+            toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+
+        let bytes = serde_json::to_vec_pretty(&config).unwrap();
+        let mut state = legacy(ProfileKind::Personal);
+        state.as_object_mut().unwrap().remove("unknown_extension");
+        fs::create_dir(&assets).unwrap();
+        fs::write(assets.join("resolved-config.json"), &bytes).unwrap();
+        fs::write(assets.join("profile-state.json"), state.to_string()).unwrap();
+
+        let report = migrate_files(
+            &root.0,
+            destination.0.join("converted"),
+            &[PathBuf::from("assets")],
+            ProfileKind::Personal,
+        )
+        .unwrap();
+
+        assert_eq!(report.files.len(), 2);
+        assert!(!report.files[0].mappings.is_empty());
+        assert!(report.files[1].mappings.is_empty());
+        assert_eq!(
+            fs::read(
+                destination
+                    .0
+                    .join("converted/output/assets/resolved-config.json")
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn resolved_config_filename_never_hides_invalid_configuration() {
+        let source = TestRoot::new();
+        let destination = TestRoot::new();
+        fs::write(source.0.join("resolved-config.json"), b"{}").unwrap();
+
+        let error = migrate_files(
+            &source.0,
+            destination.0.join("failed"),
+            &[PathBuf::from("resolved-config.json")],
+            ProfileKind::Personal,
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("invalid resolved configuration"));
+        assert!(!destination.0.join("failed/migration-report.json").exists());
+    }
+
+    #[test]
+    fn a_history_index_must_explicitly_declare_its_states() {
+        let root = TestRoot::new();
+        let destination = TestRoot::new();
+        fs::create_dir(root.0.join("history")).unwrap();
+        fs::write(
+            root.0.join("history/index.json"),
+            br#"{"schema_version":3}"#,
+        )
+        .unwrap();
+
+        let error = migrate_files(
+            &root.0,
+            destination.0.join("failed"),
+            &[PathBuf::from("history")],
+            ProfileKind::Personal,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.to_string(), "history states must be an array");
+        assert!(!destination.0.join("failed/migration-report.json").exists());
+    }
+
     #[test]
     fn missing_archive_reference_prevents_success_report() {
         let root = TestRoot::new();
         let destinations = TestRoot::new();
         fs::create_dir(root.0.join("history")).unwrap();
-        let index = br#"{"states":[{"file":"missing.json","hash":"ABC123","generated_at":"2026-01-02T03:04:05Z"}]}"#;
-        fs::write(root.0.join("history/index.json"), index).unwrap();
+        let mut entry = history_entry();
+        entry["file"] = Value::String("missing.json".to_owned());
+        let index = serde_json::json!({"states": [entry]}).to_string();
+        fs::write(root.0.join("history/index.json"), &index).unwrap();
 
         let result = migrate_files(
             &root.0,
@@ -983,9 +1134,15 @@ mod tests {
             ProfileKind::Personal,
         );
 
-        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "history reference is outside selected inventory: missing.json"
+        );
         assert!(!destinations.0.join("failed/migration-report.json").exists());
-        assert_eq!(fs::read(root.0.join("history/index.json")).unwrap(), index);
+        assert_eq!(
+            fs::read_to_string(root.0.join("history/index.json")).unwrap(),
+            index
+        );
     }
 
     #[test]
@@ -1136,6 +1293,34 @@ mod tests {
             source
         );
         assert_eq!(report.files[0].mappings.len(), 1);
+    }
+
+    #[test]
+    fn migration_rejects_a_package_section_nested_in_a_project_section() {
+        let root = TestRoot::new();
+        let destination = TestRoot::new();
+        let source = concat!(
+            "<!-- sourcefield:projects:start -->\n",
+            "<!-- sourcefield:packages:start -->\n",
+            "<!-- sourcefield:packages:end -->\n",
+            "<!-- sourcefield:projects:end -->\n"
+        );
+
+        fs::write(root.0.join("README.md"), source).unwrap();
+
+        let error = migrate_files(
+            &root.0,
+            destination.0.join("failed"),
+            &[PathBuf::from("README.md")],
+            ProfileKind::Personal,
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "README project and package sections overlap"
+        );
+        assert!(!destination.0.join("failed/migration-report.json").exists());
     }
 
     #[test]

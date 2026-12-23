@@ -27,7 +27,9 @@ use sourcefield_core::{
     restore_package_cache, validate_config, validate_state,
 };
 use sourcefield_render::{PreparedPresentation, Theme, render_svg};
-use sourcefield_workspace::{Transaction, file_sha256};
+use sourcefield_workspace::{
+    HistoryEntry, HistoryIndex, Transaction, file_sha256, validate_readme_sections,
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Debug, Parser)]
@@ -423,6 +425,7 @@ where
     // authored composition.
     let project_readme = render_project_readme(&config);
     let prepared = prepare_profile(&config, &snapshot)?;
+
     let config = prepared.config();
     let snapshot = if mode.is_replay() {
         std::borrow::Cow::Borrowed(prepared.snapshot())
@@ -439,8 +442,17 @@ where
     validate_state(&state).context("validate semantic profile state")?;
 
     preserve_generation_time(&mut state, &assets_dir.join("profile-state.json"))?;
-    // Fail before changing outputs when an existing archive cannot be trusted.
-    load_history(&docs_dir.join("history"))?;
+
+    // Validate the originals once here. The final check reads the independently staged bytes.
+    stage_history(
+        &mut transaction,
+        root,
+        &docs_relative,
+        &state,
+        config.collection.history_limit,
+        !no_history && !mode.is_offline() && state.mode == SnapshotMode::Live,
+        adopt_existing,
+    )?;
 
     let package_readme = render_package_readme_prepared(config);
     let prepared_readmes = readme_paths
@@ -449,8 +461,7 @@ where
             let bytes = fs::read(path).context("read managed README")?;
             let expected = hex::encode(sha2::Sha256::digest(&bytes));
             let text = std::str::from_utf8(&bytes).context("README must be UTF-8")?;
-            let packages = replace_section(text, "packages", &package_readme)?;
-            let updated = replace_section(&packages, "projects", &project_readme)?;
+            let updated = update_readme(text, &project_readme, &package_readme)?;
 
             Ok((relative_output(root, path)?, updated, expected))
         })
@@ -562,15 +573,6 @@ where
         &serde_json::to_vec_pretty(&BuildMeta::from_state(&state))?,
         adopt_existing,
     )?;
-    stage_history(
-        &mut transaction,
-        root,
-        &docs_relative,
-        &state,
-        config.collection.history_limit,
-        !no_history && !mode.is_offline() && state.mode == SnapshotMode::Live,
-        adopt_existing,
-    )?;
 
     for (path, content, expected) in prepared_readmes {
         transaction.stage_authored(path, content.as_bytes(), Some(&expected))?;
@@ -610,7 +612,8 @@ where
     )
     .await?;
     load_history(&candidate.join(&docs_relative).join("history"))?;
-    transaction.validate()?;
+
+    // Commit checks all staged and original digests immediately before preparing backups.
     let report = transaction.commit()?;
 
     println!(
@@ -819,7 +822,7 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
         bail!("history index must not be a symlink");
     }
 
-    if !path.exists() {
+    if !path.try_exists()? {
         return Ok(HistoryIndex::default());
     }
 
@@ -830,10 +833,13 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
         bail!("unsupported history schema or excessive history entries");
     }
 
-    let mut hashes = BTreeSet::new();
+    let mut files = BTreeSet::new();
+
     for entry in &index.states {
         validate_history_name(&entry.hash, &entry.file)?;
-        if !hashes.insert(&entry.hash) {
+
+        // File names are canonical even when two hashes differ only in letter case.
+        if !files.insert(&entry.file) {
             bail!("history contains duplicate hashes");
         }
 
@@ -844,11 +850,8 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
 
         let state: ProfileState = read_json(&archive)?;
         validate_state(&state).context("validate archived semantic state")?;
-        if state.semantic_hash != entry.hash
-            || state.generated_at != entry.generated_at
-            || state.nodes.len() != entry.node_count
-            || state.edges.len() != entry.edge_count
-        {
+
+        if !entry.matches(&state) {
             bail!("history metadata does not match archived state");
         }
 
@@ -859,12 +862,14 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
     Ok(index)
 }
 
+/// Identify a semantic hash in either the index or a previously owned archive name.
+fn is_history_hash(value: &str) -> bool {
+    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// Require the immutable archive filename to match its semantic hash.
 fn validate_history_name(hash: &str, file: &str) -> Result<()> {
-    if hash.len() != 16
-        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || file != format!("{}.json", hash.to_ascii_lowercase())
-    {
+    if !is_history_hash(hash) || file != format!("{}.json", hash.to_ascii_lowercase()) {
         bail!("invalid history hash or filename");
     }
 
@@ -903,27 +908,6 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
         .with_context(|| format!("parse JSON file {}", path.display()))
 }
 
-/// Current-schema ordered archive inventory retained with the consumer.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HistoryIndex {
-    /// Current unified history index schema.
-    schema_version: u32,
-    #[serde(default)]
-    states: Vec<HistoryEntry>,
-}
-
-/// Reference metadata checked against the matching immutable archive.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HistoryEntry {
-    hash: String,
-    generated_at: String,
-    file: String,
-    node_count: usize,
-    edge_count: usize,
-}
-
 /// Browser-visible build identity kept separate from captured observation time.
 #[derive(Debug, Serialize)]
 struct BuildMeta<'a> {
@@ -957,15 +941,6 @@ impl<'a> BuildMeta<'a> {
 
 #[cfg(test)]
 mod tests;
-
-impl Default for HistoryIndex {
-    fn default() -> Self {
-        Self {
-            schema_version: sourcefield_core::STATE_SCHEMA_VERSION,
-            states: Vec::new(),
-        }
-    }
-}
 
 /// Require an explicit output beneath the consumer root, with no traversal or symlinks.
 fn relative_output(root: &Path, path: &Path) -> Result<PathBuf> {
@@ -1013,27 +988,43 @@ fn stage_generated(
     Ok(())
 }
 
-/// Replace a single managed section while retaining every byte of surrounding authored prose.
-fn replace_section(readme: &str, kind: &str, section: &str) -> Result<String> {
+/// Resolve one complete marker pair in the original UTF-8 text.
+fn readme_section(readme: &str, kind: &str) -> Result<std::ops::Range<usize>> {
     let start_marker = format!("<!-- sourcefield:{kind}:start -->");
     let end_marker = format!("<!-- sourcefield:{kind}:end -->");
+    let mut starts = readme.match_indices(&start_marker);
+    let mut ends = readme.match_indices(&end_marker);
 
-    if readme.matches(&start_marker).count() != 1 || readme.matches(&end_marker).count() != 1 {
+    let (Some((start, _)), Some((end, _)), None, None) =
+        (starts.next(), ends.next(), starts.next(), ends.next())
+    else {
         bail!("README requires exactly one {kind} marker pair");
-    }
-
-    let start = readme.find(&start_marker).context("start marker missing")?;
-    let end = readme.find(&end_marker).context("end marker missing")?;
+    };
 
     if end < start {
         bail!("README {kind} markers are reversed");
     }
 
+    Ok(start..end + end_marker.len())
+}
+
+/// Replace both managed regions in a single pass, retaining every byte of authored prose.
+fn update_readme(readme: &str, projects: &str, packages: &str) -> Result<String> {
+    let project_range = readme_section(readme, "projects")?;
+    let package_range = readme_section(readme, "packages")?;
+
+    // Replacing a containing region first could silently erase the other marker pair.
+    validate_readme_sections(project_range.clone(), package_range.clone())?;
+
+    let mut sections = [(project_range, projects), (package_range, packages)];
+    sections.sort_unstable_by_key(|(range, _)| range.start);
+    let [(first, first_text), (second, second_text)] = sections;
+
     Ok(format!(
-        "{}{}{}",
-        &readme[..start],
-        section,
-        &readme[end + end_marker.len()..]
+        "{}{first_text}{}{second_text}{}",
+        &readme[..first.start],
+        &readme[first.end..second.start],
+        &readme[second.end..]
     ))
 }
 
@@ -1102,6 +1093,42 @@ fn read_observation_capture(path: &Path, retain_bytes: bool) -> Result<Option<Ob
     Ok(Some(ObservationCapture { bytes, snapshot }))
 }
 
+/// Reject gaps in the original inventory before a live retention policy can remove anything.
+fn verify_history_coverage(
+    transaction: &Transaction,
+    history: &Path,
+    index: &HistoryIndex,
+) -> Result<()> {
+    let indexed: BTreeSet<_> = index
+        .states
+        .iter()
+        .map(|entry| entry.file.as_str())
+        .collect();
+
+    // Ownership cleanup also removes files under a previous --docs location. Checking only
+    // the current directory would misclassify that path change as an empty first run.
+    for path in transaction.owned_files() {
+        let Some(parent) = path.parent().filter(|dir| dir.ends_with("history")) else {
+            continue;
+        };
+
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+
+        let archive = name.strip_suffix(".json").is_some_and(is_history_hash);
+
+        if archive && (parent != history || !indexed.contains(name)) {
+            bail!(
+                "owned archive {} is unlisted; restore the history index and original --docs path",
+                path.display()
+            );
+        }
+    }
+
+    Ok(())
+}
+
 /// Stage the entire retained history set so ownership cleanup cannot discard live archives.
 fn stage_history(
     transaction: &mut Transaction,
@@ -1112,21 +1139,25 @@ fn stage_history(
     append: bool,
     adopt: bool,
 ) -> Result<()> {
-    let directory = root.join(docs).join("history");
+    let history = docs.join("history");
+    let directory = root.join(&history);
     let mut index = load_history(&directory)?;
+
+    verify_history_coverage(transaction, &history, &index)?;
+
     let mut new_archive = None;
 
     if append
         && !index
             .states
             .iter()
-            .any(|entry| entry.hash == state.semantic_hash)
+            .any(|entry| entry.hash.eq_ignore_ascii_case(&state.semantic_hash))
     {
         let file = format!("{}.json", state.semantic_hash.to_ascii_lowercase());
 
         validate_history_name(&state.semantic_hash, &file)?;
 
-        if directory.join(&file).exists() {
+        if directory.join(&file).try_exists()? {
             bail!("unindexed archive exists; preserve it for explicit recovery");
         }
 
@@ -1152,7 +1183,7 @@ fn stage_history(
 
     // Ownership cleanup treats unstaged files as deletions, so disabled history must
     // restage every retained byte.
-    let index_bytes = if !append && directory.join("index.json").exists() {
+    let index_bytes = if !append && directory.join("index.json").try_exists()? {
         read_bounded(&directory.join("index.json"))?
     } else {
         serde_json::to_vec_pretty(&index)?
@@ -1165,19 +1196,13 @@ fn stage_history(
             read_bounded(&directory.join(&entry.file))?
         };
 
-        stage_generated(
-            transaction,
-            root,
-            &docs.join("history").join(&entry.file),
-            &bytes,
-            adopt,
-        )?;
+        stage_generated(transaction, root, &history.join(&entry.file), &bytes, adopt)?;
     }
 
     stage_generated(
         transaction,
         root,
-        &docs.join("history/index.json"),
+        &history.join("index.json"),
         &index_bytes,
         adopt,
     )?;

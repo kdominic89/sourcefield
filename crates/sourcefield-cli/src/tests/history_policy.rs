@@ -190,6 +190,127 @@ fn allowed_live_history_applies_reduced_retention_to_an_already_known_hash() {
     );
 }
 
+/// Retain a replayable consumer with two owned archives before simulating index loss.
+async fn archived_consumer() -> Fixture {
+    let fixture = Fixture::new();
+    let oldest = live_state("1111111111111111", 1);
+    let newest = live_state("2222222222222222", 2);
+
+    fixture.publish(&oldest, 24, true).unwrap();
+    fixture.publish(&newest, 24, true).unwrap();
+    preview(&fixture.0, false, &[]).await.unwrap();
+
+    fixture
+}
+
+/// Exercise the real generator after losing only its index, including ownership cleanup.
+async fn assert_missing_index_preserves_archives(locked: bool, no_history: bool) {
+    // Arrange
+    let fixture = archived_consumer().await;
+    let history = fixture.0.join("docs/history");
+    let index = history.join("index.json");
+    let before = actual_owned_digests(&fixture.0);
+
+    fs::remove_file(&index).unwrap();
+
+    // Act
+    let result = preview_with_policy(&fixture.0, locked, no_history, &[]).await;
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("restore the history index"), "{error}");
+    assert!(!index.exists());
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 2);
+
+    for (path, expected) in before {
+        if path != "docs/history/index.json" {
+            assert_eq!(
+                file_sha256(fixture.0.join(&path)).unwrap(),
+                expected,
+                "{path}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn offline_generation_preserves_owned_archives_when_the_index_is_missing() {
+    assert_missing_index_preserves_archives(false, false).await;
+}
+
+#[tokio::test]
+async fn locked_replay_preserves_owned_archives_when_the_index_is_missing() {
+    assert_missing_index_preserves_archives(true, false).await;
+}
+
+#[tokio::test]
+async fn disabled_history_preserves_owned_archives_when_the_index_is_missing() {
+    assert_missing_index_preserves_archives(false, true).await;
+}
+
+#[tokio::test]
+async fn live_retention_rejects_an_index_omitting_an_owned_archive_even_during_adoption() {
+    // Arrange
+    let fixture = archived_consumer().await;
+    let index_path = fixture.0.join("docs/history/index.json");
+    let mut index: HistoryIndex = read_json(&index_path).unwrap();
+
+    index.states.pop().unwrap();
+    fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
+    let before = actual_owned_digests(&fixture.0);
+    let mut transaction = Transaction::begin(&fixture.0).unwrap();
+    let state = live_state("3333333333333333", 3);
+
+    // Act
+    let result = stage_history(
+        &mut transaction,
+        &fixture.0,
+        Path::new("docs"),
+        &state,
+        1,
+        true,
+        true,
+    );
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("restore the history index"), "{error}");
+    assert_eq!(actual_owned_digests(&fixture.0), before);
+}
+
+#[test]
+fn changing_the_docs_path_cannot_silently_discard_previous_archives() {
+    // Arrange
+    let fixture = Fixture::new();
+    let state = live_state("1111111111111111", 1);
+
+    fixture.publish(&state, 24, true).unwrap();
+    let before = actual_owned_digests(&fixture.0);
+    let mut transaction = Transaction::begin(&fixture.0).unwrap();
+
+    // Act
+    let result = stage_history(
+        &mut transaction,
+        &fixture.0,
+        Path::new("site"),
+        &state,
+        24,
+        false,
+        false,
+    );
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(
+        error.contains("docs/history/1111111111111111.json"),
+        "{error}"
+    );
+    assert_eq!(actual_owned_digests(&fixture.0), before);
+}
+
 #[test]
 fn live_retention_compares_instants_across_rfc3339_offsets() {
     // Arrange
@@ -244,5 +365,22 @@ fn live_retention_rejects_an_invalid_archive_timestamp_before_deleting_anything(
 
     // Assert
     assert_eq!(result.unwrap_err().to_string(), "invalid archive timestamp");
+    assert_eq!(actual_owned_digests(&fixture.0), before);
+}
+
+#[test]
+fn live_retention_reuses_lowercase_archive_identity() {
+    let fixture = Fixture::new();
+    let original = live_state("abcdef0123456789", 1);
+    let current = live_state("ABCDEF0123456789", 2);
+    fixture.publish(&original, 24, true).unwrap();
+    let before = actual_owned_digests(&fixture.0);
+
+    let result = fixture.publish(&current, 24, true);
+
+    assert!(
+        result.is_ok(),
+        "case-only hash change must reuse the archive"
+    );
     assert_eq!(actual_owned_digests(&fixture.0), before);
 }

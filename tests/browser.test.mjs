@@ -1061,6 +1061,34 @@ for (const [offset, expected] of [[0, 'near'], [13, 'near'], [14, undefined]]) {
     });
 }
 
+for (const layout of [undefined, 'legacy', 'compact', 'detailed']) {
+    test(`publication layout accepts ${layout ?? 'legacy missing'}`, async () => {
+        const harness = await browserHarness();
+        harness.context.layout = layout;
+
+        const state = harness.evaluate(`validateState({
+            schema_version:3, semantic_hash:'0123456789abcdef',mode:'preview',stats:{},
+            profile:{variant:'personal'},canvas:{width:1800,height:1680},edges:[],
+            presentation:{publication_layout:layout},
+            nodes:[{id:'domain:personal',kind:'domain',label:'Personal',x:10,y:10,radius:55,
+                icon:'builtin:sourcefield'}]
+        })`);
+
+        assert.equal(state.nodes[0].radius, 55);
+    });
+}
+
+for (const layout of [null, '', 'expanded', true, 1, {}]) {
+    test(`publication layout rejects ${JSON.stringify(layout)}`, async () => {
+        const harness = await browserHarness();
+        harness.context.layout = layout;
+
+        assert.throws(() => harness.evaluate(`validatePresentation({
+            profile:{variant:'personal'},presentation:{publication_layout:layout}
+        })`), /Invalid snapshot presentation/);
+    });
+}
+
 test('canvas node radius is consumed while legacy nodes retain their kind default', async () => {
     const harness = await browserHarness();
 

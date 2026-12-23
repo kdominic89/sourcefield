@@ -303,6 +303,9 @@ pub struct ComponentConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicationConfig {
+    /// Optional projection metadata and unlinked future packages, only for publications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_info: Option<Box<crate::PublicationFamily>>,
     /// Explicit compact labels for package IDs whose names do not share a uniform prefix.
     #[serde(default)]
     pub label_overrides: std::collections::BTreeMap<String, String>,
@@ -726,6 +729,9 @@ pub enum NodeKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
+    /// Optional projection metadata and unlinked future packages, only for publications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_info: Option<Box<crate::PublicationFamily>>,
     /// Optional resolved repository caption, supported only on ownership-domain nodes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_caption: Option<String>,
@@ -821,10 +827,33 @@ pub struct Edge {
     pub show_in_readme: bool,
 }
 
+/// Layout for package families and their published and planned members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PublicationLayout {
+    /// Original package list with explicit coordinates.
+    #[default]
+    Legacy,
+    /// One summary with provider badges per family.
+    Compact,
+    /// Full member lists with independent column heights.
+    Detailed,
+}
+
+impl PublicationLayout {
+    /// Keep pre-orbital configuration and state hashes byte-compatible.
+    pub fn is_legacy(&self) -> bool {
+        matches!(self, Self::Legacy)
+    }
+}
+
 /// Approved supplementary profile text in its authored display order.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresentationConfig {
+    /// Publication projection. Omission preserves the original positioned package list.
+    #[serde(default, skip_serializing_if = "PublicationLayout::is_legacy")]
+    pub publication_layout: PublicationLayout,
     /// Optional absolute Bezier handles keyed by the target domain or project node ID.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub curves: std::collections::BTreeMap<String, crate::ConnectionControls>,

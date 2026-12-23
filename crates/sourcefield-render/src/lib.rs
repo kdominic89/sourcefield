@@ -8,6 +8,7 @@ mod geometry;
 mod icons;
 mod ornaments;
 mod presentation;
+mod publications;
 
 use presentation::{Footer, OwnershipCurve, Presentation};
 
@@ -97,6 +98,7 @@ pub struct PreparedPresentation<'a> {
     state: &'a ProfileState,
     nodes: BTreeMap<&'a str, &'a Node>,
     packages: PackageIndex<'a>,
+    families: Vec<publications::Family<'a>>,
     domains: Vec<&'a Node>,
     ownership: Vec<&'a sourcefield_core::Edge>,
     ports: BTreeMap<(&'a str, &'a str), f64>,
@@ -136,6 +138,7 @@ impl<'a> PreparedPresentation<'a> {
             ports: departure_ports(state, &domains, &nodes),
             headings: presentation::headings(state, &domains),
             domains,
+            families: publications::inventory(state, &nodes),
             nodes,
             packages: PackageIndex::new(&state.packages),
             policy: Presentation::new(state),
@@ -193,7 +196,12 @@ fn render_prepared(prepared: &PreparedPresentation<'_>, theme: Theme, motion: bo
     output.push_str("</g>");
     field(&mut output, prepared, palette, motion);
     let _ = write!(output, r#"<g transform="scale({scale} {scale})">"#);
-    publications(&mut output, prepared, palette);
+    if state.presentation.publication_layout.is_legacy() {
+        publications(&mut output, prepared, palette);
+    } else {
+        publications::render(&mut output, prepared, palette, motion);
+    }
+
     let footer_offset = policy.footer_offset;
     let _ = write!(output, r#"<g transform="translate(0 {footer_offset})">"#);
     match policy.footer {

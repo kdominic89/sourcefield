@@ -78,7 +78,12 @@ fn validate_configuration(
         .domains
         .iter()
         .filter_map(|domain| domain.icon.as_deref());
-    let icons = selected.chain(hubs);
+    let families = config
+        .publications
+        .iter()
+        .filter_map(|item| item.family_info.as_deref())
+        .flat_map(crate::PublicationFamily::icon_references);
+    let icons = selected.chain(hubs).chain(families);
 
     for icon in icons.clone() {
         if matches!(references, ValidationPhase::Authored)
@@ -92,9 +97,23 @@ fn validate_configuration(
         }
     }
 
+    // Compact cards draw the matching project a second time. Count that expansion
+    // even if the current projection only emits the detailed package list.
+    let cards = config.projects.iter().filter_map(|project| {
+        let icon = project.icon.as_deref()?;
+        (!config.presentation.publication_layout.is_legacy()
+            && config
+                .publications
+                .iter()
+                .any(|group| group.id == project.id))
+        .then_some(icon)
+    });
+
     crate::validate_icon_usage(
         &config.icons,
-        icons.filter(|icon| crate::resolve_icon(&config.icons, icon).is_some()),
+        icons
+            .chain(cards)
+            .filter(|icon| crate::resolve_icon(&config.icons, icon).is_some()),
     )?;
     crate::xml_text::validate(config)?;
 
@@ -113,7 +132,14 @@ fn validate_configuration(
             config
                 .publications
                 .iter()
-                .map(|group| 1 + group.packages.len())
+                .map(|group| {
+                    let plans = group
+                        .family_info
+                        .as_ref()
+                        .map_or(0, |info| info.planned.len());
+
+                    1 + group.packages.len() + plans
+                })
                 .sum::<usize>(),
         )
         .saturating_add(config.interests.len());
@@ -450,6 +476,21 @@ fn validate_configuration(
                 anchor(value, config)?;
             }
         }
+
+        if let Some(family) = &publication.family_info {
+            for plan in &family.planned {
+                insert(&mut packages, &plan.id.to_ascii_lowercase())?;
+                if crate::publication_owner(config, publication).is_none()
+                    || !crate::package_matches(publication, &plan.id)
+                {
+                    return Err(ValidationError::InvalidValue(
+                        "planned packages require a NuGet owner and matching discovery root".into(),
+                    ));
+                }
+            }
+
+            family.validate(publication.packages.iter().map(|item| item.id.as_str()))?;
+        }
     }
 
     let interests = config
@@ -528,7 +569,28 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
 
     crate::validate_icon_usage(
         &state.icons,
-        state.nodes.iter().filter_map(|node| node.icon.as_deref()),
+        state
+            .nodes
+            .iter()
+            .filter_map(|node| node.icon.as_deref())
+            .chain(
+                state
+                    .nodes
+                    .iter()
+                    .filter_map(|node| node.family_info.as_deref())
+                    .flat_map(crate::PublicationFamily::icon_references),
+            )
+            .chain(state.nodes.iter().filter_map(|node| {
+                let icon = node.icon.as_deref()?;
+                let project = node.id.strip_prefix("project:")?;
+
+                (!state.presentation.publication_layout.is_legacy()
+                    && state
+                        .nodes
+                        .iter()
+                        .any(|group| group.id.strip_prefix("publication:") == Some(project)))
+                .then_some(icon)
+            })),
     )?;
     crate::xml_text::validate(state)?;
 
@@ -611,6 +673,8 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
             return Err(ValidationError::InvalidValue("edge weight".into()));
         }
     }
+
+    crate::families::validate_families(state)?;
 
     for package in &state.packages {
         if let Some(url) = &package.url {

@@ -72,6 +72,8 @@ pub fn prepare_profile(
     crate::validate_config(config)?;
     let snapshot = normalized_snapshot(crate::scope_snapshot(config, snapshot));
     let mut config = normalized_config(crate::expanded_config(config, &snapshot));
+    crate::layout_publications(&mut config)?;
+
     let footer = crate::personal_footer_layout(
         &config.presentation,
         &config.interests,
@@ -103,6 +105,7 @@ pub fn build_prepared_state(
 
     for domain in &config.domains {
         nodes.push(Node {
+            family_info: None,
             repository_caption: crate::repository_captions::resolve(config, domain, snapshot),
             icon: domain.icon.clone(),
             display_stack: Vec::new(),
@@ -140,6 +143,7 @@ pub fn build_prepared_state(
         let (title, prefix, _) = crate::orbital::project_title(config, project);
 
         nodes.push(Node {
+            family_info: None,
             repository_caption: None,
             icon: project.icon.clone(),
             display_stack: project.display_stack.clone(),
@@ -181,6 +185,7 @@ pub fn build_prepared_state(
             let orbit = project.weight * 20.0 + 78.0;
             let component_id = format!("component:{}:{}", project.id, component.id);
             nodes.push(Node {
+                family_info: None,
                 repository_caption: None,
                 icon: None,
                 display_stack: Vec::new(),
@@ -264,10 +269,24 @@ pub fn build_prepared_state(
     }
 
     let package_map = crate::PackageIndex::new(&snapshot.packages);
+    let scale = config.render.width as f32 / 1800.0;
+
+    // Clamping uses canvas units. Reusing the legacy radius here shifts the leftmost
+    // detailed family off its package centerline on the smallest supported canvas.
+    let (family_radius, member_radius) = match config.presentation.publication_layout {
+        crate::PublicationLayout::Legacy => (76.0, 15.0),
+        crate::PublicationLayout::Compact => (crate::COMPACT_FAMILY_RADIUS * scale, 15.0),
+        crate::PublicationLayout::Detailed => {
+            let radius = crate::DETAILED_PACKAGE_RADIUS * scale;
+
+            (radius, radius)
+        }
+    };
 
     for publication in &config.publications {
         let publication_id = format!("publication:{}", publication.id);
         nodes.push(Node {
+            family_info: publication.family_info.clone(),
             repository_caption: None,
             icon: None,
             display_stack: Vec::new(),
@@ -279,7 +298,7 @@ pub fn build_prepared_state(
             domain: Some(publication.domain.clone()),
             x: publication.anchor[0],
             y: publication.anchor[1],
-            radius: 76.0,
+            radius: family_radius,
             weight: 1.0,
             summary: publication.summary.clone(),
             details: publication
@@ -288,11 +307,7 @@ pub fn build_prepared_state(
                 .map(|package| package.id.clone())
                 .collect(),
             tags: vec![publication.registry.clone()],
-            url: config
-                .projects
-                .iter()
-                .find(|project| project.id == publication.id)
-                .and_then(|project| project.repository.as_ref())
+            url: crate::registry::publication_repository(config, publication)
                 .map(|repository| format!("https://github.com/{repository}")),
             visibility: Some(crate::Visibility::Public),
             show_in_readme: publication.show_in_readme,
@@ -321,6 +336,7 @@ pub fn build_prepared_state(
             }
 
             nodes.push(Node {
+                family_info: None,
                 repository_caption: None,
                 icon: None,
                 display_stack: Vec::new(),
@@ -332,7 +348,7 @@ pub fn build_prepared_state(
                 domain: Some(publication.domain.clone()),
                 x: crate::package_anchor(publication.anchor, package, index)[0],
                 y: crate::package_anchor(publication.anchor, package, index)[1],
-                radius: 15.0,
+                radius: member_radius,
                 weight: 0.45,
                 summary: package.summary.clone(),
                 details,
@@ -369,6 +385,7 @@ pub fn build_prepared_state(
 
         let technology_id = format!("technology:{}", technology.id);
         nodes.push(Node {
+            family_info: None,
             repository_caption: None,
             icon: None,
             display_stack: Vec::new(),
@@ -425,6 +442,7 @@ pub fn build_prepared_state(
 
     for (index, interest) in config.interests.iter().enumerate() {
         nodes.push(Node {
+            family_info: None,
             repository_caption: None,
             icon: None,
             display_stack: Vec::new(),
@@ -617,6 +635,7 @@ fn add_discovered_repositories(
         let anchor = ownership.anchor;
         let node_id = format!("repository:{}", repository.full_name);
         nodes.push(Node {
+            family_info: None,
             repository_caption: None,
             icon: None,
             display_stack: Vec::new(),
@@ -802,7 +821,12 @@ fn normalized_config(mut value: Config) -> Config {
     value.domains.sort_by(|a, b| a.id.cmp(&b.id));
     value.projects.sort_by(|a, b| a.id.cmp(&b.id));
     value.technologies.sort_by(|a, b| a.id.cmp(&b.id));
-    value.publications.sort_by(|a, b| a.id.cmp(&b.id));
+    // Adaptive columns use declaration order as part of the presentation contract.
+    let positioned = value.presentation.publication_layout.is_legacy();
+    if positioned {
+        value.publications.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+
     value.collection.github_organizations.sort();
     for project in &mut value.projects {
         project.components.sort_by(|a, b| a.id.cmp(&b.id));
@@ -822,7 +846,9 @@ fn normalized_config(mut value: Config) -> Config {
 
     for publication in &mut value.publications {
         publication.technologies.sort();
-        publication.packages.sort_by(|a, b| a.id.cmp(&b.id));
+        if positioned {
+            publication.packages.sort_by(|a, b| a.id.cmp(&b.id));
+        }
     }
 
     value

@@ -221,6 +221,180 @@ class StateSchemaTests(unittest.TestCase):
             self.assertEqual(result["stats"]["package_count"], 1)
             self.assertEqual(result["packages"], [])
 
+    def family_state(self, root: Path) -> tuple[dict, dict]:
+        """One independently authored plan with no publication in either rendering surface."""
+        config = self.write_state(root, 3)
+        info = {"planned": [{"id": "Example.Lib.Sql", "label": "SQL", "summary": "Database provider"}]}
+        config["publications"] = [{
+            "id": "lib", "owner": "example", "discovery_prefixes": ["Example.Lib"], "family_info": info,
+        }]
+        state = json.loads((root / "assets/profile-state.json").read_text())
+        state["nodes"].append({
+            "id": "publication:lib", "kind": "publication", "x": 200, "y": 200, "radius": 16,
+            "family_info": info.copy(),
+        })
+
+        return config, state
+
+    def write_copies(self, root: Path, state: dict) -> None:
+        """Keep the two public copies byte-identical while mutating a single invariant."""
+        for name in ("assets", "docs"):
+            (root / name / "profile-state.json").write_text(json.dumps(state))
+
+    def test_plan_is_not_a_published_package(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            self.write_copies(root, state)
+
+            # Act
+            result = validator.validate_state(root, config)
+
+            # Assert
+            self.assertEqual(result["stats"]["package_count"], 0)
+
+    def test_unobserved_plan_cannot_disappear(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            state["nodes"][-1]["family_info"].clear()
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "family inventory"):
+                validator.validate_state(root, config)
+
+    def test_unapproved_plan_cannot_be_added(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            state["nodes"][-1]["family_info"]["planned"] = [{"id": "Other.Preview"}]
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "family inventory"):
+                validator.validate_state(root, config)
+
+    def promote_plan(self, state: dict) -> None:
+        """A lower-case registry observation must resolve to the original authored spelling."""
+        state["mode"] = "live"
+        state["nodes"][-1]["family_info"].clear()
+        state["nodes"].append({
+            "id": "package:Example.Lib.Sql", "kind": "package", "x": 200, "y": 250, "radius": 16,
+        })
+        state["packages"] = [{"id": "example.lib.sql", "owner": "EXAMPLE", "version": "1.0.0"}]
+        state["stats"]["package_count"] = 1
+
+    def test_verified_adaptation_matches_canonical_spelling(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            self.promote_plan(state)
+            self.write_copies(root, state)
+
+            # Act
+            result = validator.validate_state(root, config)
+
+            # Assert
+            self.assertEqual(result["stats"]["package_count"], 1)
+
+    def test_preview_observation_cannot_promote_plan(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            self.promote_plan(state)
+            state["mode"] = "preview"
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "unverified planned package"):
+                validator.validate_state(root, config)
+
+    def test_unavailable_source_cannot_promote_plan(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            self.promote_plan(state)
+            state["sources"] = [{"source": "nuget:Example.Lib.Sql", "status": "missing"}]
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "unverified planned package"):
+                validator.validate_state(root, config)
+
+    def test_state_cannot_switch_package_layout(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            config["presentation"] = {"publication_layout": "detailed"}
+            state["presentation"] = {"publication_layout": "compact"}
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "publication layout"):
+                validator.validate_state(root, config)
+
+    def test_measured_compact_canvas_can_shrink(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            state["presentation"] = config["presentation"] = {"publication_layout": "compact"}
+            state["canvas"]["height"] = 1400
+            self.write_copies(root, state)
+
+            # Act
+            result = validator.validate_state(root, config)
+
+            # Assert
+            self.assertEqual(result["canvas"]["height"], 1400)
+
+    def test_legacy_canvas_cannot_shrink(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            state["canvas"]["height"] = 1400
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "canvas differs"):
+                validator.validate_state(root, config)
+
+    def test_configured_hub_radius_cannot_change(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            config["domains"] = [{"id": "sample"}]
+            config["layout"] = {"radii": {"domain:sample": 98}}
+            state["nodes"].append({"kind": "domain", "id": "domain:sample", "x": 400, "y": 400, "radius": 61})
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "hub radius"):
+                validator.validate_state(root, config)
+
+    def test_state_cannot_omit_approved_hub_artwork(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            config["domains"] = [{"id": "sample", "icon": "orbital"}]
+            state["nodes"].append({"kind": "domain", "id": "domain:sample", "x": 400, "y": 400, "radius": 98})
+            self.write_copies(root, state)
+
+            # Act / Assert
+            with self.assertRaisesRegex(AssertionError, "icon selection"):
+                validator.validate_state(root, config)
+
     def test_legacy_schema_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

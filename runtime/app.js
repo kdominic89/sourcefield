@@ -1529,6 +1529,8 @@ function validatePresentation(state) {
 
     if (text.some(value => value != null && !isText(value)) ||
         (handle != null && (!isText(handle) || !handle.isWellFormed())) ||
+        (presentation?.publication_layout !== undefined &&
+            !['legacy', 'compact', 'detailed'].includes(presentation.publication_layout)) ||
         !optionalList(presentation?.main_stack, isText) ||
         !optionalList(presentation?.supporting_stack, isText) ||
         !optionalList(presentation?.platforms, isText) ||

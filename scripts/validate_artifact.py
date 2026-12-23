@@ -170,7 +170,7 @@ def approved_discovered_package(package: dict[str, Any], config: dict[str, Any])
     """Bind a discovered ID to its own publication family's verified registry owner."""
     observed_owner = (package.get("owner") or "").casefold()
     package_id = package.get("id", "").casefold()
-    if not observed_owner or not package.get("version"):
+    if not observed_owner or not (package.get("version") or "").strip():
         return False
 
     for group in config.get("publications", []):
@@ -183,6 +183,64 @@ def approved_discovered_package(package: dict[str, Any], config: dict[str, Any])
             return True
 
     return False
+
+
+def validate_package_inventory(config: dict[str, Any], state: dict[str, Any]) -> None:
+    """Reconcile the authored plans, observed promotions, and published nodes independently."""
+    groups = config.get("publications", [])
+    published = {p["id"].casefold(): p["id"] for group in groups for p in group.get("packages", [])}
+    plans = {
+        p["id"].casefold(): p["id"]
+        for group in groups for p in group.get("family_info", {}).get("planned", [])
+    }
+    unavailable = {
+        item["source"].casefold() for item in state.get("sources", [])
+        if item["status"] in {"preview", "missing"}
+    }
+
+    observed = set()
+    for package in state.get("packages", []):
+        key = package["id"].casefold()
+        if key in observed:
+            fail("state package identities must be unique")
+
+        observed.add(key)
+        if key in published:
+            continue
+
+        if not approved_discovered_package(package, config):
+            fail("state package list differs from the approved package set")
+
+        if key in plans and (state.get("mode") not in {"live", "partial", "fallback"}
+                             or f"nuget:{key}" in unavailable):
+            fail("unverified planned package entered the public inventory")
+
+        # NuGet identifiers are case insensitive. Preserve authored spelling in graph links.
+        published[key] = plans.get(key, package["id"])
+
+    families = {}
+    for group in groups:
+        if "family_info" not in group:
+            continue
+
+        info = group["family_info"].copy()
+        remaining = [entry for entry in info.pop("planned", []) if entry["id"].casefold() not in published]
+        if remaining:
+            info["planned"] = remaining
+
+        families[f"publication:{group['id']}"] = info
+
+    actual = {node["id"]: node["family_info"] for node in state["nodes"] if "family_info" in node}
+    if families != actual:
+        fail("state family inventory differs from approved plans and promotions")
+
+    # Observations may be absent in offline captures. Authored package nodes still exist.
+    package_nodes = {node["id"] for node in state["nodes"] if node.get("kind") == "package"}
+    if package_nodes != {f"package:{name}" for name in published.values()}:
+        fail("state package list/package nodes differ from the approved package set")
+
+    if state.get("stats", {}).get("package_count") != len(published):
+        fail("state package_count is incorrect")
 
 
 def validate_state(root: Path, config: dict[str, Any], assets: Path | None = None,
@@ -202,7 +260,13 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
         fail("semantic_hash must be 16 uppercase hexadecimal characters")
 
     canvas = state.get("canvas", {})
-    if canvas.get("width") != config["render"]["width"] or canvas.get("height", 0) < config["render"]["height"]:
+    layout = config.get("presentation", {}).get("publication_layout", "legacy")
+    if layout not in {"legacy", "compact", "detailed"}:
+        fail("unknown publication layout")
+
+    # Measured family views replace the original canvas height once member counts are known.
+    minimum = config["render"]["height"] if layout == "legacy" else 640
+    if canvas.get("width") != config["render"]["width"] or canvas.get("height", 0) < minimum:
         fail("state canvas differs from configuration")
 
     if state.get("profile", {}).get("username") != config["profile"]["username"]:
@@ -245,32 +309,16 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
 
     authored = config.get("presentation", {})
     presentation = state.get("presentation", {})
+    if presentation.get("publication_layout", "legacy") != layout:
+        fail("state publication layout differs from configuration")
+
     if presentation.get("curves", {}) != authored.get("curves", {}):
         fail("state curve controls differ from configuration")
 
     if state.get("icons", {}) != config.get("icons", {}):
         fail("state icon catalog differs from configuration")
 
-    expected_packages = {
-        p["id"] for publication in config.get("publications", []) for p in publication.get("packages", [])
-    }
-
-    for package in state.get("packages", []):
-        if approved_discovered_package(package, config):
-            expected_packages.add(package["id"])
-
-    state_packages = {item.get("id") for item in state.get("packages", [])}
-    package_nodes = {node["id"].removeprefix("package:") for node in nodes if node.get("kind") == "package"}
-
-    if len(state_packages) != len(state.get("packages", [])):
-        fail("state package identities must be unique")
-
-    # Observations may be absent in offline captures; authored package nodes still exist.
-    if not state_packages.issubset(expected_packages) or package_nodes != expected_packages:
-        fail("state package list/package nodes differ from the approved package set")
-
-    if state.get("stats", {}).get("package_count") != len(expected_packages):
-        fail("state package_count is incorrect")
+    validate_package_inventory(config, state)
 
     by_id = {node["id"]: node for node in nodes}
     radii = config.get("layout", {}).get("radii", {})
@@ -391,7 +439,7 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
     state = load_json(assets / "profile-state.json")
     namespace = "{http://www.w3.org/2000/svg}"
     presentation = state.get("presentation", {})
-    orbital = (presentation.get("curves")
+    orbital = (presentation.get("curves") or presentation.get("publication_layout", "legacy") != "legacy"
                or any(icon.get("layers") for icon in state.get("icons", {}).values()))
 
     for name in SVG_FILES:

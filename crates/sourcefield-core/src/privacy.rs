@@ -83,6 +83,8 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
             selected && owner_matches
         })
     });
+    crate::registry::retain_confirmed_plans(config, &mut scoped);
+
     // A failed authored package has no observation payload; retain its approved source key
     // so removing unavailable data cannot also remove the explanation for its absence.
     let package_sources = scoped

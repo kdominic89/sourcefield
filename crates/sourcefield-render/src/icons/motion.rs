@@ -2,17 +2,36 @@
 
 use std::collections::BTreeSet;
 
-use sourcefield_core::LayerMotion;
+use sourcefield_core::{LayerMotion, PublicationLayout};
 
 use super::*;
 
 /// A shared catalog can include hidden definitions. Only active references affect CSS.
 fn selected(state: &ProfileState) -> impl Iterator<Item = &IconDefinition> {
+    let layout = state.presentation.publication_layout;
+
     state
         .nodes
         .iter()
         .filter(|node| node.show_in_readme)
-        .filter_map(|node| node.icon.as_deref())
+        .flat_map(move |node| {
+            let family = node.family_info.as_deref();
+            let badges = family
+                .filter(|_| layout == PublicationLayout::Compact)
+                .into_iter()
+                .flat_map(|info| &info.badges)
+                .filter_map(|badge| badge.icon.as_deref());
+            let members = family
+                .filter(|_| layout == PublicationLayout::Detailed)
+                .into_iter()
+                .flat_map(|info| info.package_icons.values().map(String::as_str));
+
+            node.icon
+                .as_deref()
+                .into_iter()
+                .chain(badges)
+                .chain(members)
+        })
         .filter_map(|id| resolve_icon(&state.icons, id))
 }
 

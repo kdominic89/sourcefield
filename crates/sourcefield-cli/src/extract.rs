@@ -462,11 +462,22 @@ fn split_with_lookup(
         let mut publication: sourcefield_core::OrganizationPublication =
             serde_json::from_value(value)?;
         publication.id = local_id(scope, &publication.id).to_string();
-        // Inline package positions use normalized ID order; canonical manifests
-        // assign implicit anchors in declaration order during composition.
-        publication
-            .packages
-            .sort_by(|left, right| left.id.cmp(&right.id));
+
+        if let Some(family) = &mut publication.family_info {
+            for icon in family.icon_references_mut() {
+                if let Some(local) = icon_references.get(icon) {
+                    *icon = local.clone();
+                }
+            }
+        }
+
+        // Only the legacy layout derives implicit coordinates from normalized package IDs.
+        if config.presentation.publication_layout.is_legacy() {
+            publication
+                .packages
+                .sort_by(|left, right| left.id.cmp(&right.id));
+        }
+
         local_references(scope, &mut publication.technologies);
         publications.push(publication);
     }
@@ -584,6 +595,14 @@ fn extract_icons(
                 .filter(|item| item.id == scope)
                 .filter_map(|domain| domain.icon.as_deref()),
         )
+        .chain(
+            config
+                .publications
+                .iter()
+                .filter(|item| item.domain == scope)
+                .filter_map(|item| item.family_info.as_deref())
+                .flat_map(sourcefield_core::PublicationFamily::icon_references),
+        )
         .filter(|key| !key.starts_with("builtin:"))
         .collect::<BTreeSet<_>>();
 
@@ -639,6 +658,14 @@ fn extract_icons(
                     .iter_mut()
                     .filter(|item| item.id != scope)
                     .filter_map(|item| item.icon.as_mut()),
+            )
+            .chain(
+                consumer
+                    .publications
+                    .iter_mut()
+                    .filter(|item| item.domain != scope)
+                    .filter_map(|item| item.family_info.as_deref_mut())
+                    .flat_map(sourcefield_core::PublicationFamily::icon_references_mut),
             );
         let mut shared = remaining.filter(|icon| icon.as_str() == key).peekable();
 
@@ -1150,6 +1177,45 @@ mod tests {
             "elements": [{"geometry": {"shape": "circle", "center": [0, 0], "radius": 4}}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn extraction_preserves_icons_used_only_by_publication_families() {
+        // Arrange
+        let mut config = config();
+        config.icons.insert("provider".into(), icon());
+        let group = &mut config.publications[0];
+        let id = group.packages[0].id.clone();
+
+        group.family_info = Some(Box::new(sourcefield_core::PublicationFamily {
+            package_icons: BTreeMap::from([(id.clone(), "provider".into())]),
+            badges: vec![sourcefield_core::FamilyBadge {
+                label: "Provider".into(),
+                package: Some(id),
+                icon: Some("provider".into()),
+            }],
+            ..Default::default()
+        }));
+
+        let (manifest, consumer) = split(&config, "sample-labs").unwrap();
+
+        // Act
+        let (resolved, _) = compose_organizations(
+            &consumer,
+            std::slice::from_ref(&manifest),
+            &Default::default(),
+        )
+        .unwrap();
+
+        // Assert
+        let metadata = resolved.publications[0].family_info.as_ref().unwrap();
+
+        assert!(!consumer.icons.contains_key("provider"));
+        assert_eq!(manifest.icons.get("provider"), config.icons.get("provider"));
+        assert_eq!(
+            metadata.icon_references().collect::<Vec<_>>(),
+            ["sample-labs/provider", "sample-labs/provider"]
+        );
     }
 
     #[test]

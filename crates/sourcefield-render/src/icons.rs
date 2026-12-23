@@ -24,7 +24,6 @@ pub(super) fn accent<'a>(node: &Node, icon: &'a IconDefinition, palette: Palette
     )
 }
 
-/// Resolve both shape and gradient colors with the same explicit theme.
 /// Resolve the same validated theme pair for icon paints and publication labels.
 pub(super) fn themed(color: &IconColor, theme: Theme) -> &str {
     match theme {

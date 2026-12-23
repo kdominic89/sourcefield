@@ -4,10 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::surface_labels::Footprint;
 use crate::{
     ComponentConfig, Config, DomainConfig, PackageConfig, ProjectConfig, PublicationConfig,
     TechnologyConfig, ValidationError, Visibility, validate_config,
 };
+
+// Shared by the automatic grid and the final checks for retained or explicit placements.
+const PROJECT_GAP: f32 = 32.0;
+const DOMAIN_GAP: f32 = 24.0;
 
 /// Supported authored configuration and organization manifest version.
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
@@ -230,6 +235,18 @@ pub fn compose_organizations(
         .chain(config.domains.iter().map(|item| item.anchor[1] + 150.0))
         .fold(280.0_f32, f32::max);
 
+    let mut occupied_bottom = config
+        .projects
+        .iter()
+        .map(|project| Footprint::project(&config, project).bottom())
+        .chain(
+            config
+                .domains
+                .iter()
+                .map(|domain| Footprint::hub(&config, domain).bottom()),
+        )
+        .fold(0.0_f32, f32::max);
+
     for organization in organizations {
         if organization.schema_version != CONFIG_SCHEMA_VERSION {
             return Err(ValidationError::UnsupportedVersion);
@@ -265,8 +282,16 @@ pub fn compose_organizations(
             return Err(ValidationError::DuplicateId(organization.id.clone()));
         }
 
-        let start_y = field_bottom + 120.0;
         let domain_key = format!("domain:{}", organization.id);
+        let radius = base
+            .layout
+            .radii
+            .get(&domain_key)
+            .copied()
+            .unwrap_or(crate::DOMAIN_RADIUS);
+        // Keep the original grid for normal hubs. Enlarge the separation only where
+        // a larger disk or title in the preceding domain would occupy the next region.
+        let start_y = (field_bottom + 120.0).max(occupied_bottom + DOMAIN_GAP + radius);
         let shift = if base.layout.overrides.contains_key(&domain_key) {
             0.0
         } else {
@@ -381,50 +406,14 @@ pub fn compose_organizations(
             }
         }
 
-        let mut projects = organization.projects.iter().collect::<Vec<_>>();
-        projects.sort_by(|left, right| left.id.cmp(&right.id));
-        let mut occupied = vec![(domain_anchor, 95.0)];
-
-        // Reserve all established positions before finding slots: insertion order must not
-        // allow a new project to steal the position of an existing project later in the list.
-        for project in &projects {
-            let key = format!("project:{}/{}", organization.id, project.id);
-
-            if let Some(anchor) = base
-                .layout
-                .overrides
-                .get(&key)
-                .or_else(|| previous.get(&key))
-            {
-                occupied.push((*anchor, 95.0));
-            }
-        }
-
-        for project in projects {
-            validate_local_id(&project.id)?;
-            let id = scoped(&organization.id, &project.id);
-            let key = format!("project:{id}");
-            let anchor = match base
-                .layout
-                .overrides
-                .get(&key)
-                .or_else(|| previous.get(&key))
-            {
-                Some(anchor) => *anchor,
-                None => free_slot(config.render.width, start_y + 210.0, &occupied)?,
-            };
-
-            occupied.push((anchor, 95.0));
-            field_bottom = field_bottom
-                .max(anchor[1] + 160.0)
-                .max(domain_anchor[1] + 160.0);
-            assignments.insert(key, anchor);
-        }
+        let first = config.projects.len();
 
         // Slot allocation stays independent of authored order; presentation retains that order.
         for project in &organization.projects {
+            validate_local_id(&project.id)?;
             let id = scoped(&organization.id, &project.id);
-            let anchor = assignments[&format!("project:{id}")];
+            let key = format!("project:{id}");
+            let anchor = placement(&key, [0.0; 2], base, &previous);
             let map_ids = |ids: &[String]| {
                 ids.iter()
                     .map(|id| technology_reference(base, &organization.id, id))
@@ -454,8 +443,8 @@ pub fn compose_organizations(
                 status: project.status.clone(),
                 visual: project.visual.clone(),
                 anchor,
-                weight: 0.5,
-                radius: None,
+                weight: base.layout.weights.get(&key).copied().unwrap_or(0.5),
+                radius: base.layout.radii.get(&key).copied(),
                 summary: project.summary.clone(),
                 repository: project.repository.clone(),
                 implemented_with: map_ids(&project.implemented_with),
@@ -467,6 +456,43 @@ pub fn compose_organizations(
                 display_stack: project.display_stack.clone(),
                 label_prefix: project.label_prefix.clone(),
             });
+        }
+
+        let domain = config.domains.last().expect("composed domain");
+        let mut occupied = Vec::with_capacity(organization.projects.len() + 1);
+        let mut pending = Vec::new();
+
+        occupied.push(Footprint::hub(&config, domain));
+
+        // Reserve established slots first, including projects ordered after new arrivals.
+        for project in &config.projects[first..] {
+            let key = format!("project:{}", project.id);
+            let shape = Footprint::project(&config, project);
+
+            if base.layout.overrides.contains_key(&key) || previous.contains_key(&key) {
+                occupied.push(shape);
+            } else {
+                pending.push((key, shape));
+            }
+        }
+
+        pending.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+
+        for (key, shape) in pending {
+            let anchor = free_slot(config.render.width, start_y + 210.0, shape, &occupied)?;
+
+            occupied.push(shape.at(anchor));
+            assignments.insert(key, anchor);
+        }
+
+        for shape in occupied {
+            occupied_bottom = occupied_bottom.max(shape.bottom());
+        }
+
+        for project in &mut config.projects[first..] {
+            let key = format!("project:{}", project.id);
+            project.anchor = *assignments.entry(key).or_insert(project.anchor);
+            field_bottom = field_bottom.max(project.anchor[1] + 160.0);
         }
     }
 
@@ -482,7 +508,7 @@ pub fn compose_organizations(
         }
     }
 
-    let mut group_y = field_bottom + 160.0;
+    let mut group_y = field_bottom.max(occupied_bottom) + 160.0;
     let mut column = 0;
     let mut row_height = 0.0_f32;
 
@@ -584,7 +610,7 @@ pub fn compose_organizations(
                 .iter()
                 .filter_map(|package| package.anchor.map(|anchor| anchor[1] + package_padding))
         }))
-        .fold(config.render.height as f32, f32::max);
+        .fold((config.render.height as f32).max(occupied_bottom), f32::max);
 
     if !bottom.is_finite() || bottom > 100_000.0 {
         return Err(ValidationError::InvalidValue(
@@ -602,7 +628,8 @@ pub fn compose_organizations(
 fn free_slot(
     width: u32,
     top: f32,
-    occupied: &[([f32; 2], f32)],
+    shape: Footprint<'_>,
+    occupied: &[Footprint<'_>],
 ) -> Result<[f32; 2], ValidationError> {
     for row in 0..400 {
         for column in 0..3 {
@@ -611,9 +638,13 @@ fn free_slot(
                 top + row as f32 * 240.0,
             ];
 
-            if occupied.iter().all(|(other, radius)| {
-                (other[0] - anchor[0]).hypot(other[1] - anchor[1]) >= radius + 95.0
-            }) {
+            let candidate = shape.at(anchor);
+
+            if candidate.fits_width(width as f32)
+                && occupied
+                    .iter()
+                    .all(|other| candidate.clears(other, PROJECT_GAP))
+            {
                 return Ok(anchor);
             }
         }
@@ -688,10 +719,16 @@ fn apply_overrides(
         }
     }
 
-    if !radius_ids.is_empty() || !weight_ids.is_empty() {
-        return Err(ValidationError::InvalidValue(
-            "project radius or weight override references absent item".into(),
-        ));
+    if let Some(key) = radius_ids.first() {
+        return Err(ValidationError::InvalidValue(format!(
+            "domain or project radius override references absent item: {key}"
+        )));
+    }
+
+    if let Some(key) = weight_ids.first() {
+        return Err(ValidationError::InvalidValue(format!(
+            "project weight override references absent item: {key}"
+        )));
     }
 
     let mut remaining = config
@@ -784,7 +821,7 @@ fn validate_project_collisions(
 
             for other in &projects[index + 1..] {
                 if (project.anchor[0] - other.anchor[0]).hypot(project.anchor[1] - other.anchor[1])
-                    < radius + crate::project_radius(other) + 32.0
+                    < radius + crate::project_radius(other) + PROJECT_GAP
                 {
                     return Err(ValidationError::InvalidValue(format!(
                         "project collision: {} and {}",
@@ -824,7 +861,8 @@ fn validate_cross_domain_collisions(config: &Config) -> Result<(), ValidationErr
     for (index, (id, domain, center, radius)) in nodes.iter().enumerate() {
         for (other_id, other_domain, other, other_radius) in &nodes[index + 1..] {
             if domain != other_domain
-                && (center[0] - other[0]).hypot(center[1] - other[1]) < radius + other_radius + 24.0
+                && (center[0] - other[0]).hypot(center[1] - other[1])
+                    < radius + other_radius + DOMAIN_GAP
             {
                 return Err(ValidationError::InvalidValue(format!(
                     "cross-domain collision: {id} and {other_id}"

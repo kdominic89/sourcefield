@@ -24,6 +24,12 @@ records actual publication and its date. Unassigned future changes belong under 
 - Validate layered output and family layouts in the browser and artifact checks. Upgrade the
   generator and runtime together before enabling these fields in any shared manifest.
 
+### Fixed
+
+- Keep short badge labels at their natural width. Reserve room for hidden projects and curve
+  controls, and account for custom radii and labels when placing imported projects.
+- Preserve explicit package labels on promotion.
+
 ## 0.1.4
 
 ### Changed

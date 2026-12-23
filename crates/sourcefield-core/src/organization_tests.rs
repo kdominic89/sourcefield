@@ -802,7 +802,7 @@ fn removing_all_organizations_rejects_remaining_shared_bindings() {
 }
 
 #[test]
-fn third_review_imported_and_implicit_package_anchors_agree() {
+fn imported_and_implicit_package_anchors_agree() {
     let config = base();
     let organizations = [organization("alpha")];
     let (composed, _) =
@@ -849,4 +849,182 @@ fn groups_without_repositories_link_to_their_own_github_domain() {
     // Assert
     assert!(readme.contains("[alpha.Database](https://github.com/alpha-owner)"));
     assert!(readme.contains("[beta.Database](https://github.com/beta-owner/database)"));
+}
+
+/// A layered hub can use any admitted consumer radius, independently of its design radius.
+fn orbital_organization(id: &str, count: usize) -> OrganizationManifest {
+    let mut group = organization(id);
+    group.icon = Some("hub".into());
+    group.icons.insert(
+        "hub".into(),
+        toml::from_str(
+            r#"
+            radius = 98
+            [[layers]]
+            [[layers.elements]]
+            geometry = { shape = "circle", center = [0, 0], radius = 98 }
+            "#,
+        )
+        .unwrap(),
+    );
+
+    for index in 1..count {
+        let mut next = group.projects[0].clone();
+        next.id = format!("next-{index}");
+        group.projects.push(next);
+    }
+
+    group
+}
+
+#[test]
+fn automatic_grid_preserves_default_positions() {
+    // Arrange
+    let config = base();
+    let groups = [orbital_organization("alpha", 3)];
+
+    // Act
+    let (_, positions) =
+        compose_organizations(&config, &groups, &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    assert_eq!(positions["domain:alpha"], [900.0, 400.0]);
+    assert_eq!(positions["project:alpha/database"], [300.0, 610.0]);
+    assert_eq!(positions["project:alpha/next-1"], [900.0, 610.0]);
+    assert_eq!(positions["project:alpha/next-2"], [1500.0, 610.0]);
+}
+
+#[test]
+fn automatic_grid_reserves_the_full_hub_radius_for_eight_projects() {
+    // Arrange
+    let mut config = base();
+    let group = orbital_organization("alpha", 8);
+    config.layout.radii.insert("domain:alpha".into(), 200.0);
+
+    for project in &group.projects {
+        config
+            .layout
+            .radii
+            .insert(format!("project:alpha/{}", project.id), 68.0);
+    }
+
+    // Act
+    let (composed, _) =
+        compose_organizations(&config, &[group], &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    let [x, y] = composed.domains[0].anchor;
+
+    assert_eq!(composed.projects.len(), 8);
+    assert!(
+        composed
+            .projects
+            .iter()
+            .all(|project| { (project.anchor[0] - x).hypot(project.anchor[1] - y) >= 268.0 })
+    );
+}
+
+#[test]
+fn automatic_grid_skips_a_clear_disk_that_would_overlap_the_hub_title() {
+    // Arrange
+    let mut config = base();
+    let groups = [orbital_organization("alpha", 2)];
+    config.layout.radii.insert("domain:alpha".into(), 145.0);
+
+    // Act
+    let (_, positions) =
+        compose_organizations(&config, &groups, &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    assert_eq!(positions["project:alpha/next-1"], [1500.0, 610.0]);
+}
+
+#[test]
+fn retained_project_reserves_its_radius_and_the_required_project_gap() {
+    // Arrange
+    let mut config = base();
+    let groups = [orbital_organization("alpha", 2)];
+    let retained = [("project:alpha/next-1".into(), [497.0, 610.0])].into();
+
+    config
+        .layout
+        .radii
+        .insert("project:alpha/next-1".into(), 100.0);
+    config
+        .layout
+        .weights
+        .insert("project:alpha/database".into(), 1.0);
+
+    // Act
+    let (_, positions) = compose_organizations(&config, &groups, &retained).unwrap();
+
+    // Assert
+    assert_eq!(positions["project:alpha/next-1"], [497.0, 610.0]);
+    assert_eq!(positions["project:alpha/database"], [900.0, 610.0]);
+}
+
+#[test]
+fn explicit_project_collision_with_a_large_hub_is_rejected_without_relocation() {
+    // Arrange
+    let mut config = base();
+    let groups = [orbital_organization("alpha", 1)];
+
+    config.layout.radii.insert("domain:alpha".into(), 200.0);
+    config
+        .layout
+        .overrides
+        .insert("project:alpha/database".into(), [900.0, 610.0]);
+
+    // Act
+    let result = compose_organizations(&config, &groups, &LayoutAssignments::new());
+
+    // Assert
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("domain collision: alpha/database")
+    );
+}
+
+#[test]
+fn consecutive_large_hubs_reserve_their_full_regions() {
+    // Arrange
+    let mut config = base();
+    let mut groups = [
+        orbital_organization("alpha", 1),
+        orbital_organization("beta", 1),
+    ];
+
+    for group in &mut groups {
+        group.projects.clear();
+        config
+            .layout
+            .radii
+            .insert(format!("domain:{}", group.id), 200.0);
+    }
+
+    // Act
+    let (_, positions) =
+        compose_organizations(&config, &groups, &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    assert!(positions["domain:beta"][1] - positions["domain:alpha"][1] >= 424.0);
+}
+
+#[test]
+fn stale_domain_radius_identifies_the_missing_domain() {
+    // Arrange
+    let mut config = base();
+    config.layout.radii.insert("domain:absent".into(), 96.0);
+
+    // Act
+    let result =
+        compose_organizations(&config, &[organization("alpha")], &LayoutAssignments::new());
+
+    // Assert
+    let error = result.unwrap_err().to_string();
+
+    assert!(error.contains("radius"));
+    assert!(error.contains("domain:absent"));
 }

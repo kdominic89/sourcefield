@@ -287,7 +287,7 @@ fn generated_state_uses_shared_schema_version() {
 }
 
 #[test]
-fn third_review_implicit_package_uses_approved_horizontal_offset() {
+fn implicit_package_uses_approved_horizontal_offset() {
     let config = config();
     let mut package = config.publications[0].packages[0].clone();
     package.anchor = None;
@@ -298,7 +298,7 @@ fn third_review_implicit_package_uses_approved_horizontal_offset() {
 }
 
 #[test]
-fn third_review_explicit_package_anchor_is_preserved() {
+fn explicit_package_anchor_is_preserved() {
     let config = config();
     let mut package = config.publications[0].packages[0].clone();
     package.anchor = Some([71.0, 83.0]);
@@ -309,7 +309,7 @@ fn third_review_explicit_package_anchor_is_preserved() {
 }
 
 #[test]
-fn third_review_discovery_into_empty_group_uses_approved_offset() {
+fn discovery_into_empty_group_uses_approved_offset() {
     let mut config = config();
     let group = &config.publications[0];
     let owner = publication_owner(&config, group).unwrap().to_string();

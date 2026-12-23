@@ -477,3 +477,23 @@ fn badges_do_not_accept_unbounded_input() {
     // Assert
     assert!(result.unwrap_err().to_string().contains("eight badges"));
 }
+
+#[test]
+fn promotion_preserves_an_explicit_package_label_override() {
+    // Arrange
+    let mut config = mixed_family();
+    let snapshot = confirmed();
+
+    config.publications[0]
+        .label_overrides
+        .insert(ADAPTER.into(), "UserLabel".into());
+
+    // Act
+    let prepared = prepare_profile(&config, &snapshot).unwrap();
+
+    // Assert
+    let group = &prepared.config().publications[0];
+
+    assert!(group.packages.iter().any(|package| package.id == ADAPTER));
+    assert_eq!(crate::package_label(group, ADAPTER), "UserLabel");
+}

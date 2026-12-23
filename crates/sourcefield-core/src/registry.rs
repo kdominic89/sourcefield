@@ -141,9 +141,11 @@ pub fn expanded_config(config: &Config, snapshot: &Snapshot) -> Config {
                     return true;
                 }
 
+                // Promotion supplies a fallback title. An explicit consumer label wins.
                 group
                     .label_overrides
-                    .insert(plan.id.clone(), plan.label.clone());
+                    .entry(plan.id.clone())
+                    .or_insert_with(|| plan.label.clone());
                 group.packages.push(discovered_package(
                     &group.id,
                     &plan.id,

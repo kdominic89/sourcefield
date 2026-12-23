@@ -71,7 +71,8 @@ confirm a release. Unconfirmed metadata for planned IDs is discarded before prep
 The remaining plans are stored on their publication node and participate in semantic identity.
 
 A verified observation adds a package with its canonical NuGet URL. The authored spelling, label,
-summary, icons and badge references survive. Other plans remain pending. A generation never edits the
+summary, icons and badge references survive. An explicit `label_overrides` entry takes precedence
+over the planned label. Other plans remain pending. A generation never edits the
 manifest. A subsequent run evaluates the recorded observations again, so a replay uses the same
 evidence. To keep a released package visible even without registry evidence, move the entry into
 `packages` with its public URL and family and retain any custom label in `label_overrides`.
@@ -89,7 +90,9 @@ publication_layout = "compact"
 Omit the field or use `"legacy"` to keep the original positioned package list. The two adaptive
 layouts measure the project field, place visible families in three columns and resize the canvas
 before positioning the footer. They replace publication and package coordinates for this view.
-Project and hub coordinates remain consumer-owned. Hidden families do not reserve a visible slot.
+Project and hub coordinates remain consumer-owned. Both layouts reserve space for hidden project
+anchors and for curve controls, including the reflected handle of a smooth bridge. Those coordinates
+must still fit the interactive graph. Hidden publication families occupy no visible slot.
 
 - **Compact** (`"compact"`) preserves declaration order across the row. The heading and project
   artwork open the matching repository. The count opens the published package matching the family
@@ -97,6 +100,9 @@ Project and hub coordinates remain consumer-owned. Hidden families do not reserv
   member reports the same value. Different known versions yield `Mixed versions`. Missing observations
   leave the counts alone. A family with plans only gets a planned count and no registry link.
   Provider badges wrap before the edge of the column. The next row clears the tallest card.
+  Layout and SVG rendering share a proportional width estimate for badges and summaries. The
+  browser uses its own font metrics unless the estimate exceeds the available width. In that case,
+  the SVG limits the line to the available space without dropping the label text.
 - **Detailed** (`"detailed"`) assigns the largest families first to the shortest columns. Within a
   column, empty or planned-only families lead and declaration order breaks ties. Each published row
   links to its NuGet package and can show its own observed version. Future rows follow the published

@@ -209,6 +209,21 @@ pub fn compose_organizations(
         .cloned()
         .collect::<BTreeSet<_>>();
 
+    // Inline project sizes also determine the space available to imported domains.
+    for project in &mut config.projects {
+        let key = format!("project:{}", project.id);
+
+        if let Some(radius) = config.layout.radii.get(&key) {
+            project.radius = Some(*radius);
+        }
+
+        if let Some(weight) = config.layout.weights.get(&key) {
+            project.weight = *weight;
+        }
+
+        crate::validate::validate_project_size(project)?;
+    }
+
     if organizations.is_empty() {
         if !unused_bindings.is_empty() {
             return Err(ValidationError::InvalidValue(
@@ -466,6 +481,8 @@ pub fn compose_organizations(
 
         // Reserve established slots first, including projects ordered after new arrivals.
         for project in &config.projects[first..] {
+            crate::validate::validate_project_size(project)?;
+
             let key = format!("project:{}", project.id);
             let shape = Footprint::project(&config, project);
 
@@ -479,7 +496,7 @@ pub fn compose_organizations(
         pending.sort_unstable_by(|left, right| left.0.cmp(&right.0));
 
         for (key, shape) in pending {
-            let anchor = free_slot(config.render.width, start_y + 210.0, shape, &occupied)?;
+            let anchor = free_slot(&key, config.render.width, start_y + 210.0, shape, &occupied)?;
 
             occupied.push(shape.at(anchor));
             assignments.insert(key, anchor);
@@ -626,33 +643,43 @@ pub fn compose_organizations(
 
 /// Locate a deterministic nonoverlapping project slot, leaving room for its title.
 fn free_slot(
+    key: &str,
     width: u32,
     top: f32,
     shape: Footprint<'_>,
     occupied: &[Footprint<'_>],
 ) -> Result<[f32; 2], ValidationError> {
-    for row in 0..400 {
-        for column in 0..3 {
-            let anchor = [
-                width as f32 * (column as f32 + 0.5) / 3.0,
-                top + row as f32 * 240.0,
-            ];
+    // Every row shares the same columns. Only the center allows the full canvas width.
+    let width = width as f32;
+    let columns = [0.5, 1.5, 2.5].map(|column| {
+        let x = width * column / 3.0;
 
+        shape.at([x, top]).fits_width(width).then_some(x)
+    });
+
+    if columns[1].is_none() {
+        return Err(ValidationError::InvalidValue(format!(
+            "surface label cannot fit canvas for {key}. Shorten the surface label or prefix."
+        )));
+    }
+
+    for row in 0..400 {
+        for x in columns.into_iter().flatten() {
+            let anchor = [x, top + row as f32 * 240.0];
             let candidate = shape.at(anchor);
 
-            if candidate.fits_width(width as f32)
-                && occupied
-                    .iter()
-                    .all(|other| candidate.clears(other, PROJECT_GAP))
+            if occupied
+                .iter()
+                .all(|other| candidate.clears(other, PROJECT_GAP))
             {
                 return Ok(anchor);
             }
         }
     }
 
-    Err(ValidationError::InvalidValue(
-        "no project placement below layout safety boundary".into(),
-    ))
+    Err(ValidationError::InvalidValue(format!(
+        "no free slot for {key} in the automatic layout grid"
+    )))
 }
 
 fn placement(
@@ -705,18 +732,15 @@ fn apply_overrides(
         radius_ids.remove(&format!("domain:{}", domain.id));
     }
 
-    for project in &mut config.projects {
+    // Sizes were resolved before measuring both inline and imported projects.
+    for project in &config.projects {
+        if radius_ids.is_empty() && weight_ids.is_empty() {
+            break;
+        }
+
         let key = format!("project:{}", project.id);
-
-        if let Some(radius) = config.layout.radii.get(&key) {
-            project.radius = Some(*radius);
-            radius_ids.remove(&key);
-        }
-
-        if let Some(weight) = config.layout.weights.get(&key) {
-            project.weight = *weight;
-            weight_ids.remove(&key);
-        }
+        radius_ids.remove(&key);
+        weight_ids.remove(&key);
     }
 
     if let Some(key) = radius_ids.first() {

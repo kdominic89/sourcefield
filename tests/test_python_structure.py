@@ -11,7 +11,8 @@ import zipfile
 from pathlib import Path
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-from support import ROOT
+from support import ROOT, temporary_workspace
+
 import package_source
 
 
@@ -43,6 +44,25 @@ class PythonStructureTests(unittest.TestCase):
         # Assert
         self.assertEqual(imports, [])
 
+    def test_source_archive_marks_python_entrypoints_as_executable(self) -> None:
+        """Only Python files with a shebang should be executable on extraction."""
+        with temporary_workspace() as root:
+            # Arrange
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "cli.py").write_bytes(b"#!/usr/bin/env python3\nprint('ok')\n")
+            (scripts / "module.py").write_bytes(b"value = 42\n")
+            archive = root / "source.zip"
+
+            # Act
+            package_source.package(root, archive)
+
+            # Assert
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.getinfo("sourcefield/scripts/cli.py").external_attr >> 16, 0o100755)
+                self.assertEqual(bundle.getinfo("sourcefield/scripts/module.py").external_attr >> 16, 0o100644)
+                self.assertTrue(bundle.read("sourcefield/scripts/cli.py").startswith(b"#!"))
+
     def test_source_archive_runs_release_command_from_unrelated_directory(self):
         """Distribute shared modules and resolve source-root version data without cwd assumptions."""
         # Arrange
@@ -72,6 +92,8 @@ class PythonStructureTests(unittest.TestCase):
             # Assert
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), f"v{version}")
+            self.assertIn("sourcefield/ruff.toml", names)
+
             for name in ("__init__", "artifacts", "release", "consumer", "presentation", "workflow_policy"):
                 self.assertIn(f"sourcefield/scripts/sourcefield_tools/{name}.py", names)
 

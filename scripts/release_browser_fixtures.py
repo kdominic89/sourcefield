@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Exercise all supported synthetic profile compositions in a real WASM-capable browser."""
+"""Exercise all supported synthetic profile compositions in a real WASM-capable browser.
+
+Why Python: The CI runner prepares isolated TOML fixtures and checks output from both the CLI and Chromium.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from fixture_support import write_readme
 from sourcefield_tools.presentation import validate_presentation
@@ -112,6 +117,109 @@ show_in_readme = true
     return destination
 
 
+def fixture_compositions(root: Path) -> list[tuple[str, Path, str | None]]:
+    """Keep legacy consumers and require the complete new layout/variant matrix in every CI caller."""
+    sources = [("personal", root / "config/profile.toml"),
+               ("organization", root / "config/organization-profile.toml")]
+    legacy = [(name, source, None) for name, source in sources]
+    legacy.append(("multiple-organizations", root / "examples/multi-organization.toml", None))
+
+    return legacy + [(f"{name}-{layout}", source, layout)
+                     for name, source in sources for layout in ("compact", "detailed")]
+
+
+def publication_fixture(source: Path, destination: Path, layout: str) -> Path:
+    """Add full-layer and publication cases to a copied synthetic source, never real consumer content."""
+    if layout not in {"compact", "detailed"}:
+        raise ValueError("browser publication layout must be compact or detailed")
+
+    original = tomllib.loads(source.read_text(encoding="utf-8"))
+    domains = original.get("domains", [])
+    families = original.get("publications", [])
+
+    if not domains or not families or not families[0].get("packages"):
+        raise ValueError("publication fixture needs a local domain and a published family")
+
+    hub = domains[0]
+    project = next((item for item in original.get("projects", []) if item["domain"] == hub["id"]), None)
+
+    if project is None:
+        raise ValueError("publication fixture needs a project owned by its hub")
+
+    if "family_info" in families[0] or "icon" in hub or "curves" in original.get("presentation", {}):
+        raise ValueError("publication fixture would overwrite authored presentation")
+
+    icon_fixture(source, destination)
+    text = destination.read_text(encoding="utf-8")
+    text = text.replace("[[domains]]", '[[domains]]\nicon = "browser-hub"', 1)
+    text = text.replace("[presentation]", f'[presentation]\npublication_layout = "{layout}"', 1)
+    published = families[0]["packages"][0]["id"]
+    planned = f"{published}.BrowserPlanned"
+    family = (
+        'family_info = { badges = [{ label = "Published", package = ' + json.dumps(published)
+        + ', icon = "browser-hub" }, { label = "Planned", package = ' + json.dumps(planned)
+        + ', icon = "browser-hub" }], planned = [{ id = ' + json.dumps(planned)
+        + ', label = "Planned adapter", summary = "Synthetic future adapter." }] }\n'
+    )
+    text = text.replace("[[publications]]\n", "[[publications]]\n" + family, 1)
+    start, end = hub["anchor"], project["anchor"]
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    distance = math.hypot(dx, dy)
+    # Move the handles sideways so collapsing an authored curve to a straight line is observable.
+    source_radius = original.get("layout", {}).get("radii", {}).get(f"domain:{hub['id']}", 61)
+    target_radius = project["radius"]
+    gap = distance - source_radius - target_radius
+
+    if gap <= 0:
+        raise ValueError("publication fixture requires disjoint hub and project circles")
+
+    first = source_radius + gap / 3
+    last = target_radius + gap / 3
+    bend = gap / 8
+    controls = [
+        [start[0] + (dx * first - dy * bend) / distance, start[1] + (dy * first + dx * bend) / distance],
+        [end[0] - (dx * last + dy * bend) / distance, end[1] - (dy * last - dx * bend) / distance],
+    ]
+
+    text += '\n[presentation.curves]\n' + json.dumps(f"project:{project['id']}") + ' = ' + json.dumps(controls) + '\n'
+    text += """
+[icons.browser-hub]
+radius = 64
+
+[[icons.browser-hub.layers]]
+motion = { kind = "orbit", seconds = 58, reverse = true }
+elements = [{ geometry = { shape = "circle", center = [0, 0], radius = 58 }, fill = "none", stroke = "mint" }]
+
+[[icons.browser-hub.layers]]
+motion = { kind = "pulse", seconds = 6, delay = -0.5 }
+elements = [{ geometry = { shape = "circle", center = [0, 0], radius = 12 }, fill = "purple", stroke = "none" }]
+"""
+    tomllib.loads(text)
+    destination.write_text(text, encoding="utf-8")
+
+    return destination
+
+
+def require_layout_evidence(report: dict[str, Any], layout: str) -> None:
+    """Reject a nominal browser pass that did not actually exercise the generated layout features."""
+    checks = report.get("checks", {})
+    icons = checks.get("icons", {}).get("fullLayers", {})
+    publications = checks.get("publications", {})
+    connections = checks.get("field", {}).get("connections", {})
+
+    if not report.get("passed") or icons.get("count", 0) < 1:
+        raise AssertionError("browser evidence is missing the layered hub fixture")
+
+    if publications.get("layout") != layout or publications.get("families", 0) < 1:
+        raise AssertionError("browser evidence is missing the required publication layout")
+
+    if connections.get("authoredCurves", 0) < 1:
+        raise AssertionError("browser evidence is missing the authored curve fixture")
+
+    if layout == "detailed" and (publications.get("planned", 0) < 1 or publications.get("packages", 0) < 1):
+        raise AssertionError("browser evidence is missing mixed published and planned inventory")
+
+
 def verify_profiles(
     root: Path,
     binary: Path,
@@ -133,14 +241,10 @@ def verify_profiles(
     if not (history / "index.json").is_file():
         raise AssertionError("the Rust producer did not export its required history fixture")
 
-    fixtures = {
-        "personal": root / "config/profile.toml",
-        "organization": root / "config/organization-profile.toml",
-        "multiple-organizations": root / "examples/multi-organization.toml",
-    }
-
-    for variant, source_config in fixtures.items():
-        config = icon_fixture(source_config, output / "inputs" / variant / source_config.name)
+    for variant, source_config, layout in fixture_compositions(root):
+        destination = output / "inputs" / variant / source_config.name
+        config = (icon_fixture(source_config, destination) if layout is None else
+                  publication_fixture(source_config, destination, layout))
         consumer = output / variant
         consumer.mkdir(parents=True)
         write_readme(consumer / "README.md", config)
@@ -190,6 +294,9 @@ def verify_profiles(
 
         subprocess.run(command, env=environment, check=True)
         report = json.loads((output / "evidence" / variant / "results.json").read_text())
+        if layout is not None:
+            require_layout_evidence(report, layout)
+
         if not report["checks"]["icons"].get("requiredFixture"):
             raise AssertionError("browser evidence is missing the required icon catalog fixture")
 

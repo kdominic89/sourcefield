@@ -32,8 +32,8 @@ records actual publication and its date. Unassigned future changes belong under 
   controls, and account for custom radii and labels when placing imported projects.
 - Preserve explicit package labels on promotion. Report local manifest error positions without
   exposing manifest contents.
-- Reject SVG declarations before parsing, isolate native WASM build tools from loader overrides
-  and update temporary clone cleanup.
+- Check both adaptive layouts with generated browser fixtures. Reject SVG declarations before
+  parsing, isolate native WASM build tools from loader overrides and update temporary clone cleanup.
 
 ## 0.1.4
 

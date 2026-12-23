@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 /** Exercise canonical publication layouts and their native keyboard links without navigating away. */
 export async function runPublicationChecks({ browser, base }) {
-    const page = await browser.newPage({ viewport: { width: 1500, height: 1100 } });
+    const page = await browser.newPage({ viewport: { width: 1500, height: 1100 }, reducedMotion: 'reduce' });
 
     try {
         await page.goto(base);
@@ -57,6 +57,12 @@ export async function runPublicationChecks({ browser, base }) {
             assert.equal(await link.evaluate(element => document.activeElement === element), true);
         }
 
+        if (layout === 'compact') await checkFamilySelection(page, state);
+
+        if (layout === 'detailed' && packages.length && await page.locator('#domain-button').isVisible()) {
+            await checkPackageOpacity(page, panel);
+        }
+
         return { present: true, layout: layout ?? 'legacy', families, packages: packages.length,
             planned: planned.length, keyboardLinks: count };
     } finally {
@@ -64,6 +70,57 @@ export async function runPublicationChecks({ browser, base }) {
     }
 }
 
+
+/** Select a shared anchor, then open a non-primary package without following an external link. */
+async function checkFamilySelection(page, state) {
+    const family = state.nodes.find(node =>
+        node.kind === 'publication' && node.show_in_readme && node.details.length > 1);
+
+    if (!family) return;
+
+    await page.click('[data-layer="systems"]');
+    const stage = await page.locator('.stage').boundingBox();
+    const { width, height } = state.canvas;
+    const fit = Math.min(stage.width / width, stage.height / height) * 1.08;
+
+    await page.mouse.click(stage.x + stage.width / 2 + (family.x - width / 2) * fit,
+        stage.y + stage.height / 2 + (family.y - height / 2) * fit);
+
+    assert.equal(await page.locator('#detail-title').textContent(), family.label);
+    const buttons = page.locator('#detail-list button');
+
+    assert.deepEqual(await buttons.allTextContents(), family.details);
+    await buttons.nth(1).press('Enter');
+
+    const member = state.nodes.find(node => node.kind === 'package' && node.label === family.details[1]);
+
+    assert.equal(await page.locator('#detail-title').textContent(), member.label);
+    assert.equal(await page.locator('#detail-link').getAttribute('href'), member.url);
+}
+
+/** Nested SVG groups multiply opacity, so inspect the complete path from a row to the root. */
+async function checkPackageOpacity(page, panel) {
+    const row = panel.locator('[data-node-kind="package"]').first();
+    const button = page.locator('#domain-button');
+
+    await button.click();
+
+    if (!await row.evaluate(element => Boolean(element.closest('.is-filtered')))) {
+        await button.click();
+    }
+
+    const opacity = await row.evaluate(element => {
+        let opacity = 1;
+
+        for (let group = element; group; group = group.parentElement) {
+            opacity *= Number(getComputedStyle(group).opacity);
+        }
+
+        return opacity;
+    });
+
+    assert.equal(opacity, .12);
+}
 
 /** Derive the link contract from published membership, excluding planned-only badge targets. */
 export function expectedPackageLinks(state) {

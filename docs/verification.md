@@ -59,10 +59,13 @@ unsupported formats. A release is complete only when these gates and consumer pa
 The shared validation workflow copies `tools/browser/package.json` and its lockfile into the
 runner's temporary directory, runs `npm ci --include=dev`, and installs the pinned Playwright
 Chromium build and Linux system prerequisites.
-No browser tool becomes a product dependency. `scripts/release_browser_fixtures.py` generates the
-synthetic personal, organization and multiple-organization consumers, then runs the real browser
-runner against all three. Release jobs depend on this gate. Fixture generation is offline; initial
-provisioning of Rust, WASM and browser test tools requires network access.
+No browser tool becomes a product dependency. `scripts/release_browser_fixtures.py` generates
+seven synthetic consumers. Personal and organization profiles each run in legacy, compact and
+detailed layouts. The seventh profile imports multiple organizations. Each adaptive fixture
+includes a layered hub, a curved connection, badges and a family with both published and planned
+packages. The gate checks CLI output, SVG artifacts, browser behavior and the resulting evidence.
+Release jobs depend on this gate. Fixture generation is offline. Initial provisioning of Rust,
+WASM and browser test tools requires network access.
 
 On Ubuntu 24.04, AppArmor restricts user namespaces for downloaded Chromium builds. The workflow
 resolves the pinned browser with Playwright's public `chromium.executablePath()` API and installs a
@@ -91,7 +94,9 @@ deployment succeeds.
 Exercise both consumer variants with one canonical manifest, first in compact mode and then
 in detailed mode. Run the browser gate against each generated site. Compare the static and
 animated geometry, radial connection tips, provider links, planned labels and mobile navigation.
-Verify reduced motion, pausing and history. Repeat generation with `--offline --locked` and
+With reduced motion enabled, select a compact family and open a secondary package. In detailed
+mode, check that filtering dims a package only once. Switch themes in history and verify that
+the restored field opens current details. Repeat generation with `--offline --locked` and
 compare all managed outputs. Keep preview snapshots separate from registry evidence.
 
 For renderer measurements use the same release build settings, input state and iteration
@@ -217,8 +222,8 @@ and when invoking `scripts/verify-browser.mjs`.
 
 ## Icon catalog coverage
 
-The shared browser fixture gate selects both built-ins and a consumer-owned icon in all three
-profile compositions, including namespaced organization imports. `--require-icons` makes missing
+The shared browser fixture gate selects both built-ins and a consumer-owned icon in all seven
+fixtures, including namespaced organization imports. `--require-icons` makes missing
 fixture coverage fail instead of silently skipping it. Browser checks cover approved geometry,
 clipping, both themes, static output, fixed phases, pause/resume and reduced motion. Visibility-event
 probes exercise timing restoration; they do not claim to measure operating-system background

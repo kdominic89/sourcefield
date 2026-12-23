@@ -229,6 +229,31 @@ function assertTiming(result, expectedCount, playState = 'running') {
     }
 }
 
+// Built-ins are resolved by the renderer and never serialized into the consumer catalog.
+const builtins = new Map([
+    ['builtin:sourcefield', { radius: 31, signals: 3 }],
+    ['builtin:database-safe', { radius: 35, signals: 0 }],
+]);
+
+/** Validate the definition used by a graph node or any repeated publication instance. */
+function iconDefinition(state, key) {
+    const definition = builtins.get(key) ?? state.icons?.[key];
+
+    assert.ok(definition, 'icon must resolve to a built-in or a typed catalog definition');
+
+    return definition;
+}
+
+/** Each instance contributes its own signal animations, including repeated family badges. */
+function expectedSignalCount(state, key) {
+    if (builtins.has(key)) return builtins.get(key).signals;
+
+    const definition = iconDefinition(state, key);
+    const elements = [...(definition.elements ?? []), ...(definition.layers ?? []).flatMap(layer => layer.elements)];
+
+    return elements.filter(element => element.motion?.kind === 'signal').length;
+}
+
 /** Require catalog selectors, unique local clips, exact fitting, and approved artwork in each theme. */
 function assertIcons(snapshot, state, theme) {
     const expected = state.nodes.filter(node =>
@@ -240,12 +265,15 @@ function assertIcons(snapshot, state, theme) {
     assert.equal(new Set(snapshot.live.map(icon => icon.clip)).size, snapshot.live.length);
 
     for (const icon of publicationIcons) {
-        const definition = state.icons[icon.key];
-        assert.ok(definition, 'publication icons must resolve to their typed catalog definition');
+        const definition = iconDefinition(state, icon.key);
+
+        assert.equal(icon.full, Boolean(definition.layers?.length));
         assert.ok(icon.scale > 0 && Number.isFinite(icon.scale));
         assert.match(icon.clip, /^icon-clip-[a-f\d]+$/i);
 
-        if (icon.full) near(icon.clipRadius, 2 * icon.scale * definition.radius, 'full publication icon bounds');
+        const fit = icon.clipRadius / definition.radius;
+
+        near(icon.scale, icon.full ? fit / 2 : Math.min(1, fit), 'publication icon fit');
     }
 
     assert.equal(snapshot.inlineStyles, 0);
@@ -256,8 +284,7 @@ function assertIcons(snapshot, state, theme) {
         assert.ok(icon, `missing icon for ${node.id}`);
         assert.equal(icon.key, node.icon);
         assert.match(icon.clip, /^icon-clip-[a-f\d]+$/i);
-        const authoredRadius = { 'builtin:sourcefield': 31, 'builtin:database-safe': 35 }[node.icon]
-            ?? state.icons[node.icon].radius;
+        const authoredRadius = iconDefinition(state, node.icon).radius;
         const radius = node.radius / (state.canvas.width / 1800);
         const innerRadius = Math.max(1, radius - 16);
         near(icon.clipRadius, icon.full ? radius * 2 : innerRadius, 'bounded circular icon clip');
@@ -333,11 +360,6 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
 
         if (selected.length === 0) return { legacy: true, requiredFixture: false };
 
-        const expectedSignals = selected.reduce((count, node) => count + (node.icon === 'builtin:sourcefield' ? 3
-            : node.icon === 'builtin:database-safe' ? 0
-                : [...(state.icons[node.icon].elements ?? []),
-                    ...(state.icons[node.icon].layers ?? []).flatMap(layer => layer.elements)]
-                    .filter(element => element.motion?.kind === 'signal').length), 0);
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -354,6 +376,8 @@ export async function runIconChecks({ browser, base, output, requireIcons = fals
         await page.waitForFunction(() => document.querySelector('#engine-label').textContent.includes('RUST/WASM'));
         await page.waitForSelector('#profile-view [data-icon]');
         const dark = await inspectIcons(page, 'dark');
+        const expectedSignals = dark.native.reduce((count, icon) => count + expectedSignalCount(state, icon.key), 0);
+
         const fullLayers = await inspectFullIconLayers(page);
         const initial = await signalTiming(page);
         const runningVisibility = await visibilityRoundTrip(page);

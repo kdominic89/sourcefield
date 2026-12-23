@@ -86,6 +86,18 @@ deployment jobs reuses the existing Pages artifact without collecting new data. 
 rechecks the default branch tip against the published commit. Keep the run's artifacts until
 deployment succeeds.
 
+## Orbital profile verification
+
+Exercise both consumer variants with one canonical manifest, first in compact mode and then
+in detailed mode. Run the browser gate against each generated site. Compare the static and
+animated geometry, radial connection tips, provider links, planned labels and mobile navigation.
+Verify reduced motion, pausing and history. Repeat generation with `--offline --locked` and
+compare all managed outputs. Keep preview snapshots separate from registry evidence.
+
+For renderer measurements use the same release build settings, input state and iteration
+count for both revisions. The `triplet` mode of the `render_measure` example measures all
+three SVG projections. It reports requested heap bytes, not process RSS.
+
 ## Browser build-tool boundary
 
 The build driver selects an explicit native target for `sourcefield-wasm-build` and an explicit

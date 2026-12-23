@@ -19,6 +19,9 @@ push or deploy. Consumer automation publishes an already validated candidate.
 - `sourcefield-core`: typed schema, strict validation, privacy filtering, graph and stable placement.
   Its `registry` module owns managed README project/package projections. Its icon module owns
   the bounded primitive catalog shared by configuration, organization imports and state admission.
+  The orbital module validates authored curve handles and derives radial endpoints. Family
+  discovery happens before publication layout so new releases and retained plans share one
+  measured canvas. The renderer reuses a borrowed family index across all three SVG variants.
 - `sourcefield-collector`: scoped public GitHub/NuGet collection and bounded discovery.
 - `sourcefield-render`: static/animated SVG projections.
 - `sourcefield-cli`: orchestration, import/replay policy and explicit filesystem destinations.

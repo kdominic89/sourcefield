@@ -68,8 +68,10 @@ For a real consumer, use its checkout as `--root` and its approved configuration
 A normal online refresh uses `--strict-live`; replay of an existing capture uses `--offline --locked`.
 The first synthetic preview uses `--offline` alone because it has no earlier capture to replay.
 See [configuration](docs/configuration.md) for projects, packages and organization imports.
-[Project icons](docs/icons.md) covers the built-in network and database safe, plus consumer-owned
-motifs that can be added through TOML without changing Rust.
+Use the [icon catalog](docs/icons.md) to draw hubs, project orbits and package motifs in TOML.
+Each consumer can choose [curved connections](docs/configuration.md#orbital-layout) and a
+[compact family overview or detailed NuGet list](docs/families.md). Both layouts share the same
+organization manifest. Planned packages stay separate from published counts and links.
 
 ## Ownership
 

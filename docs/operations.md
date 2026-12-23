@@ -1,5 +1,19 @@
 # Generation, migration and recovery
 
+## Rolling out layered icons and package families
+
+Upgrade each importer to a matching generator and runtime before publishing a shared manifest
+with new fields. Pin the previous manifest revision while staging the upgrade. A canonical
+manifest is limited to 1 MiB, with up to 32 selected imports and 8 MiB across their raw inputs.
+Use a clean checkout so ignored runtime files from a previous installation cannot conflict with
+generated ownership. Check local previews in both layouts with `--offline`, then repeat with
+`--offline --locked` and compare the resulting assets. Use `--strict-live` to refresh remote
+imports and confirm newly released packages.
+
+Keep the previous consumer revision, pins, captures and history together. Older readers reject
+unknown fields in configurations and stored states. A rollback must restore a compatible set
+including the shared manifest revision. Never edit generated archives to bypass validation.
+
 ## Explicit destinations
 
 `sourcefield generate --root PATH` resolves consumer input/output paths below that root. Select asset

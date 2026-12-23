@@ -41,15 +41,28 @@ for (const layout of ['detailed', 'legacy', undefined]) {
 }
 
 /** Keep SVG coordinates distinct from the scaled click targets returned by Chromium. */
-function publicationPanel({ summaryWidth = 390, nextY = '20', targetLeft = 130, end = 418 } = {}) {
+function publicationPanel({
+    summaryWidth = 390, nextY = '20', targetLeft = 130, end = 418, iconKind = 'layered', textLeft = 150,
+} = {}) {
     const summary = { dataset: { summaryWidth: '418' }, getBBox: () => ({ width: summaryWidth }) };
-    const icon = { getBoundingClientRect: () => ({ left: targetLeft }) };
+    const target = { getBoundingClientRect: () => ({ left: targetLeft }) };
+    const artwork = {
+        matches: () => iconKind !== 'preceding-link',
+        querySelector(selector) {
+            if (selector === ':scope > circle[pointer-events="all"]') {
+                return iconKind === 'layered' ? target : null;
+            }
+
+            return selector === '[data-icon]' ? target : null;
+        },
+    };
+
     const badges = ['20', nextY].map((y, index) => ({
         dataset: { badgeEnd: String(end) },
         getAttribute: () => y,
         getBBox: () => ({ x: index * 260, width: index ? 100 : 240 }),
-        getBoundingClientRect: () => ({ left: index * 150, right: index ? 200 : 120 }),
-        previousElementSibling: index ? { querySelector: () => icon } : null,
+        getBoundingClientRect: () => ({ left: index * textLeft, right: index ? 200 : 120 }),
+        previousElementSibling: index ? artwork : null,
     }));
     const family = { dataset: { nodeId: 'family' }, querySelectorAll: () => badges };
 
@@ -77,6 +90,34 @@ test('badges on separate rows do not count as a measured pair', async () => {
 
 test('a badge cannot enter the transparent click area of its neighbor', async () => {
     const panel = publicationPanel({ targetLeft: 119 });
+
+    await assert.rejects(measurePublicationText(panel), /overlaps the next target/);
+});
+
+test('an inset icon can overlap the previous badge even when its label is clear', async () => {
+    const panel = publicationPanel({ iconKind: 'inset', targetLeft: 114 });
+
+    await assert.rejects(measurePublicationText(panel), /overlaps the next target/);
+});
+
+test('a separated inset icon leaves the badge pair measurable', async () => {
+    const panel = publicationPanel({ iconKind: 'inset', targetLeft: 126 });
+
+    const result = await measurePublicationText(panel);
+
+    assert.equal(result.badgePairs, 1);
+});
+
+test('a text-only badge ignores artwork inside the preceding link', async () => {
+    const panel = publicationPanel({ iconKind: 'preceding-link', targetLeft: 10 });
+
+    const result = await measurePublicationText(panel);
+
+    assert.equal(result.badgePairs, 1);
+});
+
+test('a text-only badge must still clear the preceding label', async () => {
+    const panel = publicationPanel({ iconKind: 'preceding-link', textLeft: 119 });
 
     await assert.rejects(measurePublicationText(panel), /overlaps the next target/);
 });

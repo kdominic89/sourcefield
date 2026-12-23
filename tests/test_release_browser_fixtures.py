@@ -106,7 +106,21 @@ class IconFixtureTests(unittest.TestCase):
             config = tomllib.loads(target.read_text(encoding="utf-8"))
             badges = config["publications"][0]["family_info"]["badges"]
             self.assertEqual(badges[0]["label"], "MySQL 8.0.36 (2024-01-16)")
-            self.assertIn("icon", badges[1])
+            self.assertEqual(badges[1]["icon"], "browser-hub")
+
+    def test_compact_organization_places_an_inset_icon_after_the_version(self) -> None:
+        """Exercise a neighbor without a full-layer hit circle in the real browser gate."""
+        with tempfile.TemporaryDirectory() as temporary:
+            # Arrange
+            target = Path(temporary) / "organization-profile.toml"
+
+            # Act
+            publication_fixture(ROOT / "config/organization-profile.toml", target, "compact")
+
+            # Assert
+            config = tomllib.loads(target.read_text(encoding="utf-8"))
+            badges = config["publications"][0]["family_info"]["badges"]
+            self.assertEqual(badges[1]["icon"], "builtin:database-safe")
 
     def test_unknown_publication_layout_is_rejected_before_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

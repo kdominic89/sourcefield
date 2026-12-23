@@ -155,11 +155,14 @@ def publication_fixture(source: Path, destination: Path, layout: str) -> Path:
     published = families[0]["packages"][0]["id"]
     planned = f"{published}.BrowserPlanned"
 
-    # Tabular digits exposed an overlap that short provider names never triggered.
+    # Cover both badge boundaries with the same long label. Only layered icons have a hit circle.
+    organization = original.get("profile", {}).get("variant") == "organization"
+    neighbor = "builtin:database-safe" if organization else "browser-hub"
+
     family = (
         'family_info = { badges = [{ label = "MySQL 8.0.36 (2024-01-16)", package = ' + json.dumps(published)
         + ', icon = "browser-hub" }, { label = "Planned", package = ' + json.dumps(planned)
-        + ', icon = "browser-hub" }], planned = [{ id = ' + json.dumps(planned)
+        + ', icon = ' + json.dumps(neighbor) + ' }], planned = [{ id = ' + json.dumps(planned)
         + ', label = "Planned adapter", summary = "Synthetic future adapter." }] }\n'
     )
     text = text.replace("[[publications]]\n", "[[publications]]\n" + family, 1)

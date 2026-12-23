@@ -10,6 +10,25 @@ generated ownership. Check local previews in both layouts with `--offline`, then
 `--offline --locked` and compare the resulting assets. Use `--strict-live` to refresh remote
 imports and confirm newly released packages.
 
+Enable [release lines](families.md#release-lines) in the shared manifest only after both
+consumers can read the field. Refresh each consumer once to populate the new evidence.
+A locked replay keeps its previously recorded inputs. Old captures cannot supply the new
+policy, so preview the change with a fresh capture or explicit offline fixture.
+
+If a refresh reports `github:release-policy:owner/repository=Missing`, check public visibility,
+the exact repository name, access to the default branch's policy and each active branch's
+root build properties. Check the [literal format](families.md#release-lines) and GitHub API
+quota for the credential in use. The workflow supplies `GITHUB_TOKEN` with read access.
+A failed authenticated check never retries anonymously or with `PROFILE_TOKEN`. A strict
+refresh stops before publication.
+
+A permissive refresh can use a dated policy to recover active majors and framework targets
+before processing NuGet search results. The policy stays marked as fallback. A successful
+registry response supplies fresh stable versions for every active major, including older
+lines when the latest package is a prerelease. Cached versions can fill a failed package
+observation only when its owner, active major and targets still match. Without a usable
+policy the ordinary package view remains available with a missing source status.
+
 Keep the previous consumer revision, pins, captures and history together. Older readers reject
 unknown fields in configurations and stored states. A rollback must restore a compatible set
 including the shared manifest revision. Never edit generated archives to bypass validation.

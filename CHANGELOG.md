@@ -16,6 +16,13 @@ records actual publication and its date. Unassigned future changes belong under 
   packages have no NuGet link or version until a verified observation confirms publication.
 - Share hub, project, badge and package artwork through organization imports and extraction.
   Existing profiles keep the original layout and inset icons when new fields are absent.
+- Opt into release lines per public NuGet family. Show stable versions for each active major
+  alongside the branch's .NET targets, including a single version supporting several frameworks.
+  Compact cards summarize each line. Detailed rows link individual versions. Captures preserve
+  the observations for offline replay without increasing package counts. The workflow uses
+  its existing GitHub token and verifies public repository identity around each policy read.
+  Permissive refreshes can use cached targets with current NuGet versions. Compact cards
+  reserve separate title and count columns, and both layouts bound framework labels.
 
 ### Changed
 

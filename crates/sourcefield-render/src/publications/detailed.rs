@@ -3,11 +3,11 @@
 use std::fmt::Write as _;
 
 use sourcefield_core::{
-    DETAILED_PACKAGE_RADIUS, FIRST_PACKAGE_OFFSET, Node, PACKAGE_DETAIL_STEP,
-    PACKAGE_SUMMARY_COLUMNS, package_summary_extra, wrapped_lines,
+    DETAILED_PACKAGE_RADIUS, DETAILED_RELEASE_STEP, FIRST_PACKAGE_OFFSET, Node,
+    PACKAGE_DETAIL_STEP, PACKAGE_SUMMARY_COLUMNS, package_summary_extra, wrapped_lines,
 };
 
-use super::{Family, Label, View, end_link, link, path, xml};
+use super::{Family, Label, View, end_link, link, path, releases::Reading, xml};
 
 /// Borrow content directly from graph nodes or future package declarations.
 struct Row<'a> {
@@ -45,6 +45,7 @@ impl<'a> View<'a> {
 
         let mut previous = None;
         let mut next = y + FIRST_PACKAGE_OFFSET;
+        let step = PACKAGE_DETAIL_STEP + family.lines.len() as f32 * DETAILED_RELEASE_STEP;
 
         for (index, member) in family.members.iter().enumerate() {
             let row = Row {
@@ -57,7 +58,7 @@ impl<'a> View<'a> {
 
             self.row(output, family, index, &row, previous);
             previous = Some(row.center[1]);
-            next = row.center[1] + PACKAGE_DETAIL_STEP + package_summary_extra(row.description);
+            next = row.center[1] + step + package_summary_extra(row.description);
         }
 
         for (index, plan) in family.plans().iter().enumerate() {
@@ -71,7 +72,7 @@ impl<'a> View<'a> {
 
             self.row(output, family, family.members.len() + index, &row, previous);
             previous = Some(next);
-            next += PACKAGE_DETAIL_STEP + package_summary_extra(row.description);
+            next += step + package_summary_extra(row.description);
         }
     }
 
@@ -102,22 +103,33 @@ impl<'a> View<'a> {
             "<g class=\"package\" data-package-row=\"{index}\" role=\"group\" "
         );
 
+        let releases = Reading::project(
+            family.lines,
+            row.node.as_slice(),
+            row.node,
+            row.node.is_none(),
+        );
+
+        let details = Reading::describe(&releases, String::new());
+
         if let Some(node) = row.node {
             let _ = write!(
                 output,
                 "data-node-id=\"{}\" data-node-kind=\"package\" data-domain=\"{}\" \
-                 tabindex=\"0\" aria-label=\"{} on NuGet\">",
+                 tabindex=\"0\" aria-label=\"{} on NuGet{}\">",
                 xml(&node.id),
                 xml(node.domain.as_deref().unwrap_or_default()),
-                xml(row.name)
+                xml(row.name),
+                xml(&details)
             );
         } else {
             let _ = write!(
                 output,
-                "data-planned=\"true\" data-package-id=\"{}\" aria-label=\"{} (planned)\">\
+                "data-planned=\"true\" data-package-id=\"{}\" aria-label=\"{} (planned){}\">\
                  <title>{} (planned)</title>",
                 xml(row.name),
                 xml(row.name),
+                xml(&details),
                 xml(row.name)
             );
         }
@@ -164,6 +176,7 @@ impl<'a> View<'a> {
 
         output.push_str("</g>");
         let status = match row.node {
+            _ if !releases.is_empty() => None,
             Some(node) => self.version(node),
             None if !family.members.is_empty() => Some("PLANNED"),
             None => None,
@@ -192,6 +205,15 @@ impl<'a> View<'a> {
         }
 
         end_link(output, linked);
+
+        if !releases.is_empty() {
+            let first = y + 21.0 + package_summary_extra(row.description) + DETAILED_RELEASE_STEP;
+
+            output.push_str("<g data-section=\"release-lines\">");
+            self.release_rows(output, family, row.name, &releases, [x + 52.0, first]);
+            output.push_str("</g>");
+        }
+
         output.push_str("</g>");
     }
 }

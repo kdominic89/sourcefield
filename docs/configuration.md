@@ -101,6 +101,9 @@ into existing tables if present.
 
 See [NuGet families](families.md) for compact and detailed layouts, icons, release detection
 and presentation of planned entries. The default `legacy` layout retains fixed coordinates.
+For a visible public family, set `release_policy = true` inside `[publications.family_info]`
+to collect [release lines](families.md#release-lines). Omission keeps the single-version view.
+The shared organization manifest owns this setting. The importer chooses the layout.
 
 ## Repository captions
 

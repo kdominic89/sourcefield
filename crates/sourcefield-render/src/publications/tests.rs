@@ -347,3 +347,374 @@ fn nearly_full_summary_bounds_fallback_fonts_without_filling_the_column() {
     assert!(text.contains("textLength="));
     assert!(!text.contains("textLength=\"418\""));
 }
+
+/// Supply a public project with two providers so a common version must be verified twice.
+fn policy_config(layout: PublicationLayout) -> Config {
+    let mut config = fixture();
+    config.presentation.publication_layout = layout;
+    config.projects.push(
+        serde_json::from_value(serde_json::json!({
+            "id": "example", "label": "Example.Lib", "surface_label": "Library",
+            "domain": "org", "visibility": "public", "status": "active", "visual": "provider",
+            "anchor": [985, 342], "radius": 48, "weight": 0.8, "summary": "A library",
+            "show_in_readme": true, "repository": "example-org/Example.Lib"
+        }))
+        .unwrap(),
+    );
+
+    let group = &mut config.publications[0];
+    group.owner = Some("example-org".into());
+    group.family_info = Some(
+        serde_json::from_value(serde_json::json!({
+            "release_policy": true
+        }))
+        .unwrap(),
+    );
+
+    let mut adapter = group.packages[0].clone();
+    adapter.id = "Example.Lib.Adapter".into();
+    adapter.url = "https://www.nuget.org/packages/Example.Lib.Adapter/".into();
+    group.packages.push(adapter);
+
+    config
+}
+
+/// Observe two active branches. A missing provider stays absent from the capture.
+fn policy_snapshot(adapter: Option<&str>) -> Snapshot {
+    let mut latest = serde_json::json!({"example.lib": "11.1.0"});
+
+    if let Some(version) = adapter {
+        latest["example.lib.adapter"] = version.into();
+    }
+
+    serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "packages": [
+            {"id":"Example.Lib", "owner":"example-org", "version":"11.1.0", "total_downloads":10},
+            {"id":"Example.Lib.Adapter", "owner":"example-org", "version":"11.1.1",
+             "total_downloads":9}
+        ],
+        "release_lines": {"example-org/Example.Lib": [
+            {"major": 11, "frameworks": [10, 11], "versions": latest},
+            {"major": 10, "frameworks": [10], "versions": {}}
+        ]}
+    }))
+    .unwrap()
+}
+
+fn render_policy(config: &Config, snapshot: &Snapshot) -> String {
+    let state = build_state(config, snapshot, "fixture").unwrap();
+
+    render_svg(&state, Theme::Dark, false)
+}
+
+#[test]
+fn compact_release_lines_link_only_the_verified_common_version() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let snapshot = policy_snapshot(Some("11.1.0"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains("data-section=\"release-lines\""));
+    assert!(svg.contains(">2 packages</text>"));
+    assert!(svg.contains(">11.1.0</text>"));
+    assert!(svg.contains(">10.x missing</text>"));
+    assert!(svg.contains("href=\"https://www.nuget.org/packages/Example.Lib/11.1.0/\""));
+    assert!(svg.contains(
+        "aria-label=\"Example.Lib, 2 packages, 11.1.0 for .NET 10 / 11, 10.x missing for .NET 10\""
+    ));
+    assert_eq!(svg.matches("data-part=\"framework\"").count(), 2);
+    assert!(svg.contains("NUGET / 2 PUBLISHED PACKAGES"));
+}
+
+#[test]
+fn mixed_compact_line_does_not_link_a_representative_version() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let snapshot = policy_snapshot(Some("11.1.1"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains(">11.x mixed</text>"));
+    assert!(!svg.contains("/11.1."));
+}
+
+#[test]
+fn partial_compact_line_never_implies_all_providers_were_published() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let snapshot = policy_snapshot(None);
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains(">11.x partial</text>"));
+    assert!(!svg.contains("/11.1."));
+}
+
+#[test]
+fn planned_release_line_shows_its_framework_without_a_registry_link() {
+    // Arrange
+    let mut config = policy_config(PublicationLayout::Compact);
+    let group = &mut config.publications[0];
+    group.packages.clear();
+    group.family_info.as_mut().unwrap().planned = vec![sourcefield_core::PlannedPackage {
+        id: "Example.Lib".into(),
+        label: "Library".into(),
+        summary: "Planned library".into(),
+    }];
+
+    let mut snapshot = policy_snapshot(None);
+    snapshot.packages.clear();
+    snapshot
+        .release_lines
+        .values_mut()
+        .next()
+        .unwrap()
+        .remove(0);
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains(">1 package</text>"));
+    assert!(svg.contains(">Planned</text>"));
+    assert!(svg.contains("stroke-dasharray=\"4.4 2.2\""));
+    assert!(svg.contains(">.NET 10</text>"));
+    assert!(!svg.contains("https://www.nuget.org/packages/"));
+}
+
+#[test]
+fn detailed_lines_link_each_package_at_its_own_stable_version() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Detailed);
+    let snapshot = policy_snapshot(Some("11.1.1"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert_eq!(svg.matches("data-package-row=").count(), 2);
+    assert_eq!(svg.matches("data-section=\"release-lines\"").count(), 2);
+    assert!(svg.contains("href=\"https://www.nuget.org/packages/Example.Lib/11.1.0/\""));
+    assert!(svg.contains("href=\"https://www.nuget.org/packages/Example.Lib.Adapter/11.1.1/\""));
+    assert!(!svg.contains("/Example.Lib.Adapter/11.1.0/"));
+}
+
+#[test]
+fn no_release_data_keeps_the_existing_caption() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let snapshot = Snapshot::default();
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(!svg.contains("data-section=\"release-lines\""));
+    assert!(svg.contains(">2 packages</text>"));
+}
+
+#[test]
+fn detached_version_cannot_change_a_package_link_destination() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Detailed);
+    let snapshot = policy_snapshot(Some("11.1.1"));
+    let mut state = build_state(&config, &snapshot, "fixture").unwrap();
+    let line = &mut state.release_lines.values_mut().next().unwrap()[0];
+    line.versions
+        .insert("example.lib".into(), "11.1.0/extra".into());
+
+    // Act
+    let svg = render_svg(&state, Theme::Dark, false);
+
+    // Assert
+    assert!(!svg.contains("/Example.Lib/11.1.0/extra"));
+    assert!(svg.contains("/Example.Lib.Adapter/11.1.1/"));
+}
+
+#[test]
+fn detached_package_link_cannot_advertise_another_packages_release() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let snapshot = policy_snapshot(Some("11.1.0"));
+    let mut state = build_state(&config, &snapshot, "fixture").unwrap();
+    let member = state
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == "package:Example.Lib")
+        .unwrap();
+
+    member.url = Some("https://www.nuget.org/packages/Other/".into());
+
+    // Act
+    let svg = render_svg(&state, Theme::Dark, false);
+
+    // Assert
+    assert!(!svg.contains("/Other/11.1.0/"));
+}
+
+#[test]
+fn narrow_canvas_preserves_the_longest_stable_version_and_target_set() {
+    // Arrange
+    let mut config = policy_config(PublicationLayout::Compact);
+    config.render.width = 1200;
+    config.domains[0].anchor = [640.0, 400.0];
+    config.publications[0].surface_label = "LongFamily".repeat(4);
+    let mut snapshot = policy_snapshot(Some("11.1.0"));
+    let line = &mut snapshot.release_lines.values_mut().next().unwrap()[0];
+    line.major = 999;
+    line.frameworks = vec![111, 222, 333, 999];
+
+    for value in line.versions.values_mut() {
+        *value = "999.2147483647.2147483647.2147483647".into();
+    }
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains(">999.2147483647.2147483647.2147483647</text>"));
+    assert!(svg.contains(">.NET 111 / 222 / 333 / 999</text>"));
+    assert!(svg.contains("textLength=\"186\""));
+    assert!(svg.contains("textLength=\"153\""));
+}
+
+#[test]
+fn detailed_plans_name_each_major_without_inventing_a_package_url() {
+    // Arrange
+    let mut config = policy_config(PublicationLayout::Detailed);
+    let info = config.publications[0].family_info.as_mut().unwrap();
+
+    info.planned.push(sourcefield_core::PlannedPackage {
+        id: "Example.Lib.Future".into(),
+        label: "Future".into(),
+        summary: "Planned provider".into(),
+    });
+
+    let snapshot = policy_snapshot(Some("11.1.0"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains(">11.x planned</text>"));
+    assert!(svg.contains(">10.x planned</text>"));
+    assert!(!svg.contains("/packages/Example.Lib.Future"));
+}
+
+/// Retrieve a label's own attributes, excluding neighboring text and link markup.
+fn text_attributes<'a>(svg: &'a str, value: &str) -> &'a str {
+    let (before, _) = svg.split_once(&format!(">{value}</text>")).unwrap();
+
+    before.rsplit_once("<text ").unwrap().1
+}
+
+/// Parse design-space measurements without depending on the formatter's decimal precision.
+fn measurement(attributes: &str, name: &str) -> f32 {
+    let (_, value) = attributes.split_once(&format!("{name}=\"")).unwrap();
+
+    value.split_once('"').unwrap().0.parse().unwrap()
+}
+
+fn assert_fitted_release_title(title: &str) {
+    // Arrange
+    let mut config = policy_config(PublicationLayout::Compact);
+    config.publications[0].surface_label = title.into();
+    let snapshot = policy_snapshot(Some("11.1.0"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    let heading = text_attributes(&svg, title);
+    let count = text_attributes(&svg, "2 packages");
+    let title_end = measurement(heading, "data-title-end");
+    let count_start = measurement(count, "data-count-start");
+    let fitted_end = measurement(heading, "x") + measurement(heading, "textLength");
+
+    assert!(heading.contains("data-part=\"release-title\""));
+    assert!(fitted_end <= title_end);
+    assert!((count_start - title_end - 15.0).abs() < 0.001);
+    assert!(count_start < measurement(count, "x"));
+}
+
+#[test]
+fn bold_title_reserves_space_beyond_the_regular_fallback_allowance() {
+    assert_fitted_release_title("PostgresMigrations");
+}
+
+#[test]
+fn qualified_title_cannot_touch_the_release_count() {
+    assert_fitted_release_title("Doka.SafeMigrations");
+}
+
+#[test]
+fn approved_heading_and_count_keep_their_natural_advances() {
+    // Arrange
+    let mut config = policy_config(PublicationLayout::Compact);
+    config.publications[0].surface_label = "SafeMigrations".into();
+    let snapshot = policy_snapshot(Some("11.1.0"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(!text_attributes(&svg, "SafeMigrations").contains("textLength="));
+    assert!(!text_attributes(&svg, "2 packages").contains("textLength="));
+    assert!(!text_attributes(&svg, ".NET 10 / 11").contains("textLength="));
+}
+
+#[test]
+fn compact_framework_reserves_fallback_space_before_the_column_edge() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let mut snapshot = policy_snapshot(Some("11.1.0"));
+    snapshot.release_lines.values_mut().next().unwrap()[0].frameworks = vec![10, 11, 111, 222];
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    let framework = text_attributes(&svg, ".NET 10 / 11 / 111 / 222");
+    assert!(framework.contains("data-framework-end=\"604\""));
+    assert!(framework.contains("textLength="));
+}
+
+#[test]
+fn detailed_framework_exposes_the_package_column_boundary() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Detailed);
+    let snapshot = policy_snapshot(Some("11.1.0"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert_eq!(svg.matches("data-framework-end=\"571\"").count(), 4);
+    assert!(!svg.contains("data-title-end="));
+}
+
+#[test]
+fn compact_family_without_lines_keeps_the_full_unmarked_title_width() {
+    // Arrange
+    let mut config = policy_config(PublicationLayout::Compact);
+    config.publications[0].surface_label = "Doka.SafeMigrations".into();
+    let snapshot = Snapshot::default();
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    let heading = text_attributes(&svg, "Doka.SafeMigrations");
+    assert!(!heading.contains("textLength="));
+    assert!(!svg.contains("data-title-end="));
+    assert!(!svg.contains("data-count-start="));
+    assert!(!svg.contains("data-framework-end="));
+}

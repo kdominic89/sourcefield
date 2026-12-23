@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from sourcefield_tools.artifacts import digest_file
 from sourcefield_tools.presentation import validate_projection
+from sourcefield_tools.release_lines import release_families
 from sourcefield_tools.runtime import MAX_FILE_BYTES, RUNTIME_FILES
 from sourcefield_tools.workflow_policy import validate_workflows
 
@@ -166,23 +167,60 @@ def validate_approved_profile(config: dict[str, Any], contract: dict[str, Any]) 
             fail("editorial contract package identities differ")
 
 
+def _owner_verified(package: dict[str, Any], owner: str) -> bool:
+    """Only a nonempty owner and observed version establish registry membership."""
+    observed = package.get("owner")
+    version = package.get("version")
+
+    return bool(owner and isinstance(observed, str) and observed.casefold() == owner.casefold()
+                and isinstance(version, str) and version.strip())
+
+
+def _matches_root(package_id: str, group: dict[str, Any]) -> bool:
+    """Match only the approved root ID or a dot-delimited descendant."""
+    return any(package_id == prefix.casefold() or package_id.startswith(prefix.casefold() + ".")
+               for prefix in group.get("discovery_prefixes", []))
+
+
 def approved_discovered_package(package: dict[str, Any], config: dict[str, Any]) -> bool:
     """Bind a discovered ID to its own publication family's verified registry owner."""
-    observed_owner = (package.get("owner") or "").casefold()
     package_id = package.get("id", "").casefold()
-    if not observed_owner or not (package.get("version") or "").strip():
-        return False
-
     for group in config.get("publications", []):
-        owner = (group.get("owner") or config.get("collection", {}).get("nuget_owner") or "").casefold()
-        if owner != observed_owner:
-            continue
-
-        if any(package_id == prefix.casefold() or package_id.startswith(prefix.casefold() + ".")
-               for prefix in group.get("discovery_prefixes", [])):
+        owner = group.get("owner") or config.get("collection", {}).get("nuget_owner") or ""
+        if _owner_verified(package, owner) and _matches_root(package_id, group):
             return True
 
     return False
+
+
+def validate_release_owners(config: dict[str, Any], state: dict[str, Any]) -> None:
+    """Bind the detached projection to the public project and registry owner selected by configuration."""
+    selected = release_families(state)
+    if not selected:
+        return
+
+    projects = {p['id']: p for p in config.get('projects', [])}
+    observed = {p['id'].lower(): p for p in state.get('packages', [])}
+    nodes = {node['id']: node for node in state['nodes']}
+    for group in config['publications']:
+        key = f'publication:{group["id"]}'
+        if key not in selected:
+            continue
+
+        project = projects.get(group['id'], {})
+        owner = group.get('owner') or config.get('collection', {}).get('nuget_owner')
+        if (not owner or project.get('visibility') != 'public' or not project.get('show_in_readme')
+                or project.get('domain') != group.get('domain') or not project.get('repository')
+                or nodes[key]["url"] != f'https://github.com/{project["repository"]}'):
+            raise AssertionError('release evidence requires the configured public project')
+
+        authored = {item["id"].lower() for item in group.get("packages", [])}
+        for line in selected[key]:
+            for package in line.versions:
+                observation = observed.get(package, {})
+                if (not _owner_verified(observation, owner)
+                        or (package not in authored and not _matches_root(package, group))):
+                    raise AssertionError('release evidence requires an observed package with a verified owner')
 
 
 def validate_package_inventory(config: dict[str, Any], state: dict[str, Any]) -> None:
@@ -241,6 +279,8 @@ def validate_package_inventory(config: dict[str, Any], state: dict[str, Any]) ->
 
     if state.get("stats", {}).get("package_count") != len(published):
         fail("state package_count is incorrect")
+
+    validate_release_owners(config, state)
 
 
 def validate_state(root: Path, config: dict[str, Any], assets: Path | None = None,

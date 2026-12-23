@@ -1370,6 +1370,11 @@ fn path(output: &mut String, d: &str, color: &str, opacity: &str, class: &str) {
 
 /// Refuse executable or protocol-relative links even for manually constructed state.
 fn open_link(output: &mut String, url: Option<&str>) -> bool {
+    open_named_link(output, url, None)
+}
+
+/// Version links need the package and target frameworks in their accessible name.
+fn open_named_link(output: &mut String, url: Option<&str>, label: Option<&str>) -> bool {
     let Some(url) =
         url.filter(|url| url.starts_with("https://") && !url.chars().any(char::is_control))
     else {
@@ -1378,9 +1383,15 @@ fn open_link(output: &mut String, url: Option<&str>) -> bool {
 
     let _ = write!(
         output,
-        r#"<a href="{}" target="_blank" rel="noopener noreferrer">"#,
+        r#"<a href="{}" target="_blank" rel="noopener noreferrer""#,
         xml(url)
     );
+
+    if let Some(label) = label {
+        let _ = write!(output, " aria-label=\"{}\"", xml(label));
+    }
+
+    output.push('>');
 
     true
 }

@@ -11,6 +11,8 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from sourcefield_tools.release_lines import ReleaseLine, release_families, validate_release_section
+
 
 def numbers(value: str) -> list[float]:
     """Read the renderer's numeric path notation without interpreting arbitrary SVG."""
@@ -238,10 +240,16 @@ def validate_packages(svg: ET.Element) -> None:
 
 def _links(element: ET.Element) -> list[str]:
     """Collect outbound destinations only, excluding local vector resources."""
-    return [child.attrib['href'] for child in element.iter() if 'href' in child.attrib]
+    # WHY: SVG 1.1 aliases must count as destinations even when an SVG 2 href is also present.
+    return [
+        value for child in element.iter() for key, value in child.attrib.items()
+        if key.rsplit('}', 1)[-1] == 'href'
+    ]
 
 
-def _validate_rows(family: ET.Element, members: dict, plans: list, scale: float) -> None:
+def _validate_rows(
+    family: ET.Element, members: dict, plans: list, scale: float, releases: list[ReleaseLine]
+) -> None:
     """Compare detailed row identity, link targets and consecutive ring boundaries."""
     rows = [e for e in family.iter() if 'data-package-row' in e.attrib]
     published = [e.get('data-node-id') for e in rows if e.get('data-node-kind') == 'package']
@@ -260,9 +268,18 @@ def _validate_rows(family: ET.Element, members: dict, plans: list, scale: float)
         x, y = center
         if row.get('data-planned') == 'true':
             require('data-node-id' not in row.attrib and not _links(row), 'planned row cannot be linked')
+            if releases:
+                validate_release_section(row, releases, row.attrib['data-package-id'], {}, None, None)
         else:
-            member = members[row.attrib['data-node-id']]
-            require(_links(row) == [member['url']], 'published row must link its own package')
+            key = row.attrib['data-node-id']
+            member = members[key]
+            links = [member['url']]
+            if releases:
+                links.extend(
+                    validate_release_section(row, releases, member['label'], {key: member}, member['url'], None)
+                )
+
+            require(_links(row) == links, 'published row must link its own package')
             require(math.dist([x * scale, y * scale], [member['x'], member['y']]) < .01,
                     'package position differs from state')
 
@@ -296,18 +313,25 @@ def _caption(members: dict, plans: int, versions: dict) -> str:
     return ' / '.join(parts)
 
 
-def _validate_card(group: ET.Element, node: dict, members: dict, versions: dict) -> None:
+def _validate_card(
+    group: ET.Element, node: dict, members: dict, versions: dict, releases: list[ReleaseLine]
+) -> None:
     """Verify the primary package and badge destinations in display order."""
     require(not any('data-package-row' in child.attrib for child in group.iter()),
             'compact families must not include package rows')
     info = node.get('family_info', {})
-    caption = _caption(members, len(info.get('planned', [])), versions)
-    require(any(child.text == caption and child.tag.rsplit('}', 1)[-1] == 'text' for child in group.iter()),
-            'compact caption differs from family observations')
+    plans = len(info.get('planned', []))
     links = [node['url']] if node.get('url') else []
-    if members:
-        by_name = {item['label'].casefold(): item['url'] for item in members.values()}
-        links.append(by_name.get(node.get('label', '').casefold(), next(iter(by_name.values()))))
+    by_name = {item['label'].casefold(): item['url'] for item in members.values()}
+    primary = by_name.get(node.get('label', '').casefold(), next(iter(by_name.values()), None))
+    if releases:
+        links.extend(validate_release_section(group, releases, node['label'], members, primary, plans))
+    else:
+        caption = _caption(members, plans, versions)
+        require(any(child.text == caption and child.tag.rsplit('}', 1)[-1] == 'text' for child in group.iter()),
+                'compact caption differs from family observations')
+        if primary:
+            links.append(primary)
 
     for badge in info.get('badges', []):
         target = members.get(f"package:{badge['package']}") if badge.get('package') else None
@@ -352,7 +376,10 @@ def _validate_artwork(group: ET.Element, expected: list[tuple[str, float]], cata
 def validate_publications(svg: ET.Element, state: dict, *, motion: bool = True) -> None:
     """Check compact and detailed families against the same published and planned inventory."""
     layout = state.get('presentation', {}).get('publication_layout', 'legacy')
+    releases = release_families(state)
+    sections_with_lines = sum(e.get('data-section') == 'release-lines' for e in svg.iter())
     if layout == 'legacy':
+        require(not sections_with_lines, 'unexpected release section in legacy presentation')
         validate_packages(svg)
         return
 
@@ -360,6 +387,7 @@ def validate_publications(svg: ET.Element, state: dict, *, motion: bool = True) 
     families = {key: {} for key, node in visible.items() if node['kind'] == 'publication'}
     sections = [e for e in svg.iter() if e.get('data-module') == 'publications']
     if not sections and not families and layout in ('compact', 'detailed'):
+        require(not sections_with_lines, 'unexpected release section outside a family')
         return
 
     require(layout in ('compact', 'detailed') and len(sections) == 1 and sections[0].get('data-layout') == layout,
@@ -376,26 +404,40 @@ def validate_publications(svg: ET.Element, state: dict, *, motion: bool = True) 
 
     versions = {item['id'].casefold(): item.get('version') for item in state.get('packages', [])}
     planned = 0
+    expected_sections = 0
     for group in groups:
         key = group.attrib['data-node-id']
         node = visible[key]
         members = families[key]
         plans = node.get('family_info', {}).get('planned', [])
         planned += len(plans)
-        approved = {member['url'] for member in members.values()}
-        if node.get('url'):
-            approved.add(node['url'])
-
-        require(set(_links(group)) <= approved, 'family link is not an approved destination')
-        if layout == 'detailed':
-            _validate_rows(group, members, plans, state['canvas']['width'] / 1800)
+        active = releases.get(key, [])
+        if active:
+            expected_sections += 1 if layout == 'compact' else len(members) + len(plans)
         else:
-            _validate_card(group, node, members, versions)
+            approved = {member['url'] for member in members.values()}
+            if node.get('url'):
+                approved.add(node['url'])
+
+            require(set(_links(group)) <= approved, 'family link is not an approved destination')
+
+        if layout == 'detailed':
+            _validate_rows(group, members, plans, state['canvas']['width'] / 1800, active)
+            if active:
+                links = [node['url']]
+                for row in group.iter():
+                    if 'data-package-row' in row.attrib:
+                        links.extend(_links(row))
+
+                require(_links(group) == links, 'family link is not an approved destination')
+        else:
+            _validate_card(group, node, members, versions, active)
 
         project = visible.get(key.replace('publication:', 'project:', 1))
         expected = _family_artwork(node, members, project, layout)
         _validate_artwork(group, expected, state.get('icons', {}), motion)
 
+    require(sections_with_lines == expected_sections, 'unexpected release section outside its assigned family')
     headings = [e.text for e in section if e.tag.rsplit('}', 1)[-1] == 'text' and e.text]
     count = sum(map(len, families.values()))
     suffix = 'PACKAGE' if count == 1 else 'PACKAGES'

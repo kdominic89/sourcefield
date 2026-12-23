@@ -236,11 +236,179 @@ def validate_packages(svg: ET.Element) -> None:
         previous = (x, y)
 
 
+def _links(element: ET.Element) -> list[str]:
+    """Collect outbound destinations only, excluding local vector resources."""
+    return [child.attrib['href'] for child in element.iter() if 'href' in child.attrib]
+
+
+def _validate_rows(family: ET.Element, members: dict, plans: list, scale: float) -> None:
+    """Compare detailed row identity, link targets and consecutive ring boundaries."""
+    rows = [e for e in family.iter() if 'data-package-row' in e.attrib]
+    published = [e.get('data-node-id') for e in rows if e.get('data-node-kind') == 'package']
+    planned = [e.get('data-package-id') for e in rows if e.get('data-planned') == 'true']
+    require(len(rows) == len(members) + len(plans) and published == list(members)
+            and planned == [entry['id'] for entry in plans], 'detailed package row inventory differs')
+    lines = [numbers(e.get('d', '')) for e in family.iter() if e.get('class') == 'package-connector']
+    require(len(lines) == max(len(rows) - 1, 0), 'expected one connector between adjacent rows')
+
+    previous = None
+    for index, row in enumerate(rows):
+        require(row.get('data-package-row') == str(index), 'detailed row order changed')
+        transforms = (element.get('transform', '') for element in row.iter())
+        center = numbers(next((t for t in transforms if t.startswith('translate(')), ''))
+        require(len(center) == 2, 'missing package position')
+        x, y = center
+        if row.get('data-planned') == 'true':
+            require('data-node-id' not in row.attrib and not _links(row), 'planned row cannot be linked')
+        else:
+            member = members[row.attrib['data-node-id']]
+            require(_links(row) == [member['url']], 'published row must link its own package')
+            require(math.dist([x * scale, y * scale], [member['x'], member['y']]) < .01,
+                    'package position differs from state')
+
+        if previous is not None:
+            line = lines[index - 1]
+            require(x == previous[0] and y > previous[1] + 60 and len(line) == 3
+                    and math.dist(line, [x, previous[1] + 30, y - 30]) < .01,
+                    'package connector misses the preceding or following ring')
+
+        previous = (x, y)
+
+
+def _caption(members: dict, plans: int, versions: dict) -> str:
+    """Only complete version coverage authorizes a version caption for the family."""
+    count = len(members)
+    if count == 0:
+        if plans:
+            return f"{plans} package{'s' if plans != 1 else ''} planned"
+
+        return '0 packages'
+
+    observed = {versions.get(member['label'].casefold()) for member in members.values()}
+    parts = []
+    if all(value and value.strip() for value in observed):
+        parts.append(next(iter(observed)) if len(observed) == 1 else 'Mixed versions')
+
+    parts.append(f"{count} package{'s' if count != 1 else ''}")
+    if plans:
+        parts.append(f'{plans} planned')
+
+    return ' / '.join(parts)
+
+
+def _validate_card(group: ET.Element, node: dict, members: dict, versions: dict) -> None:
+    """Verify the primary package and badge destinations in display order."""
+    require(not any('data-package-row' in child.attrib for child in group.iter()),
+            'compact families must not include package rows')
+    info = node.get('family_info', {})
+    caption = _caption(members, len(info.get('planned', [])), versions)
+    require(any(child.text == caption and child.tag.rsplit('}', 1)[-1] == 'text' for child in group.iter()),
+            'compact caption differs from family observations')
+    links = [node['url']] if node.get('url') else []
+    if members:
+        by_name = {item['label'].casefold(): item['url'] for item in members.values()}
+        links.append(by_name.get(node.get('label', '').casefold(), next(iter(by_name.values()))))
+
+    for badge in info.get('badges', []):
+        target = members.get(f"package:{badge['package']}") if badge.get('package') else None
+        if target is not None:
+            links.append(target['url'])
+
+    require(_links(group) == links, 'compact links differ from selected family and badges')
+
+
+def _family_artwork(node: dict, members: dict, project: dict | None, layout: str) -> list[tuple[str, float]]:
+    """Resolve artwork in display order, using the design radius at each occurrence."""
+    info = node.get('family_info', {})
+    if layout == 'detailed':
+        icons = info.get('package_icons', {})
+        names = [item['label'] for item in members.values()]
+        names.extend(plan['id'] for plan in info.get('planned', []))
+
+        return [(icons[name], 30.0) for name in names if name in icons]
+
+    artwork = []
+    if project and project.get('domain') == node.get('domain') and project.get('icon'):
+        artwork.append((project['icon'], 49.0))
+
+    artwork.extend((badge['icon'], 13.6) for badge in info.get('badges', []) if badge.get('icon'))
+
+    return artwork
+
+
+def _validate_artwork(group: ET.Element, expected: list[tuple[str, float]], catalog: dict, motion: bool) -> None:
+    """Check all reused motifs, including their independently scaled layers."""
+    rendered = [element for element in group.iter() if 'data-icon' in element.attrib]
+    require([e.attrib['data-icon'] for e in rendered] == [key for key, _ in expected],
+            'family artwork differs from selected icons')
+
+    for (key, radius), element in zip(expected, rendered):
+        definition = catalog.get(key, {})
+        if definition.get('layers'):
+            require(element.get('data-full-icon') == 'true', 'expected full family artwork')
+            _validate_full_icon(element, key, definition, radius, motion)
+
+
+def validate_publications(svg: ET.Element, state: dict, *, motion: bool = True) -> None:
+    """Check compact and detailed families against the same published and planned inventory."""
+    layout = state.get('presentation', {}).get('publication_layout', 'legacy')
+    if layout == 'legacy':
+        validate_packages(svg)
+        return
+
+    visible = {node['id']: node for node in state['nodes'] if node['show_in_readme']}
+    families = {key: {} for key, node in visible.items() if node['kind'] == 'publication'}
+    sections = [e for e in svg.iter() if e.get('data-module') == 'publications']
+    if not sections and not families and layout in ('compact', 'detailed'):
+        return
+
+    require(layout in ('compact', 'detailed') and len(sections) == 1 and sections[0].get('data-layout') == layout,
+            'rendered publication layout differs from state')
+    section = sections[0]
+    groups = [e for e in section.iter() if e.get('data-node-kind') == 'publication']
+    require(len(groups) == len(families) and {e.get('data-node-id') for e in groups} == set(families),
+            'visible publication families differ from state')
+
+    for edge in state['edges']:
+        if (edge['kind'] == 'publishes' and edge['show_in_readme']
+                and edge['from'] in families and edge['to'] in visible):
+            families[edge['from']][edge['to']] = visible[edge['to']]
+
+    versions = {item['id'].casefold(): item.get('version') for item in state.get('packages', [])}
+    planned = 0
+    for group in groups:
+        key = group.attrib['data-node-id']
+        node = visible[key]
+        members = families[key]
+        plans = node.get('family_info', {}).get('planned', [])
+        planned += len(plans)
+        approved = {member['url'] for member in members.values()}
+        if node.get('url'):
+            approved.add(node['url'])
+
+        require(set(_links(group)) <= approved, 'family link is not an approved destination')
+        if layout == 'detailed':
+            _validate_rows(group, members, plans, state['canvas']['width'] / 1800)
+        else:
+            _validate_card(group, node, members, versions)
+
+        project = visible.get(key.replace('publication:', 'project:', 1))
+        expected = _family_artwork(node, members, project, layout)
+        _validate_artwork(group, expected, state.get('icons', {}), motion)
+
+    headings = [e.text for e in section if e.tag.rsplit('}', 1)[-1] == 'text' and e.text]
+    count = sum(map(len, families.values()))
+    suffix = 'PACKAGE' if count == 1 else 'PACKAGES'
+    require(f'NUGET / {count} PUBLISHED {suffix}' in headings, 'published count differs from visible packages')
+    counts = [title.split(' / ')[-1] for title in headings if title.endswith(' PLANNED')]
+    require(counts == ([f'{planned} PLANNED'] if planned else []), 'planned count differs from family inventory')
+
+
 def validate_projection(svg: ET.Element, state: dict, *, motion: bool) -> None:
     """Apply identical checks to a release fixture or one already parsed consumer SVG."""
     validate_geometry(svg, state)
     validate_ornaments(svg, state, motion=motion)
-    validate_packages(svg)
+    validate_publications(svg, state, motion=motion)
 
 
 def validate_presentation(assets: Path) -> None:

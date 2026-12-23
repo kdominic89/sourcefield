@@ -141,10 +141,13 @@ async function run(settings) {
         const { runFieldChecks } = await import('../tests/integration/field.mjs');
         const { runIconChecks } = await import('../tests/integration/icons.mjs');
         const { runSimulationChecks } = await import('../tests/integration/simulation.mjs');
+        const { runPublicationChecks } = await import('../tests/integration/publications.mjs');
         const context = { browser, base: server.url, output };
 
         group = 'icons';
         report.checks.icons = await runIconChecks({ ...context, requireIcons: settings['require-icons'] });
+        group = 'publications';
+        report.checks.publications = await runPublicationChecks(context);
         group = 'simulation';
         report.checks.simulation = await runSimulationChecks(context);
         group = 'interactions';

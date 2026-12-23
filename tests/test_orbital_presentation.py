@@ -1,4 +1,4 @@
-"""Verify configurable field artwork against independent state facts.
+"""Verify configurable field artwork and package projections against independent state facts.
 
 Why Python: Generated SVG projections need checks independent of the Rust renderer.
 """
@@ -11,6 +11,7 @@ import support
 from sourcefield_tools.presentation import (
     validate_geometry,
     validate_ornaments,
+    validate_publications,
 )
 
 
@@ -221,3 +222,205 @@ class LayeredIconTests(unittest.TestCase):
         # Act / Assert
         with self.assertRaisesRegex(AssertionError, 'static layer'):
             validate_ornaments(svg, state, motion=False)
+
+
+def family_fixture(layout: str) -> tuple[ET.Element, dict]:
+    """One published package and one unlinked plan in the same family."""
+    url = 'https://www.nuget.org/packages/Example.Lib/'
+    plan = {'id': 'Example.Lib.Adapter', 'label': 'Adapter', 'summary': 'Planned support'}
+    state = {
+        'presentation': {'publication_layout': layout},
+        'canvas': {'width': 1800},
+        'nodes': [
+            {'id': 'publication:example', 'kind': 'publication', 'surface_label': 'Example',
+             'family_info': {'planned': [plan]}, 'show_in_readme': True},
+            {'id': 'package:Example.Lib', 'kind': 'package', 'url': url, 'label': 'Example.Lib',
+             'x': 100, 'y': 200, 'show_in_readme': True},
+        ],
+        'edges': [{'kind': 'publishes', 'from': 'publication:example', 'to': 'package:Example.Lib',
+                   'show_in_readme': True}],
+    }
+    details = (
+        '<g data-node-id="package:Example.Lib" data-node-kind="package" data-package-row="0">'
+        f'<a href="{url}"><g transform="translate(100 200)"/></a></g>'
+        '<path class="package-connector" d="M100 230V270"/>'
+        '<g data-planned="true" data-package-id="Example.Lib.Adapter" data-package-row="1">'
+        '<g transform="translate(100 300)"/><text>Adapter</text></g>'
+    )
+    summary = f'<a href="{url}"><text>1 package / 1 planned</text></a>'
+    svg = ET.fromstring(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        f'<g data-module="publications" data-layout="{layout}">'
+        '<text>NUGET / 1 PUBLISHED PACKAGE</text><text>EXAMPLE / 1 PLANNED</text>'
+        '<g data-node-id="publication:example" data-node-kind="publication">'
+        f'{details if layout == "detailed" else summary}</g></g></svg>'
+    )
+
+    return svg, state
+
+
+class FamilyLayoutTests(unittest.TestCase):
+    """Neither layout may present a planned package as published."""
+
+    def test_empty_section_is_omitted_when_no_family_is_visible(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        state['nodes'].clear()
+        state['edges'].clear()
+        svg.remove(svg[0])
+
+        # Act / Assert
+        validate_publications(svg, state)
+
+    def test_empty_section_cannot_hide_a_visible_family(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        svg.remove(svg[0])
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'publication layout'):
+            validate_publications(svg, state)
+
+    def test_legacy_documentation_preview(self) -> None:
+        # Arrange
+        path = support.ROOT / 'docs' / 'preview' / 'sourcefield.dark.svg'
+        svg = ET.parse(path).getroot()
+
+        # Act / Assert
+        validate_publications(svg, {})
+
+    def test_compact_summary_cannot_imply_a_version_without_an_observation(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        svg[0][2][0][0].text = '1.0 / 1 package / 1 planned'
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'compact caption'):
+            validate_publications(svg, state)
+
+    def test_compact_summary_shows_one_verified_version(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        state['packages'] = [{'id': 'example.lib', 'version': '2.0'}]
+        svg[0][2][0][0].text = '2.0 / 1 package / 1 planned'
+
+        # Act / Assert
+        validate_publications(svg, state)
+
+    def test_badge_link_does_not_replace_primary_package_link(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        svg[0][2][0].attrib.clear()
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'compact links'):
+            validate_publications(svg, state)
+
+    def test_missing_badge_icon(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        state['nodes'][0]['family_info']['badges'] = [{'label': 'Provider', 'icon': 'team/provider'}]
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'family artwork'):
+            validate_publications(svg, state)
+
+    def test_detailed_icon_must_match_planned_member(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+        state['nodes'][0]['family_info']['package_icons'] = {'Example.Lib.Adapter': 'team/planned'}
+        ET.SubElement(svg[0][2][2][0], 'g', {'data-icon': 'team/other'})
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'family artwork'):
+            validate_publications(svg, state)
+
+    def test_compact_summary(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+
+        # Act / Assert
+        validate_publications(svg, state)
+
+    def test_detailed_rows(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+
+        # Act / Assert
+        validate_publications(svg, state)
+
+    def test_compact_links_must_be_scoped_to_the_family(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        svg[0][2][0].set('href', 'https://www.nuget.org/packages/Example.Lib.Adapter/')
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'family link'):
+            validate_publications(svg, state)
+
+    def test_publication_count_excludes_plans(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        svg[0][0].text = 'NUGET / 2 PUBLISHED PACKAGES'
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'published count'):
+            validate_publications(svg, state)
+
+    def test_missing_plan_heading(self) -> None:
+        # Arrange
+        svg, state = family_fixture('compact')
+        svg[0].remove(svg[0][1])
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'planned count'):
+            validate_publications(svg, state)
+
+    def test_detailed_plans_require_unlinked_rows(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+        ET.SubElement(svg[0][2][2], 'a', {'href': state['nodes'][1]['url']})
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'planned row'):
+            validate_publications(svg, state)
+
+    def test_family_cannot_drop_published_link(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+        svg[0][2][0][0].attrib.clear()
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'published row'):
+            validate_publications(svg, state)
+
+    def test_ring_centers_must_match_state_coordinates(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+        state['nodes'][1]['x'] += 10
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'package position'):
+            validate_publications(svg, state)
+
+    def test_connector_must_meet_both_rows(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+        svg[0][2][1].set('d', 'M100 225V270')
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'connector'):
+            validate_publications(svg, state)
+
+    def test_missing_detailed_plan(self) -> None:
+        # Arrange
+        svg, state = family_fixture('detailed')
+        svg[0][2].remove(svg[0][2][2])
+
+        # Act / Assert
+        with self.assertRaisesRegex(AssertionError, 'row inventory'):
+            validate_publications(svg, state)
+
+
+if __name__ == '__main__':
+    unittest.main()

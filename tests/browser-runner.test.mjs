@@ -116,7 +116,8 @@ test('failed interaction reports its location and completed steps without profil
         await writeFile(join(site, 'pkg', 'sourcefield_wasm_bg.wasm'), '');
         await writeFile(runtime, 'export const chromium = { launch: async () => ({ close() {} }) };');
 
-        for (const [file, name] of [['simulation', 'Simulation'], ['icons', 'Icon'], ['field', 'Field']]) {
+        for (const [file, name] of [['simulation', 'Simulation'], ['icons', 'Icon'],
+            ['field', 'Field'], ['publications', 'Publication']]) {
             await writeFile(join(checks, `${file}.mjs`),
                 `export function run${name}Checks() { return { data: 'private value' }; }`);
         }
@@ -138,7 +139,7 @@ test('failed interaction reports its location and completed steps without profil
         assert.equal(report.passed, false);
         assert.equal(report.error.group, 'interactions');
         assert.match(report.error.stack.join('\n'), /tests\/integration\/interactions\.mjs:5:\d+/);
-        assert.deepEqual(report.error.completed, ['icons', 'simulation', 'keyboard']);
+        assert.deepEqual(report.error.completed, ['icons', 'publications', 'simulation', 'keyboard']);
         assert.doesNotMatch(evidence + failure.stderr, /private value/);
     } finally {
         await rm(temporary, { recursive: true });

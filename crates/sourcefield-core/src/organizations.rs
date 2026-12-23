@@ -107,6 +107,9 @@ pub struct OrganizationProject {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizationPublication {
+    /// Optional projection metadata and unlinked future packages, only for publications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_info: Option<Box<crate::PublicationFamily>>,
     /// Explicit compact labels for package IDs whose names do not share a uniform prefix.
     #[serde(default)]
     pub label_overrides: std::collections::BTreeMap<String, String>,
@@ -504,7 +507,18 @@ pub fn compose_organizations(
                 })
                 .collect();
 
+            let mut family_info = publication.family_info.clone();
+
+            if let Some(family) = &mut family_info {
+                for icon in family.icon_references_mut() {
+                    if !icon.starts_with("builtin:") {
+                        *icon = scoped(&organization.id, icon);
+                    }
+                }
+            }
+
             config.publications.push(PublicationConfig {
+                family_info,
                 label_overrides: publication.label_overrides.clone(),
                 id,
                 label: publication.label.clone(),
@@ -850,8 +864,13 @@ fn validate_manifest_icons(manifest: &OrganizationManifest) -> Result<(), Valida
         .projects
         .iter()
         .filter_map(|project| project.icon.as_deref());
+    let families = manifest
+        .publications
+        .iter()
+        .filter_map(|group| group.family_info.as_deref())
+        .flat_map(crate::PublicationFamily::icon_references);
 
-    for icon in projects {
+    for icon in projects.chain(families) {
         if !icon.starts_with("builtin:") {
             crate::validate_local_icon_id(icon)?;
         }

@@ -1,5 +1,6 @@
 //! Owner-scoped publication discovery, cached provenance, and README projection.
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -83,6 +84,7 @@ pub fn package_matches(publication: &PublicationConfig, id: &str) -> bool {
 pub fn expanded_config(config: &Config, snapshot: &Snapshot) -> Config {
     let mut expanded = config.clone();
     let mut grew = false;
+    let positioned = config.presentation.publication_layout.is_legacy();
 
     for group in &mut expanded.publications {
         let Some(owner) = publication_owner(config, group) else {
@@ -95,7 +97,10 @@ pub fn expanded_config(config: &Config, snapshot: &Snapshot) -> Config {
             .packages
             .iter()
             .filter(|package| {
-                package.version.is_some()
+                package
+                    .version
+                    .as_deref()
+                    .is_some_and(|version| !version.trim().is_empty())
                     && package
                         .owner
                         .as_deref()
@@ -116,30 +121,134 @@ pub fn expanded_config(config: &Config, snapshot: &Snapshot) -> Config {
         // WHY: Choose the same spelling for duplicate observations regardless of source order.
         additions.sort_unstable_by(|a, b| compare_ids(a, b).then_with(|| a.cmp(b)));
         additions.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        additions.sort_unstable();
-        let [x, mut y] = next_package_anchor(group);
+        let before = group.packages.len();
+        let mut next = positioned.then(|| next_package_anchor(group));
 
-        for id in additions {
-            let label = package_label(group, id);
-            group.packages.push(PackageConfig {
-                id: id.into(),
-                family: group.id.clone(),
-                summary: format!("{label} package"),
-                url: format!("https://www.nuget.org/packages/{id}/"),
-                anchor: Some([x, y]),
+        if let Some(family) = &mut group.family_info
+            && !family.planned.is_empty()
+        {
+            // Reserve every planned ID before normal discovery. Otherwise a preview seed
+            // could bypass eligibility merely by matching the group's discovery prefix.
+            let dated = usable_observation(snapshot);
+            family.planned.retain(|plan| {
+                let Ok(index) = additions.binary_search_by(|id| compare_ids(id, &plan.id)) else {
+                    return true;
+                };
+
+                additions.remove(index);
+
+                if !dated || !confirmed_plan(snapshot, &plan.id) {
+                    return true;
+                }
+
+                group
+                    .label_overrides
+                    .insert(plan.id.clone(), plan.label.clone());
+                group.packages.push(discovered_package(
+                    &group.id,
+                    &plan.id,
+                    plan.summary.clone(),
+                    &mut next,
+                ));
+
+                false
             });
-
-            y += crate::PACKAGE_ROW_SPACING;
         }
 
-        grew = true;
+        additions.sort_unstable();
+
+        for id in additions {
+            let summary = format!("{} package", package_label(group, id));
+
+            group
+                .packages
+                .push(discovered_package(&group.id, id, summary, &mut next));
+        }
+
+        grew |= group.packages.len() > before;
     }
 
-    if grew {
+    if grew && positioned {
         shift_publication_rows(config, &mut expanded);
     }
 
     expanded
+}
+
+/// Keep unconfirmed plans out of effective captures and public state, including replay.
+/// The caller has already selected approved owners and bounded discovery prefixes.
+pub(crate) fn retain_confirmed_plans(config: &Config, snapshot: &mut Snapshot) {
+    let plans = config
+        .publications
+        .iter()
+        .filter_map(|group| group.family_info.as_deref())
+        .flat_map(|family| &family.planned);
+
+    if snapshot.packages.is_empty() || plans.clone().next().is_none() {
+        return;
+    }
+
+    let dated = usable_observation(snapshot);
+    let unconfirmed = plans
+        .filter(|plan| !dated || !confirmed_plan(snapshot, &plan.id))
+        .map(|plan| plan.id.as_str())
+        .collect::<Vec<_>>();
+
+    snapshot.packages.retain(|package| {
+        !unconfirmed
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&package.id))
+    });
+}
+
+/// Only an unambiguous observation can promote a plan. The caller checks ownership.
+fn confirmed_plan(snapshot: &Snapshot, id: &str) -> bool {
+    let mut matching = snapshot
+        .packages
+        .iter()
+        .filter(|item| item.id.eq_ignore_ascii_case(id));
+
+    let Some(package) = matching.next() else {
+        return false;
+    };
+
+    if matching.next().is_some()
+        || package
+            .version
+            .as_deref()
+            .is_none_or(|v| v.trim().is_empty())
+    {
+        return false;
+    }
+
+    let source = format!("nuget:{id}");
+
+    !snapshot.sources.iter().any(|entry| {
+        entry.source.eq_ignore_ascii_case(&source)
+            && matches!(entry.status, DataStatus::Missing | DataStatus::Preview)
+    })
+}
+
+/// Adaptive views place rows after expansion, whereas legacy captures need fixed anchors.
+fn discovered_package(
+    family: &str,
+    id: &str,
+    summary: String,
+    next: &mut Option<[f32; 2]>,
+) -> PackageConfig {
+    let anchor = *next;
+
+    if let Some(point) = next {
+        point[1] += crate::PACKAGE_ROW_SPACING;
+    }
+
+    PackageConfig {
+        id: id.into(),
+        family: family.into(),
+        summary,
+        url: format!("https://www.nuget.org/packages/{id}/"),
+        anchor,
+    }
 }
 
 /// Resolve authored positions once in graph order and return the first free row.
@@ -301,6 +410,24 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
     }
 }
 
+/// A visible family may link only to its own publicly displayed project.
+/// The same rule controls the README and every SVG projection.
+pub(crate) fn publication_repository<'a>(
+    config: &'a Config,
+    group: &PublicationConfig,
+) -> Option<&'a str> {
+    config
+        .projects
+        .iter()
+        .find(|project| {
+            project.id == group.id
+                && project.domain == group.domain
+                && project.show_in_readme
+                && project.visibility == crate::Visibility::Public
+        })
+        .and_then(|project| project.repository.as_deref())
+}
+
 /// Render package Markdown from an already expanded, validated inventory.
 pub fn render_package_readme_prepared(config: &Config) -> String {
     let mut groups = config
@@ -316,20 +443,15 @@ pub fn render_package_readme_prepared(config: &Config) -> String {
     });
     let mut output = String::from("<!-- sourcefield:packages:start -->\n### NuGet\n");
     for group in groups {
-        let repository = config
-            .projects
-            .iter()
-            .find(|project| project.id == group.id && project.domain == group.domain)
-            .and_then(|project| project.repository.as_deref())
-            .or_else(|| {
-                // WHY: NuGet owner names need not be GitHub accounts. The domain owns
-                // the GitHub identity even when no matching public project exists.
-                config
-                    .domains
-                    .iter()
-                    .find(|domain| domain.id == group.domain)
-                    .map(|domain| domain.owner.as_str())
-            });
+        let repository = publication_repository(config, group).or_else(|| {
+            // WHY: NuGet owner names need not be GitHub accounts. The domain owns
+            // the GitHub identity even when no matching public project exists.
+            config
+                .domains
+                .iter()
+                .find(|domain| domain.id == group.domain)
+                .map(|domain| domain.owner.as_str())
+        });
 
         let label = markdown_text(&group.label);
 
@@ -341,21 +463,39 @@ pub fn render_package_readme_prepared(config: &Config) -> String {
             output.push_str(&format!("\n#### {label}\n\n"));
         }
 
-        let mut packages = group.packages.iter().collect::<Vec<_>>();
-        packages.sort_by(|left, right| {
-            left.anchor
-                .map(|anchor| anchor[1])
-                .unwrap_or(0.0)
-                .total_cmp(&right.anchor.map(|anchor| anchor[1]).unwrap_or(0.0))
-                .then(left.id.cmp(&right.id))
-        });
-
-        for package in packages {
-            output.push_str(&format!(
-                "- [{}]({})\n",
+        let mut write_package = |package: &PackageConfig| {
+            let _ = writeln!(
+                output,
+                "- [{}]({})",
                 markdown_text(&package.id),
                 markdown_destination(&package.url)
-            ));
+            );
+        };
+
+        // Compact cards share a single anchor for every member, so sorting by position
+        // would silently replace the author's sequence with lexical ID order.
+        if config.presentation.publication_layout.is_legacy() {
+            let mut packages = group.packages.iter().collect::<Vec<_>>();
+
+            packages.sort_by(|left, right| {
+                left.anchor
+                    .map(|anchor| anchor[1])
+                    .unwrap_or(0.0)
+                    .total_cmp(&right.anchor.map(|anchor| anchor[1]).unwrap_or(0.0))
+                    .then(left.id.cmp(&right.id))
+            });
+
+            packages.into_iter().for_each(write_package);
+        } else {
+            for package in &group.packages {
+                write_package(package);
+            }
+        }
+
+        if let Some(family) = &group.family_info {
+            for plan in &family.planned {
+                let _ = writeln!(output, "- {} (planned)", markdown_text(&plan.id));
+            }
         }
     }
 

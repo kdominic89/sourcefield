@@ -1,7 +1,7 @@
 //! Test complete motifs through the same SVG entry point as standalone project artwork.
 
 use serde_json::json;
-use sourcefield_core::NodeKind;
+use sourcefield_core::{NodeKind, PublicationLayout};
 
 use super::*;
 use crate::{render_svg, tests::fixture};
@@ -124,6 +124,36 @@ fn layered_timing_uses_shared_rules_and_independent_signal_phase() {
     );
     assert!(svg.contains("prefers-reduced-motion:reduce){[data-icon-seconds]"));
     assert!(!svg.contains(" style="));
+}
+
+#[test]
+fn family_metadata_activates_only_the_selected_projection() {
+    // Arrange
+    let (_, mut state) = fixture();
+    state.icons.insert("beacon".into(), layered());
+    state.presentation.publication_layout = PublicationLayout::Compact;
+    let group = state
+        .nodes
+        .iter_mut()
+        .find(|node| node.kind == NodeKind::Publication)
+        .unwrap();
+
+    group.family_info = Some(
+        serde_json::from_value(json!({
+            "badges": [{"label":"Core","icon":"beacon"}],
+            "package_icons": {"Example.Family0":"builtin:sourcefield"}
+        }))
+        .unwrap(),
+    );
+
+    // Act
+    let mut css = String::new();
+    layer_motion_styles(&mut css, &state);
+    let inactive = has_signals(&state);
+
+    // Assert
+    assert!(css.contains("animation-duration:48s"));
+    assert!(!inactive);
 }
 
 #[test]

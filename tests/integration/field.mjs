@@ -6,7 +6,9 @@ async function checkMotion(page, state) {
     return page.evaluate(state => {
         const svg = document.querySelector('#profile-view svg');
         const animations = svg.getAnimations({ subtree: true });
-        const rings = [...svg.querySelectorAll('[data-ring], [data-project-ring], [data-package-row]')];
+        const rings = [...svg.querySelectorAll(
+            '[data-ring], [data-project-ring], .rotate[data-package-row], [data-package-row] .rotate',
+        )];
         const originalTimes = animations.map(animation => animation.currentTime);
 
         /** Map the approved ring identity to clockwise (1) or counterclockwise (-1). */
@@ -24,7 +26,7 @@ async function checkMotion(page, state) {
                 return element.dataset.projectRing === 'middle' ? -1 : 1;
             }
 
-            return Number(element.dataset.packageRow) % 2 === 1 ? -1 : 1;
+            return Number(element.closest('[data-package-row]').dataset.packageRow) % 2 === 1 ? -1 : 1;
         }
 
         /** Include ancestor transforms, so nested rotation cancellation is observable. */
@@ -62,9 +64,13 @@ async function checkMotion(page, state) {
             const projects = visible.filter(node => node.kind === 'project' && !full(node));
             const personalDomains = domains.filter(node => node.scope !== 'organization');
             const personalProjects = projects.filter(project => personalDomains.some(domain => domain.domain === project.domain));
-            const expectedRings = domains.length * 2 + projects.length * 2 + packages.length;
-            const expectedSignals = personalProjects.length
-                + packages.length;
+            const layout = state.presentation?.publication_layout ?? 'legacy';
+            const publicationRows = [...svg.querySelectorAll('[data-package-row]')];
+            const fallbackRows = publicationRows.filter(row => !row.querySelector('[data-icon]')).length;
+            const legacyPackages = layout === 'legacy' ? packages.length : 0;
+            const expectedRings = domains.length * 2 + projects.length * 2 +
+                (layout === 'detailed' ? fallbackRows : legacyPackages);
+            const expectedSignals = personalProjects.length + legacyPackages;
 
             if (directions.length !== expectedRings || signals.length !== expectedSignals) {
                 throw new Error(`Missing animation markers: ${directions.length} rings, ${signals.length} signals`);
@@ -262,12 +268,53 @@ async function checkConnections(page, state) {
         }
 
         const columns = [];
+        const publicationLayout = state.presentation?.publication_layout ?? 'legacy';
 
         const groups = state.nodes.filter(node => node.kind === 'publication' && node.show_in_readme)
             .sort((left, right) => left.x - right.x);
         const scale = state.canvas.width / 1800;
 
         for (const group of groups) {
+            if (publicationLayout === 'compact') {
+                columns.push(null);
+                continue;
+            }
+
+            if (publicationLayout === 'detailed') {
+                const family = svg.querySelector(`[data-node-id="${CSS.escape(group.id)}"]`);
+                const rows = [...family.querySelectorAll('[data-package-row]')];
+                const memberIds = state.edges.filter(edge => edge.from === group.id &&
+                    edge.kind === 'publishes' && edge.show_in_readme).map(edge => edge.to);
+                const publishedCount = state.nodes.filter(node => node.kind === 'package' &&
+                    node.show_in_readme && memberIds.includes(node.id)).length;
+                const plannedCount = group.family_info?.planned?.length ?? 0;
+
+                if (rows.length !== publishedCount + plannedCount) throw new Error('Missing detailed package row');
+
+                const centers = rows.map(row => row.querySelector('g[transform]').transform.baseVal.getItem(0).matrix);
+                const paths = [...family.querySelectorAll('.package-connector')];
+
+                if (paths.length !== Math.max(0, rows.length - 1)) {
+                    throw new Error('Missing detailed package connector');
+                }
+
+                for (let index = 0; index < paths.length; index++) {
+                    const path = paths[index];
+                    const start = path.getPointAtLength(0);
+                    const end = path.getPointAtLength(path.getTotalLength());
+                    const first = centers[index];
+                    const second = centers[index + 1];
+
+                    if (Math.abs(start.x - first.e) > .005 || Math.abs(end.x - second.e) > .005 ||
+                        Math.abs(start.y - first.f - 30) > .005 || Math.abs(second.f - end.y - 30) > .005) {
+                        throw new Error('Detailed package connector does not meet its two icon boundaries');
+                    }
+                }
+
+                columns.push(centers[0]?.e ?? null);
+                continue;
+            }
+
             const childIds = state.edges.filter(edge => edge.from === group.id && edge.kind === 'publishes')
                 .map(edge => edge.to);
             const children = state.nodes.filter(node => node.kind === 'package' && node.show_in_readme && childIds.includes(node.id))

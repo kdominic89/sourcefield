@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { expectedPackageLinks } from './publications.mjs';
 
 /**
  * Exercise keyboard, touch, WASM, responsive layout, and failure recovery in Chromium.
@@ -98,7 +99,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
         const packageState = await (await context.request.get(new URL('profile-state.json', base).href)).json();
         const expectedPackages = packageState.nodes.filter(node => node.kind === 'package' && node.show_in_readme);
         assert.ok(expectedPackages.length > 0);
-        assert.deepEqual([...packageLinks].sort(), expectedPackages.map(node => node.url).sort());
+        assert.deepEqual([...packageLinks].sort(), expectedPackageLinks(packageState).sort());
         await firstPackage.focus();
 
         assert.equal(await firstPackage.evaluate(element => document.activeElement === element), true);

@@ -38,32 +38,117 @@ fn state() -> ProfileState {
     build_state(&config, &snapshot, "2026-09-05T12:00:00Z").unwrap()
 }
 
+const PROJECTS: &str = "<!-- sourcefield:projects:start -->old<!-- sourcefield:projects:end -->";
+const PACKAGES: &str = "<!-- sourcefield:packages:start -->old<!-- sourcefield:packages:end -->";
+
 #[test]
 fn readme_update_preserves_authored_prose() {
-    let text =
-        "intro\n<!-- sourcefield:projects:start -->old<!-- sourcefield:projects:end -->\nfooter";
+    // Arrange
+    let text = format!("intro\r\n{PROJECTS}\r\nnotes\r\n{PACKAGES}\r\nfooter");
 
-    let updated = replace_section(text, "projects", "new").unwrap();
+    // Act
+    let updated = update_readme(&text, "repos", "nuget").unwrap();
 
-    assert_eq!(updated, "intro\nnew\nfooter");
+    // Assert
+    assert_eq!(updated, "intro\r\nrepos\r\nnotes\r\nnuget\r\nfooter");
+}
+
+#[test]
+fn readme_accepts_packages_before_projects() {
+    // Arrange
+    let text = format!("intro\n{PACKAGES}{PROJECTS}\nfooter");
+
+    // Act
+    let updated = update_readme(&text, "repos", "nuget").unwrap();
+
+    // Assert
+    assert_eq!(updated, "intro\nnugetrepos\nfooter");
 }
 
 #[test]
 fn duplicate_readme_markers_are_rejected() {
-    let text = "<!-- sourcefield:projects:start --><!-- sourcefield:projects:start --><!-- sourcefield:projects:end -->";
+    // Arrange
+    let text = format!("{PROJECTS}{PROJECTS}{PACKAGES}");
 
-    let result = replace_section(text, "projects", "new");
+    // Act
+    let error = update_readme(&text, "repos", "nuget").unwrap_err();
 
-    assert!(result.is_err());
+    // Assert
+    assert_eq!(
+        error.to_string(),
+        "README requires exactly one projects marker pair"
+    );
 }
 
 #[test]
 fn reversed_readme_markers_are_rejected() {
-    let text = "<!-- sourcefield:projects:end --><!-- sourcefield:projects:start -->";
+    // Arrange
+    let text =
+        format!("<!-- sourcefield:projects:end --><!-- sourcefield:projects:start -->{PACKAGES}");
 
-    let result = replace_section(text, "projects", "new");
+    // Act
+    let error = update_readme(&text, "repos", "nuget").unwrap_err();
 
-    assert!(result.is_err());
+    // Assert
+    assert_eq!(error.to_string(), "README projects markers are reversed");
+}
+
+#[test]
+fn crossing_managed_sections_are_rejected() {
+    // Arrange
+    let text = concat!(
+        "<!-- sourcefield:projects:start --><!-- sourcefield:packages:start -->",
+        "<!-- sourcefield:projects:end --><!-- sourcefield:packages:end -->"
+    );
+
+    // Act
+    let error = update_readme(text, "repos", "nuget").unwrap_err();
+
+    // Assert
+    assert_eq!(
+        error.to_string(),
+        "README project and package sections overlap"
+    );
+}
+
+#[test]
+fn packages_cannot_contain_projects() {
+    // Arrange
+    let text = PACKAGES.replace("old", PROJECTS);
+
+    // Act
+    let error = update_readme(&text, "repos", "nuget").unwrap_err();
+
+    // Assert
+    assert_eq!(
+        error.to_string(),
+        "README project and package sections overlap"
+    );
+}
+
+#[tokio::test]
+async fn nested_package_markers_leave_the_original_readme_and_profile_intact() {
+    // Arrange
+    let directory = TemporaryDirectory::new();
+    preview(&directory.0, false, &[]).await.unwrap();
+    let before = actual_owned_digests(&directory.0);
+    let readme = directory.0.join("README.md");
+    let text = include_str!("../../../examples/consumer-readme.md")
+        .replace("<!-- sourcefield:projects:end -->", "")
+        + "<!-- sourcefield:projects:end -->\n";
+
+    fs::write(&readme, &text).unwrap();
+
+    // Act
+    let result = preview(&directory.0, false, std::slice::from_ref(&readme)).await;
+
+    // Assert
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "README project and package sections overlap"
+    );
+    assert_eq!(fs::read_to_string(readme).unwrap(), text);
+    assert_eq!(actual_owned_digests(&directory.0), before);
 }
 
 #[test]
@@ -326,6 +411,16 @@ fn output_outside_root_is_rejected() {
 
 /// Execute preview/replay using isolated outputs and the synthetic checked-in configuration.
 async fn preview(directory: &Path, locked: bool, readmes: &[PathBuf]) -> Result<()> {
+    preview_with_policy(directory, locked, false, readmes).await
+}
+
+/// Select the same history switches as an offline CLI invocation.
+async fn preview_with_policy(
+    directory: &Path,
+    locked: bool,
+    no_history: bool,
+    readmes: &[PathBuf],
+) -> Result<()> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let config = directory.join("profile.toml");
 
@@ -346,7 +441,7 @@ async fn preview(directory: &Path, locked: bool, readmes: &[PathBuf]) -> Result<
         adopt_existing: false,
         strict_live: false,
         private_counts: false,
-        no_history: false,
+        no_history,
     })
     .await
 }

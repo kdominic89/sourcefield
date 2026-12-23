@@ -304,7 +304,7 @@ def fetch_json(url: str) -> dict:
 
     document = json.loads(data, object_pairs_hook=unique_object)
     if not isinstance(document, dict):
-        raise ValueError("release metadata must be a JSON object")
+        raise TypeError("release metadata must be a JSON object")
 
     return document
 

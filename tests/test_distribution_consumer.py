@@ -5,8 +5,9 @@ import os
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 import support
@@ -140,6 +141,68 @@ class CandidateBoundaryTests(unittest.TestCase):
     def test_candidate_rejects_parent_paths(self):
         with self.assertRaisesRegex(ValueError, "consumer-relative"):
             relative_path("../README.md")
+
+
+class MetadataCleanupTests(unittest.TestCase):
+    """Retry only read-only object failures under both supported rmtree callback protocols."""
+
+    def assert_permission_retry(self, version: tuple[int, int], callback: str) -> None:
+        """Exercise the version-specific callback with the exception form supplied by shutil."""
+        # Arrange
+        metadata = Path("candidate/.git")
+        name = str(metadata / "objects" / "blob")
+        unlink = Mock()
+        failure = PermissionError("read-only object")
+        argument = failure if callback == "onexc" else (type(failure), failure, None)
+
+        def remove(path: Path, **kwargs: Callable[..., None]) -> None:
+            """Simulate a single permission error in the private checkout."""
+            kwargs[callback](unlink, name, argument)
+
+        with patch.object(consumer_candidate.sys, "version_info", version), \
+                patch.object(consumer_candidate.shutil, "rmtree", side_effect=remove) as delete, \
+                patch.object(Path, "chmod") as chmod:
+
+            # Act
+            consumer_candidate.remove_git_metadata(metadata)
+
+        # Assert
+        self.assertEqual(delete.call_args.args, (metadata,))
+        self.assertEqual(list(delete.call_args.kwargs), [callback])
+        chmod.assert_called_once_with(0o700)
+        unlink.assert_called_once_with(name)
+
+    def test_python_311_adapts_exception_tuple(self) -> None:
+        """Python 3.11 reports errors through onerror."""
+        self.assert_permission_retry((3, 11), "onerror")
+
+    def test_python_312_uses_exception_directly(self) -> None:
+        """Python 3.12 and later use onexc."""
+        self.assert_permission_retry((3, 12), "onexc")
+
+    def test_unrelated_cleanup_failure_propagates_without_retry(self) -> None:
+        """A missing file or I/O error cannot be fixed by changing permissions."""
+        # Arrange
+        failure = OSError("I/O error")
+        unlink = Mock()
+
+        def remove(path: Path, *, onexc: Callable[..., None]) -> None:
+            """Supply the original exception so the caller can report the actual failure."""
+            onexc(unlink, str(path), failure)
+
+        # Act
+        with (
+            patch.object(consumer_candidate.sys, "version_info", (3, 12)),
+            patch.object(consumer_candidate.shutil, "rmtree", side_effect=remove),
+            patch.object(Path, "chmod") as chmod,
+            self.assertRaises(OSError) as caught,
+        ):
+            consumer_candidate.remove_git_metadata(Path("candidate/.git"))
+
+        # Assert
+        self.assertIs(caught.exception, failure)
+        chmod.assert_not_called()
+        unlink.assert_not_called()
 
 
 class PortablePathTests(unittest.TestCase):

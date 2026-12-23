@@ -84,9 +84,18 @@ def build_lock(root: Path) -> Iterator[None]:
         os.close(descriptor)
 
 
+def tool_environment() -> dict[str, str]:
+    """Preserve build settings while isolating native tools from inherited loader controls."""
+    # Audit modules and fallback paths can redirect library loading even with preload disabled.
+    return {key: value for key, value in os.environ.items() if not key.startswith(("LD_", "DYLD_"))}
+
+
 def host_target(root: Path) -> str:
     """Read rustc's native host rather than inheriting Cargo's configured build target."""
-    result = subprocess.run(["rustc", "-vV"], cwd=root, check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ["rustc", "-vV"], cwd=root, env=tool_environment(), check=True, capture_output=True, text=True
+    )
+
     hosts = re.findall(r"^host: ([a-z0-9_]+(?:-[a-z0-9_]+){2,4})$", result.stdout, re.MULTILINE)
     if len(hosts) != 1:
         raise ValueError("rustc must report exactly one canonical native host")
@@ -102,7 +111,7 @@ def cargo_artifact(root: Path, package: str, target: str, *, offline: bool) -> P
         command.append("--offline")
 
     candidates = []
-    process = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE)
+    process = subprocess.Popen(command, cwd=root, env=tool_environment(), stdout=subprocess.PIPE)
     try:
         assert process.stdout is not None
         while line := process.stdout.readline(MAX_CARGO_LINE + 1):
@@ -186,10 +195,8 @@ def build(root: Path, *, offline: bool = False) -> None:
         with tempfile.TemporaryDirectory(prefix="wasm-", dir=root / "build") as temporary:
             staging = Path(temporary)
             # Bound worker stacks on many-core hosts; this small module does not need a host-wide pool.
-            environment = dict(os.environ, RAYON_NUM_THREADS="1", BINARYEN_CORES="1")
-            # Keep loader overrides from replacing the authenticated optimizer or its companion library.
-            for name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES"):
-                environment.pop(name, None)
+            environment = tool_environment()
+            environment.update(RAYON_NUM_THREADS="1", BINARYEN_CORES="1")
 
             subprocess.run([str(bindings), str(wasm), str(staging)], cwd=root, env=environment, check=True)
             validate_bundle(staging)

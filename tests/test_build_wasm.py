@@ -65,6 +65,35 @@ class CargoArtifactTests(unittest.TestCase):
         self.assertIn("--release", command)
         self.assertIn("--offline", command)
 
+    def test_rustc_host_probe_ignores_loader_overrides(self) -> None:
+        """Protect the host probe before selecting a platform-specific optimizer."""
+        # Arrange
+        response = subprocess.CompletedProcess(["rustc", "-vV"], 0, stdout="host: x86_64-unknown-linux-gnu")
+        with patch.dict(os.environ, {"DYLD_FRAMEWORK_PATH": "override"}), \
+                patch.object(build_wasm.subprocess, "run", return_value=response) as probe:
+
+            # Act
+            host = build_wasm.host_target(self.root)
+
+        # Assert
+        self.assertEqual(host, "x86_64-unknown-linux-gnu")
+        self.assertIsNone(probe.call_args.kwargs["env"].get("DYLD_FRAMEWORK_PATH"))
+
+    def test_cargo_keeps_build_settings_without_loader_overrides(self) -> None:
+        """Keep ordinary Cargo configuration available to the isolated process."""
+        # Arrange
+        process = self.process([self.message()])
+        with patch.dict(os.environ, {"LD_AUDIT": "override", "CARGO_TARGET_DIR": "target"}), \
+                patch.object(build_wasm.subprocess, "Popen", return_value=process) as spawn:
+
+            # Act
+            build_wasm.cargo_artifact(self.root, "sourcefield-wasm", "wasm32-unknown-unknown", offline=True)
+
+        # Assert
+        environment = spawn.call_args.kwargs["env"]
+        self.assertIsNone(environment.get("LD_AUDIT"))
+        self.assertEqual(environment["CARGO_TARGET_DIR"], "target")
+
     def test_duplicate_artifacts_are_rejected(self):
         # Arrange
         with patch.object(build_wasm.subprocess, "Popen", return_value=self.process([self.message()] * 2)):
@@ -144,6 +173,31 @@ class BuildPublicationTests(unittest.TestCase):
                              return_value=self.private_optimizer), \
                 patch.object(build_wasm, "create_manifest", return_value={"source_fingerprint": "new"}) as manifest:
             yield optimizer, manifest
+
+    def test_producers_ignore_loader_overrides_without_changing_parent(self) -> None:
+        """Both native tools must run with bounded workers and no external loader controls."""
+        # Arrange
+        overrides = dict.fromkeys((
+            "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "LD_DEBUG_OUTPUT",
+            "DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_FALLBACK_LIBRARY_PATH",
+            "DYLD_FRAMEWORK_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_VERSIONED_LIBRARY_PATH",
+        ), "override")
+
+        environments = []
+
+        def observe(command: list[str], *, env: dict[str, str], **kwargs: object) -> None:
+            """Record only test settings so an assertion cannot log the caller's environment."""
+            environments.append((overrides.keys() & env.keys(), env["RAYON_NUM_THREADS"], env["BINARYEN_CORES"]))
+            self.producer(command, env=env, **kwargs)
+
+        with patch.dict(os.environ, overrides), self.dependencies(producer=observe):
+
+            # Act
+            build_wasm.build(self.root, offline=True)
+
+            # Assert
+            self.assertEqual(environments, [(set(), "1", "1"), (set(), "1", "1")])
+            self.assertEqual(os.environ["LD_AUDIT"], "override")
 
     def test_success_publishes_fresh_pair_before_manifest(self):
         # Arrange

@@ -337,12 +337,21 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
     return state
 
 
-def validate_svg_payload(raw: str) -> None:
-    """Reject executable SVG and external rendering resources, while allowing public links."""
+def _parse_svg(raw: str) -> ET.Element:
+    """Reject declarations before the XML parser can expand internal entities."""
     if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", raw, re.IGNORECASE):
         fail("SVG declarations are forbidden")
 
-    tree = ET.fromstring(raw)
+    return ET.fromstring(raw)
+
+
+def validate_svg_payload(raw: str) -> None:
+    """Validate standalone SVG text under the same policy as generated files."""
+    _validate_svg_tree(_parse_svg(raw))
+
+
+def _validate_svg_tree(tree: ET.Element) -> None:
+    """Reject executable SVG and external rendering resources, while allowing public links."""
     allowed = {
         "svg",
         "title",
@@ -449,9 +458,10 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
             fail(f"{name} exceeds the 900 KB README budget")
 
         try:
-            tree = ET.fromstring(raw)
+            tree = _parse_svg(raw)
         except ET.ParseError as error:
             fail(f"invalid SVG {name}: {error}")
+
         if local_name(tree.tag) != "svg":
             fail(f"{name} root element is not svg")
 
@@ -464,7 +474,7 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
         if tree.find(f"{namespace}title") is None or tree.find(f"{namespace}desc") is None:
             fail(f"{name} requires accessible title and description")
 
-        validate_svg_payload(raw)
+        _validate_svg_tree(tree)
         if orbital:
             validate_projection(tree, state, motion=not name.endswith("static.svg"))
 

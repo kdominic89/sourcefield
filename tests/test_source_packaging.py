@@ -1,17 +1,84 @@
 """Verify reproducible source archives and their source-only filesystem boundary."""
 
+import hashlib
+import posixpath
+import re
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-import hashlib
-import posixpath
-import re
 from urllib.parse import unquote, urlsplit
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support import ROOT
+
 import package_source as packager
+
+
+class ArchiveDestinationTests(unittest.TestCase):
+    """Keep package outputs from replacing any source through path or file aliases."""
+
+    def setUp(self) -> None:
+        """Create a valid source file in a temporary source tree."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.readme = self.root / "README.md"
+        self.readme.write_bytes(b"source")
+        (self.root / "scripts").mkdir()
+
+    def test_direct_destination_is_rejected(self) -> None:
+        """A literal source destination must keep its original contents."""
+        output = self.readme
+
+        with self.assertRaisesRegex(ValueError, "overwrite a source file"):
+            packager.package(self.root, output)
+
+        self.assertEqual(self.readme.read_bytes(), b"source")
+
+    def test_parent_alias_is_rejected(self) -> None:
+        """A lexical parent component must not bypass source ownership."""
+        output = self.root / "scripts/../README.md"
+
+        with self.assertRaisesRegex(ValueError, "overwrite a source file"):
+            packager.package(self.root, output)
+
+        self.assertEqual(self.readme.read_bytes(), b"source")
+        self.assertFalse((self.root / "README.md.sha256").exists())
+
+    def test_parent_symlink_alias_is_rejected(self) -> None:
+        """A linked directory can resolve to the source root."""
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+
+        with self.assertRaisesRegex(ValueError, "overwrite a source file"):
+            packager.package(self.root, alias / "README.md")
+
+        self.assertEqual(self.readme.read_bytes(), b"source")
+
+    def test_checksum_identity_is_checked_before_publication(self) -> None:
+        """A sidecar sharing a source inode must block both writes."""
+        output = self.root / "package.zip"
+        checksum = self.root / "package.zip.sha256"
+        checksum.hardlink_to(self.readme)
+
+        with self.assertRaisesRegex(ValueError, "overwrite a source file"):
+            packager.package(self.root, output)
+
+        self.assertFalse(output.exists())
+        self.assertTrue(checksum.samefile(self.readme))
+
+    def test_case_alias_is_rejected_on_case_insensitive_volumes(self) -> None:
+        """Reject alternate path spellings when the host resolves both to one file."""
+        output = self.root / "readme.md"
+
+        if not output.exists():
+            self.skipTest("case-sensitive filesystem")
+
+        with self.assertRaisesRegex(ValueError, "overwrite a source file"):
+            packager.package(self.root, output)
+
+        self.assertEqual(self.readme.read_bytes(), b"source")
 
 
 class PackageTests(unittest.TestCase):
@@ -120,7 +187,7 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(archive.read(f"sourcefield/{name}"), name.encode("ascii"))
 
     def test_actual_archive_contains_relative_links_from_every_shipped_markdown_document(self):
-        root = Path(__file__).resolve().parents[1]
+        root = ROOT
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "source.zip"
 
@@ -225,12 +292,13 @@ class PackageTests(unittest.TestCase):
     def test_actual_archive_contains_complete_browser_build_sources(self):
         """Ship the producer implementation without requiring installed build tools."""
         # Arrange
-        root = Path(__file__).resolve().parents[1]
+        root = ROOT
         required = {
             "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml",
             "tools/binaryen.json", "tools/sourcefield-wasm/Cargo.toml",
             "tools/sourcefield-wasm/src/main.rs", "scripts/build-wasm.sh",
             "scripts/build_wasm.py", "scripts/sourcefield_tools/binaryen.py",
+            "scripts/sourcefield_tools/runtime.py",
         }
 
         with tempfile.TemporaryDirectory() as temporary:

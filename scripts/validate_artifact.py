@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Validate the public SOURCEFIELD artifact with Python's standard library."""
+"""Validate the public SOURCEFIELD artifact with Python's standard library.
+
+Why Python: Publication needs an independent check of the native generator output.
+"""
 
 from __future__ import annotations
 
@@ -17,11 +20,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from sourcefield_tools.artifacts import digest_file
+from sourcefield_tools.runtime import MAX_FILE_BYTES, RUNTIME_FILES
 from sourcefield_tools.workflow_policy import validate_workflows
 
-
 SVG_FILES = ("sourcefield.dark.svg", "sourcefield.light.svg", "sourcefield.static.svg")
-BROWSER_FILES = ("index.html", "app.css", "app.js", "profile-state.json", "simulation-fallback.js")
+BROWSER_FILES = tuple(name for name in RUNTIME_FILES if not name.startswith("pkg/"))
 
 
 class HtmlResources(HTMLParser):
@@ -61,21 +65,31 @@ def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+def require_file(path: Path) -> None:
+    """Check each path component before reading any generated artifact."""
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+        fail(f"required file must not traverse a symlink: {path}")
+
+    if not path.is_file():
+        fail(f"missing required artifact file: {path}")
+
+
 def require_files(root: Path, assets: Path | None = None, docs: Path | None = None,
                   config: Path | None = None, readme: Path | None = None) -> None:
     """Check generated consumer files without requiring copied generator implementation."""
     assets = assets or root / "assets"
     docs = docs or root / "docs"
     paths = [assets / name for name in (*SVG_FILES, "profile-state.json")]
-    paths.extend(docs / name for name in BROWSER_FILES)
+    paths.extend(docs / name for name in (*BROWSER_FILES, *SVG_FILES, "profile-state.json"))
     paths.extend((config or root / "config/profile.toml", readme or root / "README.md"))
 
     for path in paths:
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
-            fail(f"required file must not traverse a symlink: {path}")
+        require_file(path)
 
-        if not path.is_file():
-            fail(f"missing required artifact file: {path}")
+    # WHY: SVG payload checks inspect the README assets. Require the site to serve those exact bytes.
+    for name in SVG_FILES:
+        if digest_file(assets / name) != digest_file(docs / name):
+            fail(f"README and Pages SVG bytes differ: {name}")
 
 
 def validate_config(root: Path, config_path: Path | None = None) -> dict[str, Any]:
@@ -348,7 +362,7 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
     assets = assets or root / "assets"
     state = load_json(assets / "profile-state.json")
     namespace = "{http://www.w3.org/2000/svg}"
-    for name in ("sourcefield.dark.svg", "sourcefield.light.svg", "sourcefield.static.svg"):
+    for name in SVG_FILES:
         path = assets / name
         raw = path.read_text(encoding="utf-8")
         if len(raw.encode("utf-8")) > 900_000:
@@ -408,10 +422,6 @@ def validate_readme_and_site(root: Path, config: dict[str, Any], assets: Path | 
     if "https://" in " ".join(parser.scripts + parser.styles):
         fail("Pages runtime resources must not use a CDN")
 
-    for relative in ("app.js", "app.css", "simulation-fallback.js"):
-        if not (docs / relative).is_file():
-            fail(f"missing browser resource {relative}")
-
 
 def validate_public_secret_surface(root: Path, assets: Path | None = None,
                                    docs: Path | None = None, config_path: Path | None = None) -> None:
@@ -434,17 +444,44 @@ def validate_public_secret_surface(root: Path, assets: Path | None = None,
                     fail(f"possible token found in public artifact: {path}")
 
 
-def validate_wasm(root: Path, require_wasm: bool, docs: Path | None = None) -> str | None:
-    """Check the module header; runtime behavior is covered by browser tests."""
-    path = (docs or root / "docs") / "pkg/sourcefield_wasm_bg.wasm"
-    if not path.is_file():
-        if require_wasm:
-            fail("compiled WebAssembly is required but docs/pkg/sourcefield_wasm_bg.wasm is missing")
+def validate_runtime_files(docs: Path) -> None:
+    """Require the complete producer inventory and bind every served asset to its hash."""
+    manifest_path = docs / "runtime-manifest.json"
+    require_file(manifest_path)
+    manifest = load_json(manifest_path)
 
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        fail("unsupported runtime manifest schema")
+
+    files = manifest.get("files")
+
+    # WHY: Only producer-owned names may select files. The manifest cannot remove or add paths.
+    if not isinstance(files, dict) or files.keys() != set(RUNTIME_FILES):
+        fail("runtime manifest inventory differs from the required bundle")
+
+    for name in RUNTIME_FILES:
+        path = docs / name
+        require_file(path)
+
+        if not 0 < path.stat().st_size <= MAX_FILE_BYTES:
+            fail(f"runtime asset must contain 1 byte to 16 MiB: {name}")
+
+        if digest_file(path) != files[name]:
+            fail(f"runtime asset digest differs from the manifest: {name}")
+
+
+def validate_wasm(root: Path, require_wasm: bool, docs: Path | None = None) -> str | None:
+    """Verify the complete compiled runtime or report a source-only fallback preview."""
+    docs = docs or root / "docs"
+    path = docs / "pkg/sourcefield_wasm_bg.wasm"
+    compiled = (path, docs / "pkg/sourcefield_wasm.js", docs / "runtime-manifest.json")
+    if not require_wasm and not any(item.exists() or item.is_symlink() for item in compiled):
         return (
             "compiled WebAssembly is not checked in; the local JavaScript bootstrap works "
             "immediately and the update workflow builds the Rust module"
         )
+
+    validate_runtime_files(docs)
 
     with path.open("rb") as handle:
         payload = handle.read(8)
@@ -582,18 +619,18 @@ def main() -> int:
         validate_readme_and_site(root, config, assets, docs, readme)
         passed.append("README fallbacks and GitHub Pages runtime resources are local and complete")
 
+        wasm_warning = validate_wasm(root, args.require_wasm, docs)
+        if wasm_warning:
+            warnings.append(wasm_warning)
+        else:
+            passed.append("compiled runtime files match the complete manifest and WebAssembly header")
+
         validate_public_secret_surface(root, assets, docs, config_path)
         passed.append("no common GitHub token signatures were detected in generated public data")
 
         if args.workflow_root:
             validate_workflows(args.workflow_root.resolve())
             passed.append("workflow source actions use immutable pins and the committed lockfile")
-
-        wasm_warning = validate_wasm(root, args.require_wasm, docs)
-        if wasm_warning:
-            warnings.append(wasm_warning)
-        else:
-            passed.append("the local WebAssembly binary has a valid module header")
 
     except (AssertionError, KeyError, TypeError, ValueError, OSError, tomllib.TOMLDecodeError) as error:
         failure = str(error)

@@ -12,6 +12,7 @@ fn mixed_family() -> Config {
         toml::from_str(include_str!("../../../../config/profile.toml")).unwrap();
 
     config.publications[0].family_info = Some(Box::new(PublicationFamily {
+        release_policy: false,
         accent: None,
         badges: vec![FamilyBadge {
             label: "Adapter".into(),

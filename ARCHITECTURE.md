@@ -23,6 +23,14 @@ push or deploy. Consumer automation publishes an already validated candidate.
   discovery happens before publication layout so new releases and retained plans share one
   measured canvas. The renderer reuses a borrowed family index across all three SVG variants.
 - `sourcefield-collector`: scoped public GitHub/NuGet collection and bounded discovery.
+  Its release policy reader admits literal branch targets without evaluating build logic.
+  Authenticated reads check public visibility and repository identity on both sides of
+  each policy collection. A permissive refresh can recover dated targets before NuGet
+  pagination, keeping registry observations independent of GitHub availability.
+  The collector reduces verified NuGet history to one stable version per active major and
+  member. Core scopes those observations to the public repository, validates the detached
+  state and hashes the scoped evidence before rendering. Frameworks remain independent of
+  package majors. The capture stores neither upstream files nor a full version history.
 - `sourcefield-render`: static/animated SVG projections.
 - `sourcefield-cli`: orchestration, import/replay policy and explicit filesystem destinations.
 - `sourcefield-wasm`: browser simulation over numeric position/link buffers supplied by JavaScript.

@@ -5,6 +5,55 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod history_policy;
 
+mod release_diagnostics {
+    use super::{Snapshot, SnapshotMode, fixture_config, require_live};
+    use sourcefield_core::{DataStatus, PublicationFamily, SourceStatus};
+
+    #[test]
+    fn missing_policy_is_diagnosed_even_when_overall_status_claims_live() {
+        // Arrange
+        let mut config = fixture_config();
+        config.publications[0].family_info = Some(Box::new(PublicationFamily {
+            release_policy: true,
+            ..Default::default()
+        }));
+        let snapshot = Snapshot {
+            mode: SnapshotMode::Live,
+            ..Default::default()
+        };
+
+        // Act
+        let result = require_live(&config, &snapshot, true);
+
+        // Assert
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(
+            "github:release-policy:sample-labs/Sample.EntityFrameworkCore.MySql=Missing"
+        ));
+    }
+
+    #[test]
+    fn unrequested_release_source_cannot_expose_an_unapproved_repository() {
+        // Arrange
+        let config = fixture_config();
+        let snapshot = Snapshot {
+            sources: vec![SourceStatus {
+                source: "github:release-policy:unselected/private".into(),
+                status: DataStatus::Missing,
+            }],
+            ..Default::default()
+        };
+
+        // Act
+        let result = require_live(&config, &snapshot, true);
+
+        // Assert
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("withheld"));
+        assert!(!message.contains("unselected/private"));
+    }
+}
+
 /// Each test owns its filesystem to avoid accidental coupling through parallel execution.
 struct TemporaryDirectory(PathBuf);
 
@@ -751,7 +800,11 @@ async fn refresh_fixture(directory: &Path, strict: bool, observed: Result<Snapsh
             no_history: false,
         },
         CollectionAccess::default(),
-        async move |_, _, _, _| observed,
+        async move |_, _, _, _, policy_cache| {
+            assert_eq!(policy_cache.is_some(), !strict);
+
+            observed
+        },
     )
     .await
 }
@@ -990,7 +1043,7 @@ async fn access_fixture(
             no_history: false,
         },
         access,
-        async |_, requested, _, _| {
+        async |_, requested, _, _, _| {
             observed_request.set(requested);
             let mut snapshot = live_observation();
             snapshot.private_repository_count = Some(27);
@@ -1541,7 +1594,7 @@ async fn capture_generation(
             no_history: true,
         },
         CollectionAccess::default(),
-        async move |_, _, _, _| observed,
+        async move |_, _, _, _, _| observed,
     )
     .await
 }
@@ -1855,7 +1908,7 @@ async fn first_strict_refresh_rejects_unsupported_selected_seed_before_collectio
             no_history: true,
         },
         CollectionAccess::default(),
-        async |_, _, _, _| {
+        async |_, _, _, _, _| {
             collected.set(true);
 
             Ok(live_observation())

@@ -2,7 +2,7 @@
 
 use crate::{
     Config, FamilyBadge, OrbitalLabel, ProfileVariant, PublicationConfig, PublicationLayout,
-    ValidationError, project_radius, wrapped_lines,
+    Snapshot, ValidationError, project_radius, wrapped_lines,
 };
 
 /// Family icon radius in design coordinates, shared by graph clamping and SVG.
@@ -99,8 +99,41 @@ pub fn badge_positions(badges: &[FamilyBadge]) -> impl Iterator<Item = (f32, f32
     })
 }
 
+/// Distance between active major baselines in a compact card.
+pub const COMPACT_RELEASE_STEP: f32 = 31.0;
+/// Per-line space below a detailed member's summary.
+pub const DETAILED_RELEASE_STEP: f32 = 26.0;
+
+/// One active line replaces the old caption. Multiple lines need an extra baseline gap.
+pub fn compact_release_extra(lines: usize) -> f32 {
+    if lines < 2 {
+        return 0.0;
+    }
+
+    (lines - 1) as f32 * COMPACT_RELEASE_STEP + 3.0
+}
+
+/// Resolve the public repository before taking mutable references to the graph coordinates.
+struct Slot {
+    index: usize,
+    lines: usize,
+}
+
+impl Slot {
+    fn new(index: usize, config: &Config, snapshot: &Snapshot) -> Self {
+        let group = &config.publications[index];
+        let lines = crate::release_repository(config, group)
+            .map_or(0, |repo| snapshot.repository_lines(repo).len());
+
+        Self { index, lines }
+    }
+}
+
 /// Reflow the dynamic variants only. Legacy coordinates and dimensions are a replay contract.
-pub(crate) fn layout_publications(config: &mut Config) -> Result<(), ValidationError> {
+pub(crate) fn layout_publications(
+    config: &mut Config,
+    snapshot: &Snapshot,
+) -> Result<(), ValidationError> {
     let layout = config.presentation.publication_layout;
 
     if layout.is_legacy() {
@@ -109,18 +142,20 @@ pub(crate) fn layout_publications(config: &mut Config) -> Result<(), ValidationE
 
     let scale = config.render.width as f32 / 1800.0;
     let top = field_bottom(config, scale);
-    let mut visible = config
+    let visible = config
         .publications
-        .iter_mut()
-        .filter(|group| group.show_in_readme)
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.show_in_readme)
+        .map(|(index, _)| Slot::new(index, config, snapshot))
         .collect::<Vec<_>>();
 
     let separator = if visible.is_empty() {
         top
     } else if layout == PublicationLayout::Compact {
-        compact(&mut visible, top, scale)
+        compact(&mut config.publications, &visible, top, scale)
     } else {
-        detailed(&mut visible, top, scale)
+        detailed(&mut config.publications, &visible, top, scale)
     };
 
     let footer = match config.profile.variant {
@@ -227,15 +262,21 @@ fn field_bottom(config: &Config, scale: f32) -> f32 {
 }
 
 /// Keep authored family order, expanding a whole row for wrapped badges and summaries.
-fn compact(visible: &mut [&mut PublicationConfig], top: f32, scale: f32) -> f32 {
+fn compact(groups: &mut [PublicationConfig], visible: &[Slot], top: f32, scale: f32) -> f32 {
     let mut y = top + COMPACT_ICON_OFFSET;
 
-    for row in visible.chunks_mut(3) {
+    for row in visible.chunks(3) {
+        // Keep every center in the same row aligned, including shorter neighbors. This also
+        // preserves the declaration order of the README when it sorts families by position.
+        let release_height =
+            compact_release_extra(row.iter().map(|slot| slot.lines).max().unwrap_or_default());
+
         let mut extra = 0.0_f32;
 
-        for (index, group) in row.iter_mut().enumerate() {
+        for (index, slot) in row.iter().enumerate() {
+            let group = &mut groups[slot.index];
             let x = 114.0 + index as f32 * 570.0;
-            group.anchor = [x * scale, y * scale];
+            group.anchor = [x * scale, (y + release_height / 2.0) * scale];
             let badges = group
                 .family_info
                 .as_deref()
@@ -252,7 +293,7 @@ fn compact(visible: &mut [&mut PublicationConfig], top: f32, scale: f32) -> f32 
             }
         }
 
-        y += 172.0 + extra;
+        y += 172.0 + extra + release_height;
     }
 
     y - 67.0
@@ -267,39 +308,49 @@ fn member_count(group: &PublicationConfig) -> usize {
 }
 
 /// Balance tall families first. Fixed tie breaking keeps replay independent of hash-map order.
-fn detailed(groups: &mut [&mut PublicationConfig], top: f32, scale: f32) -> f32 {
-    let mut order = (0..groups.len()).collect::<Vec<_>>();
-    order.sort_unstable_by_key(|&i| std::cmp::Reverse((member_count(groups[i]), i)));
-    let mut columns: [Vec<usize>; 3] = Default::default();
-    let mut loads = [0; 3];
+fn detailed(groups: &mut [PublicationConfig], visible: &[Slot], top: f32, scale: f32) -> f32 {
+    // Integer tenths of a design pixel keep the original column balance for unversioned
+    // families while accounting for the additional lines under each package.
+    let load_for = |slot: &Slot| {
+        let step = (PACKAGE_DETAIL_STEP * 10.0) as usize;
+        let releases = slot.lines * (DETAILED_RELEASE_STEP * 10.0) as usize;
 
-    for i in order {
+        step + member_count(&groups[slot.index]) * (step + releases)
+    };
+
+    let mut order = visible.iter().collect::<Vec<_>>();
+    order.sort_unstable_by_key(|slot| std::cmp::Reverse((load_for(slot), slot.index)));
+    let mut columns: [(Vec<&Slot>, usize); 3] = Default::default();
+
+    for slot in order {
         let column = (0..3)
             .rev()
-            .min_by_key(|&index| loads[index])
+            .min_by_key(|&index| columns[index].1)
             .unwrap_or_default();
 
-        columns[column].push(i);
-        loads[column] += 1 + member_count(groups[i]);
+        columns[column].0.push(slot);
+        columns[column].1 += load_for(slot);
     }
 
-    for column in &mut columns {
-        column.sort_unstable_by_key(|&i| (!groups[i].packages.is_empty(), i));
+    for (column, _) in &mut columns {
+        column.sort_unstable_by_key(|slot| (!groups[slot.index].packages.is_empty(), slot.index));
     }
 
-    columns.sort_unstable_by_key(|column| column.first().copied().unwrap_or(usize::MAX));
-    let max_load = loads.into_iter().max().unwrap_or_default();
+    columns
+        .sort_unstable_by_key(|(column, _)| column.first().map_or(usize::MAX, |slot| slot.index));
+    let max_load = columns
+        .iter()
+        .map(|(_, load)| *load)
+        .max()
+        .unwrap_or_default();
+
     let mut bottom = top;
 
-    for (column, indices) in columns.iter().enumerate() {
+    for (column, (indices, load)) in columns.iter().enumerate() {
         let x = 101.0 + column as f32 * 571.0;
-        let load = indices
-            .iter()
-            .map(|&i| 1 + member_count(groups[i]))
-            .sum::<usize>();
 
         // Short columns can spend their spare height on breathing room between rows.
-        let step = if load * 100 <= max_load * 85 {
+        let step = if *load as u64 * 100 <= max_load as u64 * 85 {
             102.0
         } else {
             PACKAGE_DETAIL_STEP
@@ -307,15 +358,16 @@ fn detailed(groups: &mut [&mut PublicationConfig], top: f32, scale: f32) -> f32 
 
         let mut head = top + FAMILY_HEADING_OFFSET;
 
-        for &i in indices {
-            let group = &mut groups[i];
+        for slot in indices {
+            let extra = slot.lines as f32 * DETAILED_RELEASE_STEP;
+            let group = &mut groups[slot.index];
             group.anchor = [x * scale, head * scale];
             let mut y = head + FIRST_PACKAGE_OFFSET;
             bottom = bottom.max(head);
 
             for package in &mut group.packages {
                 package.anchor = Some([x * scale, y * scale]);
-                y += package_summary_extra(&package.summary);
+                y += package_summary_extra(&package.summary) + extra;
                 bottom = bottom.max(y);
                 y += step;
             }
@@ -331,7 +383,7 @@ fn detailed(groups: &mut [&mut PublicationConfig], top: f32, scale: f32) -> f32 
                 }
 
                 for plan in &info.planned {
-                    y += package_summary_extra(&plan.summary);
+                    y += package_summary_extra(&plan.summary) + extra;
                     bottom = bottom.max(y);
                     y += PACKAGE_DETAIL_STEP;
                 }
@@ -449,7 +501,7 @@ mod tests {
         }));
 
         // Act
-        layout_publications(&mut config).unwrap();
+        layout_publications(&mut config, &Snapshot::default()).unwrap();
 
         // Assert
         let row = |index: usize| config.publications[index].anchor[1];
@@ -475,7 +527,7 @@ mod tests {
         }));
 
         // Act
-        layout_publications(&mut config).unwrap();
+        layout_publications(&mut config, &Snapshot::default()).unwrap();
 
         // Assert
         let anchor = |index: usize| config.publications[index].anchor;
@@ -502,7 +554,7 @@ mod tests {
         config.publications = groups(&config, &[14, 1, 1]);
 
         // Act
-        layout_publications(&mut config).unwrap();
+        layout_publications(&mut config, &Snapshot::default()).unwrap();
 
         // Assert
         let last = config.publications[0]
@@ -523,7 +575,7 @@ mod tests {
         config.publications = groups(&config, &[50]);
 
         // Act
-        let result = layout_publications(&mut config);
+        let result = layout_publications(&mut config, &Snapshot::default());
 
         // Assert
         assert!(matches!(result, Err(ValidationError::InvalidValue(reason))
@@ -632,5 +684,68 @@ mod tests {
 
         // Assert
         assert!(error.to_string().contains("project:agent-tools"));
+    }
+
+    /// Capture the active majors independently of each package's observed version.
+    fn release_fixture(layout: PublicationLayout, rows: u32) -> (Config, Snapshot) {
+        let mut config = fixture(layout);
+        config.publications.truncate(1);
+        config.publications[0].family_info = Some(Box::new(PublicationFamily {
+            release_policy: true,
+            ..Default::default()
+        }));
+
+        let mut snapshot = Snapshot::default();
+        let lines = (1..=rows)
+            .rev()
+            .map(|major| crate::ReleaseLine {
+                major,
+                frameworks: vec![10],
+                versions: Default::default(),
+            })
+            .collect();
+
+        snapshot
+            .release_lines
+            .insert("sample-labs/Sample.EntityFrameworkCore.MySql".into(), lines);
+
+        (config, snapshot)
+    }
+
+    #[test]
+    fn two_release_lines_center_the_compact_artwork_and_expand_the_row() {
+        // Arrange
+        let (mut config, snapshot) = release_fixture(PublicationLayout::Compact, 2);
+        let mut original = config.clone();
+        layout_publications(&mut original, &Snapshot::default()).unwrap();
+
+        // Act
+        layout_publications(&mut config, &snapshot).unwrap();
+
+        // Assert
+        let group = &config.publications[0];
+        assert_eq!(config.render.height, original.render.height + 34);
+        assert_eq!(group.anchor[1], original.publications[0].anchor[1] + 17.0);
+        assert!(
+            group
+                .packages
+                .iter()
+                .all(|member| member.anchor == Some(group.anchor))
+        );
+    }
+
+    #[test]
+    fn four_detailed_lines_leave_room_above_each_following_package() {
+        // Arrange
+        let (mut config, snapshot) = release_fixture(PublicationLayout::Detailed, 4);
+
+        // Act
+        layout_publications(&mut config, &snapshot).unwrap();
+
+        // Assert
+        let members = &config.publications[0].packages;
+        let y = |index: usize| members[index].anchor.unwrap()[1];
+        assert!(y(1) - y(0) >= PACKAGE_DETAIL_STEP + 4.0 * 24.0);
+        assert!(config.render.height as f32 > y(2) + 4.0 * 24.0 + 343.0);
     }
 }

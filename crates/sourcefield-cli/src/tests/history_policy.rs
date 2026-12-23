@@ -142,11 +142,12 @@ async fn live_no_history_generation_does_not_apply_retention_or_append_an_archiv
     };
 
     // Act
-    let result =
-        generate_with_collection(options, CollectionAccess::default(), async |_, _, _, _| {
-            Ok(snapshot)
-        })
-        .await;
+    let result = generate_with_collection(
+        options,
+        CollectionAccess::default(),
+        async |_, _, _, _, _| Ok(snapshot),
+    )
+    .await;
 
     // Assert
     assert!(

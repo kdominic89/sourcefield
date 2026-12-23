@@ -1,5 +1,14 @@
 //! Shared admission and geometry rules with multiple production consumers.
 
+/// Maximum active release lines per public repository.
+pub const MAX_RELEASE_LINES: usize = 4;
+/// Maximum target frameworks shown together on a single line.
+pub const MAX_RELEASE_FRAMEWORKS: usize = 4;
+/// Upper bound for package and framework majors in a release label.
+pub const MAX_RELEASE_MAJOR: u32 = 999;
+/// Maximum length of a NuGet package ID in ASCII bytes.
+pub(crate) const MAX_PACKAGE_ID_BYTES: usize = 100;
+
 /// Maximum number of retained semantic history entries accepted by configuration and storage.
 pub const MAX_HISTORY_ENTRIES: usize = 256;
 /// Maximum graph nodes accepted by generation and interactive simulation.

@@ -71,8 +71,10 @@ pub fn prepare_profile(
 
     crate::validate_config(config)?;
     let snapshot = normalized_snapshot(crate::scope_snapshot(config, snapshot));
+    crate::release_lines::validate_lines(&snapshot.release_lines)?;
     let mut config = normalized_config(crate::expanded_config(config, &snapshot));
-    crate::layout_publications(&mut config)?;
+
+    crate::layout_publications(&mut config, &snapshot)?;
 
     let footer = crate::personal_footer_layout(
         &config.presentation,
@@ -323,12 +325,33 @@ pub fn build_prepared_state(
             show_in_readme: publication.show_in_readme,
         });
 
+        let lines = crate::release_repository(config, publication)
+            .map(|repo| snapshot.repository_lines(repo))
+            .unwrap_or_default();
+
         for (index, package) in publication.packages.iter().enumerate() {
             let live = package_map.get(&package.id);
             let package_id = format!("package:{}", package.id);
             let mut details = vec![format!("Family: {}", package.family)];
-            if let Some(version) = live.and_then(|value| value.version.as_ref()) {
-                details.push(format!("Observed version: {version}"));
+
+            if lines.is_empty() {
+                if let Some(version) = live.and_then(|value| value.version.as_ref()) {
+                    details.push(format!("Observed version: {version}"));
+                }
+            } else {
+                for line in lines {
+                    let framework = line.framework_label();
+
+                    let detail = match line.version(&package.id) {
+                        Some(version) => format!("{version} for {framework}"),
+                        None => format!(
+                            "{}.x for {framework}: no stable version observed",
+                            line.major
+                        ),
+                    };
+
+                    details.push(detail);
+                }
             }
 
             if let Some(downloads) = live.and_then(|value| value.total_downloads) {
@@ -590,6 +613,7 @@ pub fn build_prepared_state(
             .map(|value| value.days.clone())
             .unwrap_or_default(),
         packages: snapshot.packages.clone(),
+        release_lines: snapshot.release_lines.clone(),
         warnings: snapshot.warnings.clone(),
     };
 
@@ -687,6 +711,8 @@ fn semantic_hash(config: &Config, snapshot: &Snapshot) -> Result<String, serde_j
         contributions: &'a Option<crate::ContributionSnapshot>,
         private_repository_count: Option<u32>,
         packages: &'a [crate::PackageSnapshot],
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        release_lines: &'a crate::ReleaseLines,
         warnings: &'static [String],
     }
 
@@ -723,6 +749,7 @@ fn semantic_hash(config: &Config, snapshot: &Snapshot) -> Result<String, serde_j
             contributions: &snapshot.contributions,
             private_repository_count: snapshot.private_repository_count,
             packages: &snapshot.packages,
+            release_lines: &snapshot.release_lines,
             warnings: &[],
         },
     };

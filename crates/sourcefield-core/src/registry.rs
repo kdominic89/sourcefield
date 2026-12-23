@@ -340,6 +340,8 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
         return;
     }
 
+    crate::restore_release_policies(config, snapshot, cache);
+
     for cached in &cache.packages {
         let selected = config.publications.iter().find(|group| {
             let explicit = group
@@ -410,11 +412,13 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
 
         snapshot.mode = SnapshotMode::Partial;
     }
+
+    crate::release_lines::restore_lines(config, snapshot, cache);
 }
 
 /// A visible family may link only to its own publicly displayed project.
 /// The same rule controls the README and every SVG projection.
-pub(crate) fn publication_repository<'a>(
+pub fn publication_repository<'a>(
     config: &'a Config,
     group: &PublicationConfig,
 ) -> Option<&'a str> {
@@ -601,7 +605,7 @@ pub(crate) fn package_id_has_root(id: &str, root: &str) -> bool {
 pub fn valid_package_id(id: &str) -> bool {
     // NuGet's restricted ID grammar is ASCII word segments separated by one dot or dash.
     !id.is_empty()
-        && id.len() <= 100
+        && id.len() <= crate::MAX_PACKAGE_ID_BYTES
         && id.split(['.', '-']).all(|part| {
             !part.is_empty()
                 && part

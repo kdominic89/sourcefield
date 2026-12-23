@@ -15,7 +15,7 @@
 </head>
 <body>
   <main class="shell" aria-label="Interactive SOURCEFIELD profile">
-    <header class="topbar">
+    <header class="topbar" inert>
       <a class="identity" href="#" rel="noreferrer">
         <span class="identity-mark" aria-hidden="true"></span>
         <span>
@@ -32,7 +32,9 @@
 
       <div class="actions">
         <label class="history-label">History
-          <select id="history-select" aria-label="Historical graph state"><option value="">Current</option></select>
+          <select id="history-select" disabled aria-label="Historical graph state">
+            <option value="">Current</option>
+          </select>
         </label>
         <button id="domain-button" class="quiet-button" type="button" aria-label="Change namespace filter">
           <span class="status-dot"></span><span id="domain-label">All namespaces</span>

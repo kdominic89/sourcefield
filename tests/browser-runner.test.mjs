@@ -97,3 +97,50 @@ test('missing WASM fails clearly and failed browser launch closes the local serv
         await rm(temporary, { recursive: true });
     }
 });
+
+test('failed interaction reports its location and completed steps without profile values', async () => {
+    // Arrange
+    const temporary = await mkdtemp(join(tmpdir(), 'sourcefield-browser-report-'));
+    const runner = join(temporary, 'scripts', 'verify-browser.mjs');
+    const checks = join(temporary, 'tests', 'integration');
+    const site = join(temporary, 'docs');
+    const runtime = join(temporary, 'runtime.mjs');
+    const output = join(temporary, 'evidence');
+
+    try {
+        await mkdir(join(temporary, 'scripts'));
+        await mkdir(checks, { recursive: true });
+        await mkdir(join(site, 'pkg'), { recursive: true });
+        await copyFile(new URL('../scripts/verify-browser.mjs', import.meta.url), runner);
+        await writeFile(join(site, 'pkg', 'sourcefield_wasm.js'), '');
+        await writeFile(join(site, 'pkg', 'sourcefield_wasm_bg.wasm'), '');
+        await writeFile(runtime, 'export const chromium = { launch: async () => ({ close() {} }) };');
+
+        for (const [file, name] of [['simulation', 'Simulation'], ['icons', 'Icon'], ['field', 'Field']]) {
+            await writeFile(join(checks, `${file}.mjs`),
+                `export function run${name}Checks() { return { data: 'private value' }; }`);
+        }
+
+        await writeFile(join(checks, 'interactions.mjs'), `
+            import assert from 'node:assert/strict';
+            export function runInteractionChecks({ results = [] }) {
+                results.push({ check: 'keyboard', title: 'private value' });
+                assert.equal('private value', 'other');
+            }`);
+
+        // Act
+        const failure = await command([runner, '--site', site, '--output', output, '--playwright-module', runtime]);
+        const evidence = await readFile(join(output, 'results.json'), 'utf8');
+        const report = JSON.parse(evidence);
+
+        // Assert
+        assert.equal(failure.code, 1);
+        assert.equal(report.passed, false);
+        assert.equal(report.error.group, 'interactions');
+        assert.match(report.error.stack.join('\n'), /tests\/integration\/interactions\.mjs:5:\d+/);
+        assert.deepEqual(report.error.completed, ['icons', 'simulation', 'keyboard']);
+        assert.doesNotMatch(evidence + failure.stderr, /private value/);
+    } finally {
+        await rm(temporary, { recursive: true });
+    }
+});

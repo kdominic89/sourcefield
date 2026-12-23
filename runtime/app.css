@@ -219,6 +219,13 @@ backdrop filters add a needless compositing layer. */
   letter-spacing: .08em;
 }
 
+#domain-label {
+  max-width: min(18ch, 30vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .status-dot {
   width: 5px;
   height: 5px;
@@ -526,7 +533,7 @@ noscript {
     min-width: 0;
   }
 
-  .identity small, .quiet-button span:not(.status-dot) {
+  .identity small {
     display: none;
   }
 

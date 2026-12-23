@@ -204,6 +204,53 @@ elements = [{ geometry = { shape = "circle", center = [0, 0], radius = 12 }, fil
     return destination
 
 
+def release_snapshot_fixture(source: Path, config: Path, destination: Path) -> Path:
+    """Exercise two release policies using only observed public repositories and owned packages."""
+    snapshot = json.loads(source.read_text(encoding="utf-8"))
+    profile = tomllib.loads(config.read_text(encoding="utf-8"))
+    projects = {project["id"]: project for project in profile["projects"]}
+    repositories = {repository["full_name"] for repository in snapshot["repositories"]}
+    packages = {package["id"].lower(): package for package in snapshot["packages"]}
+    releases = {}
+
+    for index, family in enumerate(profile["publications"][:2]):
+        project = projects[family["id"]]
+        repository = project.get("repository", "")
+        owner = repository.split("/")[0]
+
+        if project["visibility"] != "public" or repository not in repositories:
+            raise ValueError("release fixture requires an observed public repository")
+
+        versions = {}
+
+        for package in family["packages"]:
+            identifier = package["id"].lower()
+            observed = packages.get(identifier)
+
+            if observed is None or observed["owner"].lower() != owner.lower():
+                raise ValueError("release fixture requires a matching package from its verified owner")
+
+            versions[identifier] = observed["version"]
+
+        lines = [{"major": 10, "frameworks": [10] if index == 0 else [8, 9, 10], "versions": versions}]
+
+        if index == 0:
+            older = {identifier: "9." + version.split(".", 1)[1] for identifier, version in versions.items()}
+            lines.append({"major": 9, "frameworks": [9], "versions": older})
+
+        releases[repository] = lines
+
+    snapshot["release_lines"] = releases
+    destination.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    text = config.read_text(encoding="utf-8")
+    text = text.replace("family_info = { badges", "family_info = { release_policy = true, badges", 1)
+    blocks = text.split("[[publications]]")
+    blocks[2] = "\nfamily_info = { release_policy = true }" + blocks[2]
+    config.write_text("[[publications]]".join(blocks), encoding="utf-8")
+
+    return destination
+
+
 def require_layout_evidence(report: dict[str, Any], layout: str) -> None:
     """Reject a nominal browser pass that did not actually exercise the generated layout features."""
     checks = report.get("checks", {})
@@ -228,6 +275,26 @@ def require_layout_evidence(report: dict[str, Any], layout: str) -> None:
 
     if layout == "compact" and publications.get("badgePairs", 0) < 1:
         raise AssertionError("browser evidence is missing adjacent badges on the same row")
+
+    if layout in {"compact", "detailed"}:
+        release = publications.get("releaseLines", {})
+
+        if release.get("multiRelease", 0) < 1 or release.get("multiTarget", 0) < 1:
+            raise AssertionError("browser evidence is missing multi-release or multi-target release lines")
+
+        if layout == "detailed" and release.get("plannedRows", 0) < 1:
+            raise AssertionError("browser evidence is missing planned release rows")
+
+        if layout == "compact" and release.get("badges", 0) < 1:
+            raise AssertionError("browser evidence is missing release-family badges")
+
+        frameworks = publications.get("releaseFrameworks", 0)
+
+        if frameworks < 1 or frameworks != release.get("rows", 0):
+            raise AssertionError("browser evidence is missing release framework column measurements")
+
+        if layout == "compact" and publications.get("releaseHeaders", 0) < 2:
+            raise AssertionError("browser evidence is missing release title/count clearance measurements")
 
 
 def verify_profiles(
@@ -255,6 +322,11 @@ def verify_profiles(
         destination = output / "inputs" / variant / source_config.name
         config = (icon_fixture(source_config, destination) if layout is None else
                   publication_fixture(source_config, destination, layout))
+        snapshot = root / "config/offline-snapshot.json"
+
+        if layout in {"compact", "detailed"}:
+            snapshot = release_snapshot_fixture(snapshot, config, destination.parent / "snapshot.json")
+
         consumer = output / variant
         consumer.mkdir(parents=True)
         write_readme(consumer / "README.md", config)
@@ -267,7 +339,7 @@ def verify_profiles(
                 "--config",
                 str(config),
                 "--fallback-snapshot",
-                str(root / "config/offline-snapshot.json"),
+                str(snapshot),
                 "--runtime",
                 str(root / "runtime"),
                 "--readme",

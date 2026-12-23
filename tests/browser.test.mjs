@@ -1153,3 +1153,65 @@ test('a matching package name outside the family stays plain text', async () => 
     assert.equal(item.textContent, 'Core');
     assert.equal(item.children.length, 0);
 });
+
+test('a versioned NuGet anchor retains native navigation inside its publication group', async () => {
+    // Arrange
+    const href = 'https://www.nuget.org/packages/Example.Core/10.7.2/';
+    const source = `<svg><g data-node-id="family"><a href="${href}">10.7.2</a></g></svg>`;
+    const harness = await profileHarness(source);
+    const anchor = { localName: 'a', attributes: [{ localName: 'href', value: href }] };
+    const handlers = [];
+    const family = {
+        localName: 'g', attributes: [], dataset: { nodeId: 'family' },
+        querySelector: selector => selector === 'a' ? anchor : null,
+        setAttribute() {},
+        addEventListener: name => handlers.push(name),
+    };
+
+    harness.svg.setAttribute = () => {};
+    harness.svg.querySelectorAll = selector => selector === '*' ? [family, anchor] : [family];
+    harness.context.fetch = async () => ({ ok: true, text: async () => source });
+    harness.evaluate(`app.renderer = {};
+        app.nodeById.set('family', { node: { kind: 'publication' } });
+        updateMotionButton = () => {};
+        updateLayer = () => {};`);
+
+    // Act
+    await harness.evaluate('loadProfile()');
+
+    // Assert
+    const host = harness.elements.get('#profile-view');
+    assert.equal(host.textContent, '');
+    assert.equal(host.children[0], harness.svg);
+    assert.deepEqual(handlers, []);
+    assert.equal(anchor.attributes[0].value, href);
+});
+
+test('the SVG link guard rejects credentials on a versioned package URL', async () => {
+    // Arrange
+    const href = 'https://user@www.nuget.org/packages/Example.Core/10.7.2/';
+    const harness = await profileHarness(`<svg><a href="${href}">10.7.2</a></svg>`);
+    harness.svg.querySelectorAll = () => [{ localName: 'a', attributes: [{ localName: 'href', value: href }] }];
+
+    // Act
+    const parse = () => harness.evaluate('parseProfileSvg(source)');
+
+    // Assert
+    assert.throws(parse, /Invalid profile link/);
+});
+
+test('the package inspector preserves release lines as separate plain text details', async () => {
+    // Arrange
+    const harness = await familyHarness('compact');
+    const details = ['11.0.2 / .NET 11', '10.7.2 / .NET 10'];
+    harness.context.details = details;
+    harness.evaluate('app.nodes[0].details = details');
+
+    // Act
+    harness.evaluate('openDetails(app.nodes[0])');
+
+    // Assert
+    const items = harness.elements.get('#detail-list').children;
+    assert.deepEqual(items.map(item => item.textContent), details);
+    assert.ok(items.every(item => item.children.length === 0));
+});

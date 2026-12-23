@@ -72,6 +72,13 @@ mode the same versioned label precedes a layered icon in the personal fixture an
 the organization fixture. The check measures the next hit circle or inset artwork, falling back
 to the text boundary for a badge without an icon.
 The fixture gate requires evidence of these measurements so a wrapped row cannot skip the check.
+Both adaptive layouts exercise separate active majors and one multi-target line. The browser
+compares release labels and version links with the captured packages. Every framework label
+must have positive width, fit its right column edge and clear its version. Compact release
+cards also require visible titles and counts within their assigned columns with space
+between them. Missing measurements fail the fixture gate.
+Detailed rows also cover plans without a NuGet target. The Python artifact checks bind
+each version to the configured repository and owner before checking the rendered links.
 Release jobs depend on this gate. Fixture generation is offline. Initial provisioning of Rust,
 WASM and browser test tools requires network access.
 

@@ -1,5 +1,6 @@
 """Keep mandatory icon coverage isolated from the legacy source fixtures."""
 
+import json
 import tempfile
 import tomllib
 import unittest
@@ -14,6 +15,7 @@ from release_browser_fixtures import (
     fixture_compositions,
     icon_fixture,
     publication_fixture,
+    release_snapshot_fixture,
     require_layout_evidence,
 )
 
@@ -122,6 +124,41 @@ class IconFixtureTests(unittest.TestCase):
             badges = config["publications"][0]["family_info"]["badges"]
             self.assertEqual(badges[1]["icon"], "builtin:database-safe")
 
+    def test_release_snapshots_cover_both_layouts_and_profiles_without_inventing_packages(self) -> None:
+        cases = [(name, layout) for name in ["profile.toml", "organization-profile.toml"]
+                 for layout in ["compact", "detailed"]]
+
+        for name, layout in cases:
+            with self.subTest(profile=name, layout=layout), tempfile.TemporaryDirectory() as temporary:
+                target = Path(temporary)
+                config = publication_fixture(ROOT / "config" / name, target / name, layout)
+
+                snapshot = release_snapshot_fixture(ROOT / "config/offline-snapshot.json", config,
+                                                    target / "snapshot.json")
+
+                data = json.loads(snapshot.read_text())
+                lines = list(data["release_lines"].values())
+                self.assertEqual([[line["major"] for line in family] for family in lines], [[10, 9], [10]])
+                self.assertEqual(lines[1][0]["frameworks"], [8, 9, 10])
+                observed = {package["id"].lower() for package in data["packages"]}
+                self.assertTrue(all(set(line["versions"]) <= observed for family in lines for line in family))
+                families = tomllib.loads(config.read_text())["publications"]
+                self.assertTrue(all(family["family_info"]["release_policy"] for family in families[:2]))
+
+    def test_release_snapshot_rejects_an_unverified_package_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            config = publication_fixture(ROOT / "config/profile.toml", target / "profile.toml", "compact")
+            snapshot = json.loads((ROOT / "config/offline-snapshot.json").read_text())
+            snapshot["packages"][0]["owner"] = "other-owner"
+            source = target / "source.json"
+            source.write_text(json.dumps(snapshot))
+
+            with self.assertRaisesRegex(ValueError, "verified owner"):
+                release_snapshot_fixture(source, config, target / "snapshot.json")
+
+            self.assertFalse((target / "snapshot.json").exists())
+
     def test_unknown_publication_layout_is_rejected_before_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "profile.toml"
@@ -173,6 +210,62 @@ class IconFixtureTests(unittest.TestCase):
 
         # Act / Assert
         with self.assertRaisesRegex(AssertionError, "adjacent badges"):
+            require_layout_evidence(report, "compact")
+
+    def release_report(self, layout: str) -> dict[str, Any]:
+        """Build independent evidence for the two release families in either adaptive layout."""
+        report = self.layout_report()
+        report["checks"]["publications"].update(
+            layout=layout, families=2, summaries=2, badgePairs=1, releaseFrameworks=3,
+            releaseHeaders=2 if layout == "compact" else 0,
+            releaseLines={"multiRelease": 1, "multiTarget": 1, "plannedRows": 2, "badges": 2, "rows": 3},
+        )
+
+        return report
+
+    def test_complete_release_evidence_passes(self) -> None:
+        """Both layouts require one framework measurement per release row."""
+        for layout in ("compact", "detailed"):
+            with self.subTest(layout=layout):
+                report = self.release_report(layout)
+
+                result = require_layout_evidence(report, layout)
+
+                self.assertIsNone(result)
+
+    def test_release_evidence_requires_each_layout_feature(self) -> None:
+        """Removing any required release shape or layout feature must fail the gate."""
+        for layout, extra in (("compact", "badges"), ("detailed", "plannedRows")):
+            for field in ("multiRelease", "multiTarget", extra):
+                with self.subTest(layout=layout, field=field):
+                    report = self.release_report(layout)
+                    del report["checks"]["publications"]["releaseLines"][field]
+
+                    with self.assertRaisesRegex(AssertionError, "release"):
+                        require_layout_evidence(report, layout)
+
+    def test_release_framework_evidence_requires_all_rows(self) -> None:
+        """Reject absent, empty and partial measurements in both layouts."""
+        for layout in ("compact", "detailed"):
+            for count in (None, 0, 2):
+                with self.subTest(layout=layout, count=count):
+                    report = self.release_report(layout)
+                    publication = report["checks"]["publications"]
+
+                    if count is None:
+                        del publication["releaseFrameworks"]
+                    else:
+                        publication["releaseFrameworks"] = count
+
+                    with self.assertRaisesRegex(AssertionError, "release framework"):
+                        require_layout_evidence(report, layout)
+
+    def test_compact_release_evidence_requires_both_header_measurements(self) -> None:
+        """One successful header measurement cannot stand in for the second family."""
+        report = self.release_report("compact")
+        report["checks"]["publications"]["releaseHeaders"] = 1
+
+        with self.assertRaisesRegex(AssertionError, "release title/count"):
             require_layout_evidence(report, "compact")
 
     def test_detailed_evidence_requires_measured_summaries(self) -> None:

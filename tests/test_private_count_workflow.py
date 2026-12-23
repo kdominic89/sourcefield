@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import ROOT
+
 import consumer_candidate
 
 

@@ -9,11 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
-import release_publish
-from support.releases import make_assets, release_lock
-from support.releases import published_state
+from support.releases import make_assets, published_state, release_lock
 from support.transports import publication_transport
+
+import release_publish
 
 
 class ReleasePublicationTests(unittest.TestCase):
@@ -433,10 +432,13 @@ class ReleaseApiTests(unittest.TestCase):
     def test_invalid_release_identity_is_rejected(self):
         # Arrange
         response = subprocess.CompletedProcess("gh", 0, stdout=json.dumps({"draft": True, "target_commitish": 1}))
-        with patch.object(release_publish.subprocess, "run", return_value=response):
-            # Act / Assert
-            with self.assertRaisesRegex(ValueError, "invalid release identity returned by GitHub"):
-                release_publish.existing_release("kdominic89/sourcefield", "v1.2.3")
+
+        # Act / Assert
+        with (
+            patch.object(release_publish.subprocess, "run", return_value=response),
+            self.assertRaisesRegex(ValueError, "invalid release identity returned by GitHub"),
+        ):
+            release_publish.existing_release("kdominic89/sourcefield", "v1.2.3")
 
     def assert_invalid_publication_identity(self, existing: dict | None) -> None:
         """Require final identity validation before any inventory lookup or remote verification."""

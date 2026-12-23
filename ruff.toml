@@ -1,0 +1,9 @@
+target-version = "py311"
+line-length = 120
+
+[lint.isort]
+# Tests load the checkout's scripts through support before importing uninstalled tools.
+section-order = ["future", "standard-library", "test-support", "third-party", "first-party", "local-folder"]
+
+[lint.isort.sections]
+test-support = ["support"]

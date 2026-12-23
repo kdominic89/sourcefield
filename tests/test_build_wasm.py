@@ -95,18 +95,20 @@ class CargoArtifactTests(unittest.TestCase):
         self.assertEqual(environment["CARGO_TARGET_DIR"], "target")
 
     def test_duplicate_artifacts_are_rejected(self):
-        # Arrange
-        with patch.object(build_wasm.subprocess, "Popen", return_value=self.process([self.message()] * 2)):
-            # Act / Assert
-            with self.assertRaisesRegex(ValueError, "exactly one"):
-                build_wasm.cargo_artifact(self.root, "sourcefield-wasm", "wasm32-unknown-unknown", offline=False)
+        # Act / Assert
+        with (
+            patch.object(build_wasm.subprocess, "Popen", return_value=self.process([self.message()] * 2)),
+            self.assertRaisesRegex(ValueError, "exactly one"),
+        ):
+            build_wasm.cargo_artifact(self.root, "sourcefield-wasm", "wasm32-unknown-unknown", offline=False)
 
     def test_failed_compiler_cannot_reuse_reported_artifact(self):
-        # Arrange
-        with patch.object(build_wasm.subprocess, "Popen", return_value=self.process([self.message()], code=9)):
-            # Act / Assert
-            with self.assertRaises(subprocess.CalledProcessError):
-                build_wasm.cargo_artifact(self.root, "sourcefield-wasm", "wasm32-unknown-unknown", offline=False)
+        # Act / Assert
+        with (
+            patch.object(build_wasm.subprocess, "Popen", return_value=self.process([self.message()], code=9)),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            build_wasm.cargo_artifact(self.root, "sourcefield-wasm", "wasm32-unknown-unknown", offline=False)
 
     def test_native_adapter_uses_the_explicit_host_artifact(self):
         # Arrange
@@ -217,10 +219,13 @@ class BuildPublicationTests(unittest.TestCase):
     def test_binding_failure_removes_old_manifest_and_preserves_old_module(self):
         # Arrange
         error = subprocess.CalledProcessError(1, "adapter")
-        with self.dependencies(producer=lambda *args, **kwargs: (_ for _ in ()).throw(error)) as (_, manifest):
-            # Act / Assert
-            with self.assertRaises(subprocess.CalledProcessError):
-                build_wasm.build(self.root)
+
+        # Act / Assert
+        with (
+            self.dependencies(producer=lambda *args, **kwargs: (_ for _ in ()).throw(error)) as (_, manifest),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            build_wasm.build(self.root)
 
         self.assertFalse(self.manifest.exists())
         self.assertEqual((self.root / "runtime/pkg/sourcefield_wasm.js").read_text(), "old module")
@@ -234,10 +239,12 @@ class BuildPublicationTests(unittest.TestCase):
 
             self.producer(command, **kwargs)
 
-        with self.dependencies(producer) as (_, manifest):
-            # Act / Assert
-            with self.assertRaises(subprocess.CalledProcessError):
-                build_wasm.build(self.root)
+        # Act / Assert
+        with (
+            self.dependencies(producer) as (_, manifest),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            build_wasm.build(self.root)
 
         self.assertFalse(self.manifest.exists())
         self.assertEqual((self.root / "runtime/pkg/sourcefield_wasm.js").read_text(), "old module")
@@ -252,10 +259,12 @@ class BuildPublicationTests(unittest.TestCase):
                 self.assertEqual(command[0], str(self.private_optimizer))
                 self.calls.append(command)
 
-        with self.dependencies(producer) as (_, manifest):
-            # Act / Assert
-            with self.assertRaisesRegex(ValueError, "build file must be regular"):
-                build_wasm.build(self.root)
+        # Act / Assert
+        with (
+            self.dependencies(producer) as (_, manifest),
+            self.assertRaisesRegex(ValueError, "build file must be regular"),
+        ):
+            build_wasm.build(self.root)
 
         self.assertEqual([command[0] for command in self.calls],
                          [str(self.bindings), str(self.private_optimizer)])
@@ -263,12 +272,13 @@ class BuildPublicationTests(unittest.TestCase):
         manifest.assert_not_called()
 
     def test_changed_producer_inputs_cannot_receive_fresh_provenance(self):
-        # Arrange
-        with self.dependencies() as (_, manifest), \
-                patch.object(build_wasm, "source_fingerprint", side_effect=["old", "changed"]):
-            # Act / Assert
-            with self.assertRaisesRegex(ValueError, "producer inputs changed"):
-                build_wasm.build(self.root)
+        # Act / Assert
+        with (
+            self.dependencies() as (_, manifest),
+            patch.object(build_wasm, "source_fingerprint", side_effect=["old", "changed"]),
+            self.assertRaisesRegex(ValueError, "producer inputs changed"),
+        ):
+            build_wasm.build(self.root)
 
         self.assertFalse(self.manifest.exists())
         self.assertEqual((self.root / "runtime/pkg/sourcefield_wasm.js").read_text(), "old module")
@@ -291,14 +301,16 @@ class BuildPublicationTests(unittest.TestCase):
 
             return self.input_wasm if package == "sourcefield-wasm" else self.bindings
 
-        with self.dependencies(snapshot=build_wasm.snapshot_optimizer) as (_, manifest), \
-                patch.object(build_wasm, "read_manifest", return_value=policy), \
-                patch.object(build_wasm, "host_target", return_value=host), \
-                patch.object(build_wasm, "ensure_optimizer", return_value=cache), \
-                patch.object(build_wasm, "cargo_artifact", side_effect=compile_stage):
-            # Act / Assert
-            with self.assertRaisesRegex(ValueError, "size|SHA-256"):
-                build_wasm.build(self.root)
+        # Act / Assert
+        with (
+            self.dependencies(snapshot=build_wasm.snapshot_optimizer) as (_, manifest),
+            patch.object(build_wasm, "read_manifest", return_value=policy),
+            patch.object(build_wasm, "host_target", return_value=host),
+            patch.object(build_wasm, "ensure_optimizer", return_value=cache),
+            patch.object(build_wasm, "cargo_artifact", side_effect=compile_stage),
+            self.assertRaisesRegex(ValueError, "size|SHA-256"),
+        ):
+            build_wasm.build(self.root)
 
         self.assertEqual([call[0] for call in self.calls], [str(self.bindings)])
         self.assertFalse(self.manifest.exists())
@@ -338,10 +350,12 @@ class BuildPublicationTests(unittest.TestCase):
 
             self.producer(command, **kwargs)
 
-        with self.dependencies(producer):
-            # Act
-            with self.assertRaises(subprocess.CalledProcessError) as raised:
-                build_wasm.build(self.root)
+        # Act
+        with (
+            self.dependencies(producer),
+            self.assertRaises(subprocess.CalledProcessError) as raised,
+        ):
+            build_wasm.build(self.root)
 
         # Assert
         self.assertEqual(raised.exception.cmd[0], str(self.private_optimizer))
@@ -364,10 +378,13 @@ class BuildPublicationTests(unittest.TestCase):
     def test_missing_lock_does_not_start_tool_provisioning(self):
         # Arrange
         (self.root / "Cargo.lock").unlink()
-        with patch.object(build_wasm, "ensure_optimizer") as optimizer:
-            # Act / Assert
-            with self.assertRaisesRegex(ValueError, "Cargo.lock"):
-                build_wasm.build(self.root)
+
+        # Act / Assert
+        with (
+            patch.object(build_wasm, "ensure_optimizer") as optimizer,
+            self.assertRaisesRegex(ValueError, "Cargo.lock"),
+        ):
+            build_wasm.build(self.root)
 
         self.assertFalse(self.manifest.exists())
         optimizer.assert_not_called()
@@ -405,12 +422,13 @@ class BuildPublicationTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"original")
 
     def test_concurrent_publication_is_rejected(self):
-        # Arrange
-        with build_wasm.build_lock(self.root):
-            # Act / Assert
-            with self.assertRaises(FileExistsError):
-                with build_wasm.build_lock(self.root):
-                    self.fail("must not enter a concurrent build")
+        # Act / Assert
+        with (
+            build_wasm.build_lock(self.root),
+            self.assertRaises(FileExistsError),
+            build_wasm.build_lock(self.root),
+        ):
+            self.fail("must not enter a concurrent build")
 
 
 if __name__ == "__main__":

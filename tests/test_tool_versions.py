@@ -236,9 +236,11 @@ class ToolVersionTests(unittest.TestCase):
         def fake_unpack(archive, version, record, destination, *, discover):
             self.assertTrue(discover)
             return [{"path": item["path"], "size": 123, "sha256": "a" * 64} for item in record["files"]]
-        with patch.object(binaryen, "download_archive", side_effect=fake_download) as download:
-            with patch.object(binaryen, "unpack_optimizer", side_effect=fake_unpack):
-                candidate = tool_versions.candidate_manifest(self.current, latest)
+        with (
+            patch.object(binaryen, "download_archive", side_effect=fake_download) as download,
+            patch.object(binaryen, "unpack_optimizer", side_effect=fake_unpack),
+        ):
+            candidate = tool_versions.candidate_manifest(self.current, latest)
 
         self.assertEqual(download.call_count, 5)
         self.assertEqual(candidate["version"], 134)

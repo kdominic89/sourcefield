@@ -1,14 +1,14 @@
 """Check the current consumer workflow source contract independently of artifact admission."""
 
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import ROOT
-from sourcefield_tools.workflow_policy import validate_workflows
 
+from sourcefield_tools.workflow_policy import validate_workflows
 
 COMMIT = "a" * 40
 
@@ -57,9 +57,11 @@ class WorkflowPolicyTests(unittest.TestCase):
         failure = PermissionError("synthetic workflow permissions")
 
         # Act / Assert
-        with patch.object(Path, "read_text", side_effect=failure):
-            with self.assertRaisesRegex(PermissionError, "synthetic workflow permissions"):
-                validate_workflows(self.root)
+        with (
+            patch.object(Path, "read_text", side_effect=failure),
+            self.assertRaisesRegex(PermissionError, "synthetic workflow permissions"),
+        ):
+            validate_workflows(self.root)
 
     def test_accepts_optional_validation_workflow_with_immutable_action(self):
         # Arrange

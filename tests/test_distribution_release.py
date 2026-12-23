@@ -7,10 +7,10 @@ import zipfile
 from pathlib import Path
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support.releases import make_assets
+
 import release_manifest
 import release_package
-from support.releases import make_assets
 
 
 class ReleasePackageTests(unittest.TestCase):

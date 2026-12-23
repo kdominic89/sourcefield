@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
 from support.transports import consumer_git_transport, installation_transport, publication_transport
 
 

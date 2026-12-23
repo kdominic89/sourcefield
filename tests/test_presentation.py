@@ -1,18 +1,19 @@
 """Generic geometry invariants, exercised with synthetic positive and negative artifacts."""
 
 import json
-from pathlib import Path
-import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
-import support
+from support import temporary_workspace
+
 import validate_artifact
 from sourcefield_tools.presentation import (
-    validate_geometry, validate_ornaments, validate_packages, validate_presentation,
+    validate_geometry,
+    validate_ornaments,
+    validate_packages,
+    validate_presentation,
 )
-
 
 NS = '{http://www.w3.org/2000/svg}'
 
@@ -58,7 +59,7 @@ class PresentationTests(unittest.TestCase):
     def test_rejects_missing_connection(self):
         # Arrange
         svg, state = fixture()
-        svg.remove(list(svg)[-1])
+        svg.remove(svg[-1])
 
         # Act / Assert
         with self.assertRaisesRegex(AssertionError, 'connections are missing'):
@@ -109,8 +110,7 @@ class PresentationTests(unittest.TestCase):
     def test_explicit_directory_and_all_flavors(self):
         # Arrange
         svg, state = fixture()
-        with tempfile.TemporaryDirectory() as directory:
-            assets = Path(directory)
+        with temporary_workspace() as assets:
             (assets / 'profile-state.json').write_text(json.dumps(state), encoding='utf-8')
             for flavor in ('dark', 'light', 'static'):
                 ET.ElementTree(svg).write(assets / f'sourcefield.{flavor}.svg')
@@ -146,7 +146,7 @@ class PackagePresentationTests(unittest.TestCase):
     def test_rejects_missing_package_connector(self):
         # Arrange
         svg = package_fixture()
-        svg.remove(list(svg)[0])
+        svg.remove(svg[0])
 
         # Act / Assert
         with self.assertRaisesRegex(AssertionError, "one incoming connector"):
@@ -155,7 +155,7 @@ class PackagePresentationTests(unittest.TestCase):
     def test_rejects_connector_missing_ring_boundary(self):
         # Arrange
         svg = package_fixture()
-        list(svg)[0].set("d", "M100 20V83")
+        svg[0].set("d", "M100 20V83")
 
         # Act / Assert
         with self.assertRaisesRegex(AssertionError, "misses its ring"):
@@ -164,7 +164,7 @@ class PackagePresentationTests(unittest.TestCase):
     def test_rejects_connector_starting_inside_preceding_ring(self):
         # Arrange
         svg = package_fixture()
-        list(svg)[1].set("d", "M100 115V134")
+        svg[1].set("d", "M100 115V134")
 
         # Act / Assert
         with self.assertRaisesRegex(AssertionError, "preceding ring"):

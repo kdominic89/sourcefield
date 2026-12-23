@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 import support
+
 from sourcefield_tools.presentation import (
     validate_geometry,
     validate_ornaments,

@@ -197,9 +197,11 @@ class BinaryenProvisioningTests(unittest.TestCase):
         self.assertEqual(len(list(self.cache.iterdir())), 1)
 
     def test_cache_rename_permission_error_is_not_treated_as_concurrent_success(self):
-        with patch.object(Path, "rename", side_effect=PermissionError("denied")):
-            with self.assertRaisesRegex(PermissionError, "denied"):
-                self.provision()
+        with (
+            patch.object(Path, "rename", side_effect=PermissionError("denied")),
+            self.assertRaisesRegex(PermissionError, "denied"),
+        ):
+            self.provision()
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
@@ -236,9 +238,11 @@ class BinaryenProvisioningTests(unittest.TestCase):
             binaryen.ensure_optimizer(self.root, HOST, self.cache)
 
     def test_offline_cache_miss_never_downloads(self):
-        with patch.object(binaryen, "open_response") as network:
-            with self.assertRaisesRegex(ValueError, "not provisioned"):
-                binaryen.ensure_optimizer(self.root, HOST, self.cache, offline=True)
+        with (
+            patch.object(binaryen, "open_response") as network,
+            self.assertRaisesRegex(ValueError, "not provisioned"),
+        ):
+            binaryen.ensure_optimizer(self.root, HOST, self.cache, offline=True)
 
         network.assert_not_called()
 
@@ -249,26 +253,30 @@ class BinaryenProvisioningTests(unittest.TestCase):
         with (
             patch.object(binaryen, "open_response", return_value=response),
             patch.object(binaryen, "unpack_optimizer") as unpack,
+            self.assertRaisesRegex(ValueError, "SHA-256"),
         ):
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
-                binaryen.ensure_optimizer(self.root, HOST, self.cache)
+            binaryen.ensure_optimizer(self.root, HOST, self.cache)
 
         unpack.assert_not_called()
         self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_short_archive_is_rejected(self):
         response = Response(self.body[:-1], url=binaryen.DOWNLOAD + "/archive")
-        with patch.object(binaryen, "open_response", return_value=response):
-            with self.assertRaisesRegex(ValueError, "size or SHA-256"):
-                binaryen.ensure_optimizer(self.root, HOST, self.cache)
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaisesRegex(ValueError, "size or SHA-256"),
+        ):
+            binaryen.ensure_optimizer(self.root, HOST, self.cache)
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_overlong_archive_is_rejected(self):
         response = Response(self.body + b"x", url=binaryen.DOWNLOAD + "/archive")
-        with patch.object(binaryen, "open_response", return_value=response):
-            with self.assertRaisesRegex(ValueError, "exceeds its pinned size"):
-                binaryen.ensure_optimizer(self.root, HOST, self.cache)
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaisesRegex(ValueError, "exceeds its pinned size"),
+        ):
+            binaryen.ensure_optimizer(self.root, HOST, self.cache)
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
@@ -281,9 +289,11 @@ class BinaryenProvisioningTests(unittest.TestCase):
         self.document["hosts"][HOST] = self.record
         write_manifest(self.root, self.document)
         response = Response(self.body, url=binaryen.DOWNLOAD + "/archive")
-        with patch.object(binaryen, "open_response", return_value=response):
-            with self.assertRaisesRegex(ValueError, message):
-                binaryen.ensure_optimizer(self.root, HOST, self.cache)
+        with (
+            patch.object(binaryen, "open_response", return_value=response),
+            self.assertRaisesRegex(ValueError, message),
+        ):
+            binaryen.ensure_optimizer(self.root, HOST, self.cache)
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
@@ -438,9 +448,11 @@ class BinaryenSnapshotTests(unittest.TestCase):
 
             return stream
 
-        with patch.object(binaryen.os, "fdopen", side_effect=change_opened_source):
-            with self.assertRaisesRegex(ValueError, "snapshot.*SHA-256"):
-                binaryen.snapshot_optimizer(source, self.document, HOST, self.destination)
+        with (
+            patch.object(binaryen.os, "fdopen", side_effect=change_opened_source),
+            self.assertRaisesRegex(ValueError, "snapshot.*SHA-256"),
+        ):
+            binaryen.snapshot_optimizer(source, self.document, HOST, self.destination)
 
         self.assertFalse(self.destination.exists())
 

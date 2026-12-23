@@ -30,6 +30,15 @@ records actual publication and its date. Unassigned future changes belong under 
   Serialize layered configurations and states compactly and reuse state bytes for history.
 - Validate layered output and family layouts in the browser and artifact checks. Upgrade the
   generator and runtime together before enabling these fields in any shared manifest.
+- Use time 0.3.55 for UTC timestamps, contribution dates and retry deadlines. Existing RFC 3339
+  timestamps remain readable. This removes the unmaintained chrono dependency.
+- Pin Binaryen 134.a and preserve packaging revisions in the metadata check, download and cache.
+  The scheduled check authenticates GitHub API requests with its read-only workflow token.
+- Reuse package indexes and available layout slots, validate each history generation once per
+  location, and reduce per-frame allocations and pointer hit-testing work in the browser.
+- Update serde to 1.0.230, serde_json to 1.0.157, sha2 to 0.11.3,
+  Tokio to 1.55.0, the paired Playwright browser tools to 1.66.1 and the Pages upload
+  action in the consumer template to v5.0.1.
 
 ### Fixed
 
@@ -44,23 +53,6 @@ records actual publication and its date. Unassigned future changes belong under 
 - Identify invalid project sizes, labels that cannot fit and exhausted placement grids separately.
 - Reserve space for wider fonts and version digits in provider badges and package summaries.
   Check rendered text against column boundaries, layered hit circles and inset icons in Chromium.
-
-## 0.1.4
-
-### Changed
-
-- Use time 0.3.55 for UTC timestamps, contribution dates and retry deadlines. Existing RFC 3339
-  timestamps remain readable. This removes the unmaintained chrono dependency.
-- Pin Binaryen 134.a and preserve packaging revisions in the metadata check, download and cache.
-  The scheduled check authenticates GitHub API requests with its read-only workflow token.
-- Reuse package indexes and available layout slots, validate each history generation once per
-  location, and reduce per-frame allocations and pointer hit-testing work in the browser.
-- Update serde to 1.0.230, serde_json to 1.0.157, sha2 to 0.11.3,
-  Tokio to 1.55.0, the paired Playwright browser tools to 1.66.1 and the Pages upload
-  action in the consumer template to v5.0.1.
-
-### Fixed
-
 - Update the locked URL parser to 2.5.9, resolving RUSTSEC-2026-0592, and replace the
   withdrawn pin-project-lite 0.2.17 with 0.2.19.
 - Open project navigation only when closed during browser keyboard checks. Cover both initial

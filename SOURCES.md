@@ -331,12 +331,15 @@ GitHub's generated release notes; it does not import or rewrite the repository c
 - Attestation source/signer constraints: https://cli.github.com/manual/gh_attestation_verify
 - Generated release notes: https://cli.github.com/manual/gh_release_create
 
-## Local 0.1.4 verification (December 23, 2026)
+## Dependency and tooling verification (December 23, 2026)
+
+The workspace was at 0.1.4 when these checks ran. That version was never published.
+The [0.2.0 changelog](CHANGELOG.md#020) includes the dependency and tooling changes
+verified here.
 
 The direct Rust pins below matched the latest stable, non-yanked registry entries at the
 time of the check. The registry checksums matched Cargo.lock. The Playwright pair matched
 the npm integrity values. The workflow and caller template pins matched the release commits.
-These are dated observations. Release publication remains a separate operation.
 
 - [Rust stable channel](https://static.rust-lang.org/dist/channel-rust-stable.toml) at 1.100.1
 - [Chrono maintenance advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)

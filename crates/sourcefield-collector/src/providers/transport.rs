@@ -1,4 +1,4 @@
-//! Anonymous public metadata reads with one deadline, work counter and buffer pool.
+//! Origin-scoped public metadata reads with one deadline, work counter and buffer pool.
 
 use std::{
     collections::BTreeMap,
@@ -153,6 +153,7 @@ type SharedRead = Arc<AsyncMutex<Option<Result<Entry, Failure>>>>;
 pub(super) struct Run {
     client: Client,
     refresh_at: String,
+    github: Option<Result<HeaderValue, Failure>>,
     budget: Arc<Budget>,
     hosts: Mutex<BTreeMap<String, Arc<Semaphore>>>,
     requests: Semaphore,
@@ -165,7 +166,10 @@ pub(super) struct Run {
 }
 
 impl Run {
-    pub(super) fn new(refresh_at: String) -> Result<Self, CollectorError> {
+    pub(super) fn new(
+        refresh_at: String,
+        github_token: Option<&str>,
+    ) -> Result<Self, CollectorError> {
         let client = Client::builder()
             .user_agent(concat!(
                 "sourcefield-profile/",
@@ -182,6 +186,9 @@ impl Run {
         Ok(Self {
             client,
             refresh_at,
+            github: github_token
+                .filter(|value| !value.trim().is_empty())
+                .map(bearer),
             budget: BUDGET
                 .try_with(Arc::clone)
                 .unwrap_or_else(|_| Budget::new()),
@@ -226,6 +233,7 @@ struct Fixture {
     responses: std::collections::VecDeque<(u16, HeaderMap, Vec<u8>)>,
     requests: Vec<String>,
     validators: Vec<Option<HeaderValue>>,
+    authenticated: Vec<bool>,
 }
 
 impl Transport {
@@ -242,7 +250,18 @@ impl Transport {
 
     #[cfg(test)]
     pub(super) fn fixture(provider: Provider, responses: Vec<(u16, HeaderMap, Vec<u8>)>) -> Self {
-        let mut run = Run::new(OffsetDateTime::now_utc().format(&Rfc3339).unwrap()).unwrap();
+        Self::fixture_with_token(provider, responses, None)
+    }
+
+    #[cfg(test)]
+    fn fixture_with_token(
+        provider: Provider,
+        responses: Vec<(u16, HeaderMap, Vec<u8>)>,
+        github_token: Option<&str>,
+    ) -> Self {
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let mut run = Run::new(now, github_token).unwrap();
+
         run.fixture = Some(Mutex::new(Fixture {
             responses: responses.into(),
             ..Fixture::default()
@@ -336,6 +355,37 @@ impl Transport {
         serde_json::from_slice(&body).map_err(|_| Failure::Invalid)
     }
 
+    /// Public GitHub visibility is implicit for anonymous reads. A token can also
+    /// return private data, so verify a stable repository before and after each read set.
+    pub(super) async fn authenticated_identity(
+        &self,
+        repository: &str,
+    ) -> Result<Option<u64>, Failure> {
+        if self.run.github.is_none() {
+            return Ok(None);
+        }
+
+        let url = format!("https://api.github.com/repos/{repository}");
+        let record = self.json_fresh(&url).await?;
+
+        super::repository_id(&record, repository).map(Some)
+    }
+
+    /// Check again after collecting restricted metadata, before its public admission.
+    pub(super) async fn confirm_repository(
+        &self,
+        repository: &str,
+        expected: u64,
+    ) -> Result<(), Failure> {
+        if let Some(actual) = self.authenticated_identity(repository).await?
+            && actual != expected
+        {
+            return Err(Failure::Invalid);
+        }
+
+        Ok(())
+    }
+
     pub(super) async fn registry(
         &self,
         url: &str,
@@ -368,9 +418,25 @@ impl Transport {
             return Err(Failure::Invalid);
         }
 
+        // Authorization is attached only after validating the exact HTTPS origin. A token
+        // changes visibility, so its responses must never share anonymous validators.
+        let mut headers = headers;
+        let github = self
+            .run
+            .github
+            .as_ref()
+            .filter(|_| host == "api.github.com");
+        if let Some(value) = github {
+            if !url.path().starts_with("/repos/") && !url.path().starts_with("/users/") {
+                return Err(Failure::Invalid);
+            }
+
+            headers.insert(AUTHORIZATION, value.clone()?);
+        }
+
         // Credentials, challenges and anonymous registry tokens never enter a cache key.
         let token = host == "auth.docker.io" || host == "ghcr.io" && url.path() == "/token";
-        let key = (!fresh && !token).then(|| Key {
+        let key = (!fresh && !token && github.is_none()).then(|| Key {
             provider: self.provider,
             authority: self.authority.clone(),
             url: url.to_string(),
@@ -519,7 +585,9 @@ impl Transport {
                                 }
                             }
 
-                            let entry = self.decode(reply, !registry).await?;
+                            let entry = self
+                                .decode(reply, !registry && !headers.contains_key(AUTHORIZATION))
+                                .await?;
                             return Ok((exposed, entry));
                         }
                         StatusCode::UNAUTHORIZED
@@ -561,11 +629,8 @@ impl Transport {
                         StatusCode::NOT_FOUND => return Err(Failure::Missing),
                         StatusCode::GONE => return Err(Failure::Withdrawn),
                         _ => {
-                            let throttle = status == StatusCode::FORBIDDEN
-                                && url.host_str() == Some("api.github.com")
-                                && fields
-                                    .get("x-ratelimit-remaining")
-                                    .is_some_and(|v| v == "0");
+                            let throttle = url.host_str() == Some("api.github.com")
+                                && crate::github_throttle(status, fields);
 
                             if !throttle
                                 && !matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
@@ -609,6 +674,14 @@ impl Transport {
                 fixture
                     .validators
                     .push(sent.headers().get(IF_NONE_MATCH).cloned());
+                let authorization = sent.headers().get(AUTHORIZATION);
+                if let Some(Ok(expected)) = &self.run.github
+                    && let Some(actual) = authorization
+                {
+                    assert!(actual == expected && actual.is_sensitive());
+                }
+
+                fixture.authenticated.push(authorization.is_some());
                 fixture.responses.pop_front().ok_or(Failure::Invalid)?
             };
 
@@ -840,6 +913,20 @@ fn expiry(fields: &HeaderMap) -> Option<OffsetDateTime> {
     }
 
     until
+}
+
+/// Keep credentials out of debugging output and fail only matching API requests
+/// when the supplied credential cannot be represented as a valid bearer token.
+fn bearer(token: &str) -> Result<HeaderValue, Failure> {
+    if !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(Failure::Invalid);
+    }
+
+    let mut value =
+        HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failure::Invalid)?;
+    value.set_sensitive(true);
+
+    Ok(value)
 }
 
 fn registry_host(host: &str) -> bool {

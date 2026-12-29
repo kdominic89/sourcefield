@@ -134,6 +134,8 @@ pub(super) async fn fetch(
     let report: Report = serde_json::from_slice(&file.bytes).map_err(|_| Failure::Invalid)?;
     report.check(provider, member, source, &refresh, ctx.refresh_at())?;
     proof::report(source, &report.source_commit, file.bytes).await?;
+    ctx.confirm_repository(&source.repository, source.repository_id)
+        .await?;
 
     project(ctx, &report, member, selector, file.revision, file.digest).await
 }
@@ -199,6 +201,7 @@ async fn installers(
     result: &mut Selection,
 ) -> Result<(), Failure> {
     let repo = "microsoft/winget-pkgs";
+    let identity = ctx.authenticated_identity(repo).await?;
     let resolved = ctx
         .json(&format!(
             "https://api.github.com/repos/{repo}/commits/master"
@@ -208,6 +211,10 @@ async fn installers(
         .as_str()
         .filter(|s| commit(s))
         .ok_or(Failure::Invalid)?;
+    if let Some(expected) = identity {
+        ctx.confirm_repository(repo, expected).await?;
+    }
+
     let name = &member.name;
     let prefix = name[..1].to_ascii_lowercase();
     let path = name.replace('.', "/");

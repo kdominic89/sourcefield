@@ -84,6 +84,28 @@ impl Selection {
     }
 }
 
+/// Check both public visibility markers and the stable numeric repository identifier.
+fn repository_id(record: &serde_json::Value, name: &str) -> Result<u64, Failure> {
+    if record["private"] != false
+        || record["visibility"] != "public"
+        || !record["full_name"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(name))
+    {
+        return Err(Failure::Invalid);
+    }
+
+    positive_id(record)
+}
+
+/// Reject missing, negative and placeholder identifiers.
+fn positive_id(record: &serde_json::Value) -> Result<u64, Failure> {
+    record["id"]
+        .as_u64()
+        .filter(|id| *id != 0)
+        .ok_or(Failure::Invalid)
+}
+
 /// Keep dispatch exhaustive so a new provider requires a concrete acquisition path.
 async fn fetch(
     ctx: &Transport,
@@ -571,11 +593,14 @@ fn coverage(rows: &[Observation], incomplete: bool) -> DataStatus {
 
 /// Acquire enabled distributions after legacy collection. Strict failures leave the candidate
 /// unchanged. Offline and locked modes must never call this live-only entry point.
+/// Supply only the public GitHub credential. Private aggregate credentials belong exclusively
+/// to the account collector.
 pub async fn collect_distributions(
     config: &Config,
     snapshot: &mut Snapshot,
     previous: &Snapshot,
     strict: bool,
+    github_token: Option<&str>,
 ) -> Result<(), CollectorError> {
     let mut enabled = config
         .distributions
@@ -591,7 +616,11 @@ pub async fn collect_distributions(
         return Ok(());
     }
 
-    let run = Arc::new(Run::new(OffsetDateTime::now_utc().format(&Rfc3339)?)?);
+    let run = Arc::new(Run::new(
+        OffsetDateTime::now_utc().format(&Rfc3339)?,
+        github_token,
+    )?);
+
     collect_enabled(enabled, snapshot, previous, strict, run).await
 }
 

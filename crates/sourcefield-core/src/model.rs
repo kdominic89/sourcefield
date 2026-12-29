@@ -410,7 +410,7 @@ pub enum Visibility {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
-    /// Original successful times for recovered legacy package and policy source keys.
+    /// Original successful times for recovered legacy account, package and policy sources.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub legacy_observed_at: std::collections::BTreeMap<String, String>,
     /// Scoped, dated observations with provider-specific selection evidence.

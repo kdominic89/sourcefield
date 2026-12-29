@@ -415,6 +415,81 @@ pub fn fallback_eligible(cache: &Snapshot, now: OffsetDateTime) -> bool {
             .all(|source| window.source_date(&source.source).is_some())
 }
 
+/// Recover only requested public accounts after transient collection failures.
+/// Each fallback keeps its original date, even across consecutive partial refreshes.
+pub fn restore_account_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: &Config) {
+    let Some(window) = CacheWindow::for_refresh(cache, snapshot) else {
+        return;
+    };
+
+    for source in &mut snapshot.sources {
+        if source.status != DataStatus::Missing {
+            continue;
+        }
+
+        let key = source.source.as_str();
+        let organization = key.strip_prefix("github:org:");
+
+        if key != "github:user" && organization.is_none() {
+            continue;
+        }
+
+        let Some(date) = window.source_date(key) else {
+            continue;
+        };
+
+        // Conflicting records do not establish that the earlier read succeeded.
+        let mut matches = cache
+            .sources
+            .iter()
+            .filter(|s| s.source.eq_ignore_ascii_case(key));
+
+        if !matches!(
+            matches.next().map(|s| s.status),
+            Some(DataStatus::Live | DataStatus::Fallback)
+        ) || matches.next().is_some()
+        {
+            continue;
+        }
+
+        if let Some(login) = organization {
+            if !config
+                .collection
+                .github_organizations
+                .iter()
+                .any(|org| org.eq_ignore_ascii_case(login))
+            {
+                continue;
+            }
+
+            let Some(account) = cache
+                .organizations
+                .iter()
+                .find(|org| org.login.eq_ignore_ascii_case(login))
+            else {
+                continue;
+            };
+
+            snapshot.organizations.push(account.clone());
+        } else if config.profile.variant == crate::ProfileVariant::Personal
+            && !cache.user.login.is_empty()
+            && config
+                .collection
+                .github_user
+                .eq_ignore_ascii_case(&cache.user.login)
+        {
+            snapshot.user.clone_from(&cache.user);
+        } else {
+            continue;
+        }
+
+        source.status = DataStatus::Fallback;
+        snapshot
+            .legacy_observed_at
+            .insert(key.to_owned(), date.to_owned());
+    }
+}
+
 /// Restore complete NuGet observations only when their source failed. Keep cached provenance.
 pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: &Config) {
     let Some(window) = CacheWindow::for_refresh(cache, snapshot) else {

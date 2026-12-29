@@ -5,7 +5,7 @@ use serde_json::Value;
 use sourcefield_core::{DistributionMember, Provider};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use super::{Failure, Selection, Transport};
+use super::{Failure, Selection, Transport, positive_id, repository_id};
 
 mod mcp;
 mod oci;
@@ -115,28 +115,6 @@ async fn github(
     }
 
     Ok(result)
-}
-
-/// Check both public visibility markers and the stable numeric repository identifier.
-fn repository_id(record: &Value, name: &str) -> Result<u64, Failure> {
-    if record["private"] != false
-        || record["visibility"] != "public"
-        || !record["full_name"]
-            .as_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-    {
-        return Err(Failure::Invalid);
-    }
-
-    positive_id(record)
-}
-
-/// Reject missing, negative and placeholder identifiers.
-fn positive_id(record: &Value) -> Result<u64, Failure> {
-    record["id"]
-        .as_u64()
-        .filter(|id| *id != 0)
-        .ok_or(Failure::Invalid)
 }
 
 /// Retain distinct uploaded assets bound to this repository and exact release tag.

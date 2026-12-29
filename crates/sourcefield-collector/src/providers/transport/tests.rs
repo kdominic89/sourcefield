@@ -343,3 +343,202 @@ async fn global_cap_is_fatal_even_if_a_legacy_adapter_handles_the_error() {
     assert_eq!(dispatched, MAX_ATTEMPTS);
     assert!(result.is_err());
 }
+
+#[tokio::test]
+async fn github_throttle_recognizes_secondary_limits_with_remaining_quota() {
+    // Arrange
+    let mut fields = HeaderMap::new();
+    fields.insert("x-ratelimit-remaining", HeaderValue::from_static("54"));
+    fields.insert("retry-after", HeaderValue::from_static("120"));
+    let ctx = Transport::fixture(Provider::GitHubReleases, vec![(403, fields, vec![])]);
+
+    // Act
+    let result = ctx.json("https://api.github.com/repos/example/ink").await;
+
+    // Assert
+    assert_eq!(result, Err(Failure::Unavailable));
+    assert_eq!(ctx.requests().len(), 1);
+}
+
+const GITHUB: &str = "https://api.github.com/repos/example/ink";
+
+fn authenticated(provider: Provider, responses: Vec<(u16, HeaderMap, Vec<u8>)>) -> Transport {
+    Transport::fixture_with_token(provider, responses, Some("public-read-fixture"))
+}
+
+#[tokio::test]
+async fn provider_authentication_is_scoped_to_the_github_api() {
+    // Arrange
+    let ctx = authenticated(
+        Provider::Npm,
+        vec![(200, HeaderMap::new(), b"{}".to_vec()); 3],
+    );
+
+    // Act
+    ctx.json(GITHUB).await.unwrap();
+    ctx.json("https://raw.githubusercontent.com/example/ink/main/file")
+        .await
+        .unwrap();
+    ctx.json(URL).await.unwrap();
+
+    // Assert
+    let state = ctx.run.fixture.as_ref().unwrap().lock().unwrap();
+    assert_eq!(state.authenticated, [true, false, false]);
+}
+
+#[tokio::test]
+async fn provider_authentication_never_reuses_anonymous_validators() {
+    // Arrange
+    let mut initial = Transport::fixture(
+        Provider::Npm,
+        vec![(200, tagged("\"anonymous\""), b"{}".to_vec())],
+    );
+    initial.authority = "anonymous-validation".into();
+    let mut ctx = authenticated(Provider::Npm, vec![(200, HeaderMap::new(), b"{}".to_vec())]);
+    ctx.authority.clone_from(&initial.authority);
+    initial.json(GITHUB).await.unwrap();
+    initial.finish(true);
+
+    // Act
+    ctx.json(GITHUB).await.unwrap();
+
+    // Assert
+    let state = ctx.run.fixture.as_ref().unwrap().lock().unwrap();
+    assert_eq!(state.validators, [None]);
+}
+
+#[tokio::test]
+async fn provider_authentication_rejects_redirects_without_a_second_request() {
+    // Arrange
+    let mut fields = HeaderMap::new();
+    fields.insert(
+        "location",
+        HeaderValue::from_static("https://example.invalid/"),
+    );
+    let ctx = authenticated(Provider::GitHubReleases, vec![(302, fields, vec![])]);
+
+    // Act
+    let result = ctx.json(GITHUB).await;
+
+    // Assert
+    assert_eq!(result, Err(Failure::Invalid));
+    assert_eq!(ctx.requests(), [GITHUB]);
+}
+
+#[tokio::test]
+async fn provider_authentication_rejects_private_inventories_before_tree_access() {
+    // Arrange
+    let repository =
+        br#"{"id":42,"private":true,"visibility":"private","full_name":"example/ink"}"#;
+    let ctx = authenticated(
+        Provider::Npm,
+        vec![(200, HeaderMap::new(), repository.to_vec())],
+    );
+    let source = serde_json::from_value(serde_json::json!({
+        "id":"public", "project":"ink", "provider":"npm",
+        "family":"ink", "label":"Ink",
+        "manifest":{
+            "repository":"example/ink", "repository_id":42, "reference":"main",
+            "workflow":".github/workflows/release.yml", "path":"releases/manifest.json",
+            "allowed":["@sample/*","sample"]
+        }
+    }))
+    .unwrap();
+
+    // Act
+    let result = crate::providers::trust::discover(&ctx, &source, &[]).await;
+
+    // Assert
+    assert!(matches!(result, Err(Failure::Invalid)));
+    assert_eq!(ctx.requests(), [GITHUB]);
+}
+
+#[tokio::test]
+async fn authenticated_catalog_rejects_a_transfer_before_reading_the_public_file() {
+    // Arrange
+    let repository = |id| {
+        serde_json::json!({
+            "id": id, "private": false, "visibility": "public", "full_name": "ocaml/opam-repository"
+        })
+    };
+    let records = [
+        repository(10),
+        serde_json::json!({"sha":"a".repeat(40)}),
+        serde_json::json!([{"name":"kit.1.0", "type":"dir", "path":"packages/kit/kit.1.0"}]),
+        repository(11),
+    ];
+    let responses = records
+        .into_iter()
+        .map(|record| (200, HeaderMap::new(), record.to_string().into_bytes()))
+        .collect();
+    let ctx = authenticated(Provider::Opam, responses);
+    let member = sourcefield_core::DistributionMember {
+        name: "kit".into(),
+        ..Default::default()
+    };
+
+    // Act
+    let result = crate::providers::fetch(&ctx, Provider::Opam, &member, "latest").await;
+
+    // Assert
+    assert_eq!(result.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 4);
+    assert_eq!(ctx.requests()[0], ctx.requests()[3]);
+}
+
+#[tokio::test]
+async fn provider_authentication_rejects_invalid_headers_only_for_the_github_origin() {
+    // Arrange
+    let ctx = Transport::fixture_with_token(
+        Provider::Npm,
+        vec![(200, HeaderMap::new(), b"{}".to_vec())],
+        Some("invalid\nheader"),
+    );
+
+    // Act
+    let refused = ctx.json(GITHUB).await;
+    let public = ctx.json(URL).await;
+
+    // Assert
+    assert_eq!(refused, Err(Failure::Invalid));
+    assert!(public.is_ok());
+    assert_eq!(ctx.requests(), [URL]);
+}
+
+#[tokio::test]
+async fn provider_authentication_never_enters_a_shared_validator() {
+    // Arrange
+    let mut ctx = authenticated(
+        Provider::Npm,
+        vec![(200, tagged("\"private\""), b"{}".to_vec())],
+    );
+    ctx.authority = "authorized-validation".into();
+    let mut anonymous =
+        Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), b"{}".to_vec())]);
+    anonymous.authority.clone_from(&ctx.authority);
+    ctx.json(GITHUB).await.unwrap();
+    ctx.finish(true);
+
+    // Act
+    anonymous.json(GITHUB).await.unwrap();
+
+    // Assert
+    let state = anonymous.run.fixture.as_ref().unwrap().lock().unwrap();
+    assert_eq!(state.authenticated, [false]);
+    assert_eq!(state.validators, [None]);
+}
+
+#[tokio::test]
+async fn github_throttle_rejects_malformed_secondary_limit_evidence() {
+    // Arrange
+    let mut fields = HeaderMap::new();
+    fields.insert("retry-after", HeaderValue::from_static("invalid"));
+    let ctx = Transport::fixture(Provider::GitHubReleases, vec![(403, fields, vec![])]);
+
+    // Act
+    let result = ctx.json(GITHUB).await;
+
+    // Assert
+    assert_eq!(result, Err(Failure::Invalid));
+    assert_eq!(ctx.requests().len(), 1);
+}

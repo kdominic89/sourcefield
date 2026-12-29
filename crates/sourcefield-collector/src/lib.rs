@@ -38,7 +38,7 @@ const NUGET_INDEX: &str = "https://api.nuget.org/v3/index.json";
 #[derive(Debug, Error)]
 /// Bounded errors; upstream response bodies are never retained.
 pub enum CollectorError {
-    /// Transport or response decoding failed.
+    /// Transport failed, including exhaustion of a confirmed GitHub rate limit.
     #[error("HTTP transport or decoding failed")]
     Client,
     /// An upstream returned a non-success status.
@@ -148,8 +148,8 @@ impl Collector {
 
     /// Collect fresh observations, optionally using dated policy targets on GitHub failure.
     ///
-    /// The cache only selects which majors to inspect. Registry versions and credentials
-    /// remain independent. Pass no cache for a strict refresh.
+    /// The cache selects majors to inspect and can restore public account metadata
+    /// during a transient outage. Pass no cache for a strict refresh.
     pub async fn collect_with_policy_cache(
         &self,
         config: &Config,
@@ -199,8 +199,16 @@ impl Collector {
                     record(&mut snapshot, &format!("github:org:{organization}"), true);
                 }
 
-                Err(_) => record(&mut snapshot, &format!("github:org:{organization}"), false),
+                Err(error) => record_status(
+                    &mut snapshot,
+                    &format!("github:org:{organization}"),
+                    error.source_status(),
+                ),
             }
+        }
+
+        if let Some(cache) = policy_cache {
+            sourcefield_core::restore_account_cache(&mut snapshot, cache, config);
         }
 
         if config.collection.discover_public_repositories {
@@ -947,8 +955,24 @@ query SourcefieldProfile($login: String!, $from: DateTime!, $to: DateTime!) {
         endpoint: &str,
     ) -> Result<T, CollectorError> {
         let url = format!("{}{endpoint}", self.github_api);
-        let response = send_read_request(self.authorized(self.client.get(&url))).await?;
+        let response = self.github_response(self.client.get(&url)).await?;
         decode(response).await
+    }
+
+    /// Preserve the transient classification before losing rate-limit response headers.
+    async fn github_response(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, CollectorError> {
+        let response = send_read_request(self.authorized(request)).await?;
+
+        // The retry budget is exhausted. An ordinary 403 still goes through the
+        // access-denied path and must never authorize a cached observation.
+        if github_throttle(response.status(), response.headers()) {
+            return Err(CollectorError::Client);
+        }
+
+        Ok(response)
     }
 
     fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -1057,6 +1081,38 @@ fn request_with_remaining_budget(
     Ok(attempt)
 }
 
+/// Only explicit GitHub throttling signals can distinguish a recoverable 403
+/// from an access denial. Secondary limits can leave primary quota available.
+fn github_throttle(status: StatusCode, headers: &HeaderMap) -> bool {
+    status == StatusCode::FORBIDDEN
+        && (exhausted_quota(headers)
+            || headers.get("retry-after").is_some_and(|value| {
+                retry_after(value, OffsetDateTime::now_utc().unix_timestamp()).is_some()
+            }))
+}
+
+fn exhausted_quota(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|value| value == "0")
+}
+
+/// Parse the same server delay for both retry scheduling and secondary-limit admission.
+fn retry_after(value: &HeaderValue, now: i64) -> Option<std::time::Duration> {
+    let value = value.to_str().ok()?;
+    let seconds = if let Ok(seconds) = value.parse::<u64>() {
+        seconds
+    } else {
+        OffsetDateTime::parse(value, &Rfc2822)
+            .ok()?
+            .unix_timestamp()
+            .saturating_sub(now)
+            .max(0) as u64
+    };
+
+    Some(std::time::Duration::from_secs(seconds))
+}
+
 /// Interpret server retry instructions conservatively, without logging headers or bodies.
 fn retry_delay(
     status: StatusCode,
@@ -1078,9 +1134,7 @@ fn retry_delay_at(
     fallback: std::time::Duration,
     now: i64,
 ) -> Option<std::time::Duration> {
-    let rate_limited = headers
-        .get("x-ratelimit-remaining")
-        .is_some_and(|value| value == "0");
+    let rate_limited = exhausted_quota(headers);
     let has_retry_after = headers.contains_key("retry-after");
     let eligible = matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
         || (status == StatusCode::FORBIDDEN && (rate_limited || has_retry_after));
@@ -1089,22 +1143,10 @@ fn retry_delay_at(
         return None;
     }
 
-    let mut delay = None;
-
-    if let Some(value) = headers.get("retry-after") {
-        let value = value.to_str().ok()?;
-        let seconds = if let Ok(seconds) = value.parse::<u64>() {
-            seconds
-        } else {
-            OffsetDateTime::parse(value, &Rfc2822)
-                .ok()?
-                .unix_timestamp()
-                .saturating_sub(now)
-                .max(0) as u64
-        };
-
-        delay = Some(std::time::Duration::from_secs(seconds));
-    }
+    let mut delay = match headers.get("retry-after") {
+        Some(value) => Some(retry_after(value, now)?),
+        None => None,
+    };
 
     if rate_limited {
         let reset = headers
@@ -2468,6 +2510,152 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(requests.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn github_throttle_preserves_legacy_outage_fallback() {
+        // Arrange
+        let config = config();
+        let fallback = Snapshot::default();
+        let (endpoint, requests, worker) = fixture_with_headers(
+            vec![(403, "rate limited".into())],
+            "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 9999999999\r\n",
+        );
+
+        let mut collector = Collector::new(None).unwrap();
+        collector.github_api = endpoint;
+
+        // Act
+        let result = collector
+            .collect_with_policy_cache(&config, false, Some(&fallback))
+            .await;
+
+        // Assert
+        worker.join().unwrap();
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        assert!(result.is_err_and(|error| error.source_status() == DataStatus::Missing));
+    }
+
+    async fn mixed_accounts(
+        headers: &'static str,
+        prior_login: &str,
+        age: time::Duration,
+    ) -> Snapshot {
+        let mut config = config();
+        config.collection.github_organizations.push("lab".into());
+        config.distributions.push(
+            serde_json::from_value(json!({
+                "id":"kit-main", "domain":"lab", "family":"kit", "label":"Kit",
+                "provider":"npm", "members":[{"name":"@kit/core"}]
+            }))
+            .unwrap(),
+        );
+
+        let mut fallback = Snapshot {
+            mode: SnapshotMode::Live,
+            fetched_at: (OffsetDateTime::now_utc() - age).format(&Rfc3339).unwrap(),
+            private_repository_count: Some(3),
+            ..Snapshot::default()
+        };
+
+        fallback.user.login = prior_login.to_owned();
+        fallback.organizations.push(AccountSnapshot {
+            login: "lab".into(),
+            ..Default::default()
+        });
+
+        record(&mut fallback, "github:user", true);
+        record(&mut fallback, "github:org:lab", true);
+
+        let (endpoint, _, worker) = fixture_with_headers(vec![(403, String::new()); 2], headers);
+        let mut collector = Collector::new(None).unwrap();
+        collector.github_api = endpoint;
+
+        let result = collector
+            .collect_with_policy_cache(&config, false, Some(&fallback))
+            .await;
+
+        worker.join().unwrap();
+
+        result.unwrap()
+    }
+
+    const LIMITED: &str = "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 9999999999\r\n";
+
+    #[tokio::test]
+    async fn mixed_throttle_recovers_dated_public_accounts_only() {
+        let age = time::Duration::days(1);
+
+        let result = mixed_accounts(LIMITED, "owner", age).await;
+
+        assert_eq!(result.user.login, "owner");
+        assert_eq!(result.organizations[0].login, "lab");
+        assert_eq!(result.mode, SnapshotMode::Partial);
+        assert!(result.private_repository_count.is_none());
+        assert_eq!(result.legacy_observed_at.len(), 2);
+        assert!(
+            result
+                .sources
+                .iter()
+                .all(|entry| entry.status == DataStatus::Fallback
+                    && result.legacy_observed_at[&entry.source] != result.fetched_at)
+        );
+    }
+
+    #[tokio::test]
+    async fn mixed_throttle_never_recovers_another_user() {
+        let age = time::Duration::hours(1);
+
+        let result = mixed_accounts(LIMITED, "other", age).await;
+
+        assert!(result.user.login.is_empty());
+        assert_eq!(result.organizations.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mixed_throttle_excludes_expired_accounts() {
+        let age = time::Duration::hours(36);
+
+        let result = mixed_accounts(LIMITED, "owner", age).await;
+
+        assert!(result.user.login.is_empty());
+        assert!(result.organizations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mixed_denial_excludes_recent_accounts() {
+        let age = time::Duration::hours(1);
+
+        let result = mixed_accounts("", "owner", age).await;
+
+        assert!(result.user.login.is_empty());
+        assert!(result.organizations.is_empty());
+    }
+
+    #[tokio::test]
+    async fn github_throttle_never_converts_policy_denial_to_an_outage() {
+        // Arrange
+        let config = config();
+        let fallback = Snapshot::default();
+        let (endpoint, requests, worker) = fixture(vec![(403, "denied".into())]);
+        let mut collector = Collector::new(None).unwrap();
+        collector.github_api = endpoint;
+
+        // Act
+        let result = collector
+            .collect_with_policy_cache(&config, false, Some(&fallback))
+            .await;
+
+        // Assert
+        worker.join().unwrap();
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        let snapshot = result.unwrap();
+        assert_eq!(snapshot.mode, SnapshotMode::Partial);
+        assert!(
+            snapshot.sources.iter().any(|entry| {
+                entry.source == "github:user" && entry.status == DataStatus::Partial
+            })
+        );
     }
 
     #[tokio::test]

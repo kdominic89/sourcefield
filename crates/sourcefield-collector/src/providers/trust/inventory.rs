@@ -209,13 +209,20 @@ pub(in crate::providers) async fn discover(
     let file = document(ctx, source).await?;
     ctx.reserve_manifest(file.bytes.len())?;
 
-    parse(
+    let inventory = parse(
         distribution,
         previous,
         &file.bytes,
         file.revision,
         file.digest,
-    )
+    )?;
+
+    // Return the decode permit before another network read can need one.
+    drop(file.bytes);
+    ctx.confirm_repository(&source.repository, source.repository_id)
+        .await?;
+
+    Ok(inventory)
 }
 
 pub(super) fn parse(

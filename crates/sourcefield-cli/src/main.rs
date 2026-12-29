@@ -406,7 +406,7 @@ where
             let mut snapshot = collect(
                 &config,
                 include_private_counts,
-                token,
+                token.clone(),
                 profile_token.clone(),
                 mode.permits_fallback().then_some(captured.as_ref()),
             )
@@ -426,6 +426,7 @@ where
                 &mut current,
                 &captured,
                 mode.is_strict(),
+                token.as_deref(),
             )
             .await?;
         }

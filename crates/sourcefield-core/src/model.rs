@@ -471,7 +471,7 @@ pub enum SnapshotMode {
 }
 
 /// Public account metadata returned by the collection source.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AccountSnapshot {
     /// GitHub account login returned by the source.
@@ -492,7 +492,7 @@ pub struct AccountSnapshot {
 }
 
 /// Public repository metadata; never populated from private repository discovery.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RepositorySnapshot {
     /// GitHub account that owns the object.
@@ -534,7 +534,7 @@ pub struct RepositorySnapshot {
 }
 
 /// Contribution totals and daily activity provided by GitHub.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ContributionSnapshot {
     /// Contribution total returned by GitHub.
@@ -561,7 +561,7 @@ pub struct ContributionSnapshot {
 }
 
 /// One day of contribution activity.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ActivityDay {
     /// Activity date as an upstream calendar string.
@@ -576,7 +576,7 @@ pub struct ActivityDay {
 }
 
 /// Observed package metadata; unavailable values remain absent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PackageSnapshot {
     /// Verified NuGet owner returned by the owner-scoped search.
@@ -906,7 +906,7 @@ pub struct HardwareConfig {
 }
 
 /// Completeness and provenance of one remote data source.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SourceStatus {
     /// Stable source key, such as github:user or nuget:package.id.

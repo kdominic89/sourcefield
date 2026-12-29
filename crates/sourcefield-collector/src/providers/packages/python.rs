@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
-use sourcefield_core::package_policies::{Candidate, python_compatible, select, valid_selector};
+use sourcefield_core::package_policies::{
+    Candidate, python_compatible, python_post_release, select, valid_selector,
+};
 
 use super::{Failure, Provider, Selection, Transport, Value, array, digest, string};
 
@@ -27,16 +29,7 @@ pub(super) async fn fetch(
         return Err(Failure::Invalid);
     }
 
-    let advertised = if page.get("versions").is_some() {
-        Some(
-            array(&page, "versions")?
-                .iter()
-                .map(|v| v.as_str().ok_or(Failure::Invalid))
-                .collect::<Result<BTreeSet<_>, _>>()?,
-        )
-    } else {
-        None
-    };
+    let advertised = IndexVersions::read(&page)?;
 
     let mut releases = BTreeMap::<&str, Vec<&str>>::new();
     let mut seen = BTreeMap::new();
@@ -66,13 +59,20 @@ pub(super) async fn fetch(
             return Err(Failure::Invalid);
         }
 
-        if Provider::PyPi.canonical(project).as_deref() != Some(name) {
-            if tags.is_none() && legacy_archive(name, project, version) {
+        let version = if Provider::PyPi.canonical(project).as_deref() == Some(name) {
+            advertised
+                .as_ref()
+                .and_then(|index| index.resolve(version))
+                .unwrap_or(version)
+        } else if tags.is_none() {
+            let Some(listed) = legacy_archive(name, project, version, advertised.as_ref())? else {
                 continue;
-            }
+            };
 
+            listed
+        } else {
             return Err(Failure::Invalid);
-        }
+        };
 
         let hash = string(&file["hashes"], "sha256")?;
         digest(hash, 64)?;
@@ -107,11 +107,16 @@ pub(super) async fn fetch(
         .iter()
         .map(|(v, files)| Candidate::new(v, files.is_empty()));
 
+    let selector = advertised
+        .as_ref()
+        .and_then(|index| index.resolve(selector))
+        .unwrap_or(selector);
+
     let version = select(Provider::PyPi, name, selector, candidates)?;
 
     // Historic filenames can disagree with the index spelling. Never link an
     // unadvertised winner or silently substitute another release for it.
-    if advertised.is_some_and(|versions| !versions.contains(version))
+    if advertised.is_some_and(|index| !index.listed.contains(version))
         || releases[version].len() > 256
     {
         return Err(Failure::Invalid);
@@ -127,19 +132,90 @@ pub(super) async fn fetch(
     Ok(result)
 }
 
-/// Old source archives sometimes appended a codename or RC suffix after the version.
-/// Only discard that ambiguous spelling for the requested project. A different project
-/// with its own numeric version must still fail the identity check.
-fn legacy_archive(name: &str, project: &str, suffix: &str) -> bool {
-    let Some((owner, release)) = project.rsplit_once('-') else {
-        return false;
-    };
+/// Index spellings are authoritative for URLs. PEP 440 permits a wheel and its
+/// source archive to use different spellings of the same post release.
+struct IndexVersions<'a> {
+    listed: BTreeSet<&'a str>,
+    posts: BTreeMap<String, &'a str>,
+}
 
-    Provider::PyPi.canonical(owner).as_deref() == Some(name)
-        && release.starts_with(|c: char| c.is_ascii_digit())
-        && valid_selector(Provider::PyPi, name, release, None)
-        && suffix.starts_with(|c: char| c.is_ascii_alphabetic())
+impl<'a> IndexVersions<'a> {
+    fn read(page: &'a Value) -> Result<Option<Self>, Failure> {
+        if page.get("versions").is_none() {
+            return Ok(None);
+        }
+
+        let mut listed = BTreeSet::new();
+        let mut posts = BTreeMap::new();
+
+        for value in array(page, "versions")? {
+            let version = value.as_str().ok_or(Failure::Invalid)?;
+
+            if !listed.insert(version) {
+                continue;
+            }
+
+            // Two destinations for one PEP 440 key make alias resolution ambiguous.
+            if let Some(key) = python_post_release(version)
+                && posts.insert(key, version).is_some()
+            {
+                return Err(Failure::Invalid);
+            }
+        }
+
+        Ok(Some(Self { listed, posts }))
+    }
+
+    fn resolve(&self, version: &str) -> Option<&'a str> {
+        self.listed.get(version).copied().or_else(|| {
+            let key = python_post_release(version)?;
+
+            self.posts.get(&key).copied()
+        })
+    }
+}
+
+/// A trailing number in a historic archive can be a post release, a build
+/// suffix or the version of a different project. Only the index can settle it.
+fn legacy_archive<'a>(
+    name: &str,
+    project: &str,
+    suffix: &str,
+    advertised: Option<&IndexVersions<'a>>,
+) -> Result<Option<&'a str>, Failure> {
+    let (owner, release) = project.rsplit_once('-').ok_or(Failure::Invalid)?;
+
+    if Provider::PyPi.canonical(owner).as_deref() != Some(name)
+        || !release.starts_with(|c: char| c.is_ascii_digit())
+        || !valid_selector(Provider::PyPi, name, release, None)
+    {
+        return Err(Failure::Invalid);
+    }
+
+    if let Some(index) = advertised {
+        let version = format!("{release}-{suffix}");
+
+        if let Some(listed) = index.resolve(&version) {
+            return Ok(Some(listed));
+        }
+
+        // Some historical uploads used build suffixes without publishing the
+        // corresponding post release. Do not assign their bytes to the base.
+        if suffix.bytes().all(|c| c.is_ascii_digit())
+            && index.listed.contains(release)
+            && !index.listed.contains(suffix)
+        {
+            return Ok(None);
+        }
+    }
+
+    if suffix.starts_with(|c: char| c.is_ascii_alphabetic())
         && !valid_selector(Provider::PyPi, name, suffix, None)
+    {
+        return Ok(None);
+    }
+
+    Err(Failure::Invalid)
 }
 
 fn identity(filename: &str) -> Option<(&str, &str, Option<&str>)> {

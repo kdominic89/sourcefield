@@ -432,6 +432,19 @@ fn python(value: &str) -> Option<Python> {
         .filter(|version| !version.is_local())
 }
 
+/// Return the normalized key for a public PEP 440 post release.
+/// Keep the original index spelling for the final link and exact-version display.
+pub fn python_post_release(value: &str) -> Option<String> {
+    if !safe(value) || value.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        return None;
+    }
+
+    let version = python(value)?;
+    version.post()?;
+
+    Some(version.to_string())
+}
+
 /// Check an optional interpreter version against Requires-Python and interpreter wheel tags.
 pub fn python_compatible(
     target: Option<&str>,

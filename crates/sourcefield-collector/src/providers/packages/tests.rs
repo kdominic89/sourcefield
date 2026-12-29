@@ -102,6 +102,137 @@ fn python_history(legacy: &str, advertised: &[&str]) -> Value {
 }
 
 #[tokio::test]
+async fn python_ignores_historic_build_suffixes_without_inventing_post_releases() {
+    // Arrange
+    let index = python_history("example_kit-1.0.2-2.tar.gz", &["1.0.2", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "2.0");
+}
+
+#[tokio::test]
+async fn python_does_not_promote_an_unlisted_post_release_to_an_exact_match() {
+    // Arrange
+    let index = python_history("example-kit-2.0-1.tar.gz", &["2.0"]);
+
+    // Act
+    let (release, _) = run(
+        PyPi,
+        "example-kit",
+        "2.0.post1",
+        None,
+        vec![index.to_string()],
+    )
+    .await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+}
+
+#[tokio::test]
+async fn python_combines_post_release_wheels_and_source_under_the_index_spelling() {
+    // Arrange
+    let mut index = python_history("example-kit-3.1.26-1.tar.gz", &["2.0", "3.1.26-1"]);
+    index["files"].as_array_mut().unwrap().push(json!({
+        "filename":"example_kit-3.1.26.post1-py3-none-any.whl", "hashes":{"sha256":SHA}
+    }));
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    let release = release.unwrap();
+    assert_eq!(release.version, "3.1.26-1");
+    assert_eq!(
+        release.facts.artifacts,
+        [
+            "example-kit-3.1.26-1.tar.gz",
+            "example_kit-3.1.26.post1-py3-none-any.whl"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn python_resolves_exact_post_aliases_in_both_directions() {
+    // Arrange
+    let cases = [("1.2-3", "1.2.post3"), ("1.2.post3", "1.2-3")];
+
+    for (selector, listed) in cases {
+        let index = python_history("example-kit-1.2-3.zip", &[listed, "2.0"]);
+
+        // Act
+        let (release, _) = run(PyPi, "example-kit", selector, None, vec![index.to_string()]).await;
+
+        // Assert
+        assert_eq!(release.unwrap().version, listed);
+    }
+}
+
+#[tokio::test]
+async fn python_refuses_two_advertised_spellings_for_one_post_release() {
+    // Arrange
+    let index = python_history("example-kit-3.1-2.tar.gz", &["3.1-2", "3.1.post2", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_does_not_assign_a_build_suffix_to_the_base_release() {
+    // Arrange
+    let index = python_history("example_kit-2.0-1.tar.gz", &["2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "2.0", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap().facts.artifacts, ["example_kit-2.0.tar.gz"]);
+}
+
+#[tokio::test]
+async fn python_never_uses_a_yanked_post_release_under_another_spelling() {
+    // Arrange
+    let mut index = python_history("example_kit-1.2.post3-py3-none-any.whl", &["1.2-3", "2.0"]);
+    index["files"][0]["yanked"] = json!(true);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "1.2-3", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+}
+
+#[tokio::test]
+async fn python_rejects_another_project_even_with_an_advertised_post_release() {
+    // Arrange
+    let index = python_history("example-kit-tools-1.0-1.tar.gz", &["1.0.post1", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_does_not_treat_a_foreign_numbered_project_as_a_legacy_build() {
+    // Arrange
+    let index = python_history("example-kit-1-2.tar.gz", &["2", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
 async fn python_ignores_historical_versions_outside_pep440() {
     // Arrange
     let index = python_history("example_kit-2004d.tar.gz", &["2004d", "2.0"]);

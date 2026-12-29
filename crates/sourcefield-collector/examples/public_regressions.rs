@@ -15,7 +15,10 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const NPM: [&str; 5] = ["react", "typescript", "next", "vite", "@types/node"];
 
 // Historical pins remain independent controls even when a new release moves latest.
-const PYPI: [(&str, &str); 8] = [
+const PYPI: [(&str, &str); 11] = [
+    ("aiohttp", "3.7.4.post0"),
+    ("celery", "3.1.26-1"),
+    ("cffi", "1.17.1"),
     ("numpy", "1.26.4"),
     ("setuptools", "68.2.2"),
     ("pillow", "10.4.0"),

@@ -18,25 +18,28 @@ fn binding() -> Distribution {
     .unwrap()
 }
 
-fn package() -> Vec<u8> {
-    json!({
-        "name":"@kit/core",
-        "dist-tags":{"latest":"1.0.0","next":"2.0.0-rc.2"},
-        "versions":{
-            "1.0.0":{"name":"@kit/core","version":"1.0.0"},
-            "2.0.0-rc.2":{"name":"@kit/core","version":"2.0.0-rc.2"}
-        }
-    })
-    .to_string()
-    .into_bytes()
+fn package() -> Transport {
+    let responses = [
+        json!({"latest":"1.0.0","next":"2.0.0-rc.2"}),
+        json!({"name":"@kit/core","version":"1.0.0"}),
+        json!({"name":"@kit/core","version":"2.0.0-rc.2"}),
+    ];
+
+    Transport::fixture(
+        Provider::Npm,
+        responses
+            .into_iter()
+            .map(|body| (200, HeaderMap::new(), body.to_string().into_bytes()))
+            .collect(),
+    )
 }
 
 #[tokio::test]
-async fn ordered_unique_selectors_share_one_public_packument() {
+async fn ordered_unique_selectors_share_one_tag_snapshot() {
     // Arrange
     let mut group = binding();
     group.members[0].selectors.push("latest".into());
-    let transport = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), package())]);
+    let transport = package();
     let mut candidate = Snapshot::default();
 
     // Act
@@ -53,7 +56,11 @@ async fn ordered_unique_selectors_share_one_public_packument() {
     // Assert
     assert_eq!(
         transport.requests(),
-        ["https://registry.npmjs.org/@kit%2fcore"]
+        [
+            "https://registry.npmjs.org/-/package/@kit%2fcore/dist-tags",
+            "https://registry.npmjs.org/@kit%2fcore/1.0.0",
+            "https://registry.npmjs.org/@kit%2fcore/2.0.0-rc.2"
+        ]
     );
     assert_eq!(candidate.mode, SnapshotMode::Live);
     assert_eq!(candidate.schema_version, 2);
@@ -68,7 +75,7 @@ async fn strict_failure_preserves_the_original_candidate() {
     // Arrange
     let mut group = binding();
     group.members[0].selectors.push("absent".into());
-    let transport = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), package())]);
+    let transport = package();
     let mut candidate = Snapshot::default();
     let before = serde_json::to_vec(&candidate).unwrap();
 
@@ -85,7 +92,7 @@ async fn strict_failure_preserves_the_original_candidate() {
     // Assert
     assert!(result.is_err());
     assert_eq!(serde_json::to_vec(&candidate).unwrap(), before);
-    assert_eq!(transport.requests().len(), 1);
+    assert_eq!(transport.requests().len(), 3);
 }
 
 #[tokio::test]
@@ -118,7 +125,7 @@ async fn temporary_outage_is_scoped_to_eligible_selector_and_authority() {
     // Arrange
     let group = binding();
     let mut previous = Snapshot::default();
-    let first = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), package())]);
+    let first = package();
     collect_enabled(
         [&group].into_iter(),
         &mut previous,
@@ -161,7 +168,7 @@ async fn policy_denial_never_recovers_a_recent_result() {
     // Arrange
     let group = binding();
     let mut previous = Snapshot::default();
-    let first = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), package())]);
+    let first = package();
     collect_enabled(
         [&group].into_iter(),
         &mut previous,
@@ -274,7 +281,7 @@ async fn preview_cannot_seed_permissive_distribution_fallback() {
     // Arrange
     let group = binding();
     let mut previous = Snapshot::default();
-    let first = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), package())]);
+    let first = package();
     collect_enabled(
         [&group].into_iter(),
         &mut previous,
@@ -342,7 +349,7 @@ async fn signed_negative_catalog_evidence_remains_unlinked() {
 async fn healthy_registry_stays_live_during_a_github_outage() {
     // Arrange
     let group = binding();
-    let transport = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), package())]);
+    let transport = package();
     let mut snapshot = Snapshot {
         mode: SnapshotMode::Partial,
         sources: vec![SourceStatus {

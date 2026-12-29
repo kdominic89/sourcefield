@@ -115,7 +115,16 @@ pub fn select<'a>(
                 (!key.pre.is_empty(), Rank::Semantic(key))
             }
             Provider::PyPi => {
-                let key = python(version).ok_or(Invalid)?;
+                // The Simple API permits legacy releases that predate PEP 440.
+                // They have no ordering key, even when the file itself is valid.
+                let Ok(key) = version.parse::<Python>() else {
+                    continue;
+                };
+
+                if key.is_local() {
+                    return Err(Invalid);
+                }
+
                 (key.any_prerelease(), Rank::Python(key))
             }
             Provider::Packagist => {
@@ -169,7 +178,7 @@ enum Rank {
     Semantic(Semantic),
     Python(Python),
     Composer(Composer),
-    Rock(Vec<i128>, u64),
+    Rock(RockParts, u64),
     Opam(Vec<u16>),
 }
 
@@ -236,12 +245,39 @@ fn opam(value: &str) -> Vec<u16> {
     order
 }
 
-fn rock(version: &str) -> Option<(Vec<i128>, u64, bool)> {
+/// Trailing zeroes are removed when parsing to give equal versions one representation.
+#[derive(Debug, Eq, PartialEq)]
+struct RockParts(Vec<i128>);
+
+impl Ord for RockParts {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // LuaRocks compares absent components as zero, above a negative RC
+        // and below a positive patch. Vec ordering gets the RC case wrong.
+        let len = self.0.len().max(other.0.len());
+        (0..len)
+            .map(|index| self.0.get(index).copied().unwrap_or_default())
+            .cmp((0..len).map(|index| other.0.get(index).copied().unwrap_or_default()))
+    }
+}
+
+impl PartialOrd for RockParts {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Compare LuaRocks components without losing precision to floating point arithmetic.
+fn rock(version: &str) -> Option<(RockParts, u64, bool)> {
+    // LuaRocks adds a numeric suffix at 1/100000 and a letter at 1/1000 of a
+    // component. A shared denominator keeps both below a whole patch number.
+    const SCALE: i128 = 100_000;
+
     let (mut text, revision) = version.rsplit_once('-')?;
     let revision = revision.parse().ok()?;
     let mut parts = Vec::new();
     let mut dev = false;
-    let mut label = false;
+    let mut label = None;
+
     while !text.is_empty() {
         let number = text.as_bytes()[0].is_ascii_digit();
         let size = text
@@ -254,40 +290,48 @@ fn rock(version: &str) -> Option<(Vec<i128>, u64, bool)> {
                 }
             })
             .count();
+
         if size == 0 {
             return None;
         }
+
         let token = &text[..size];
+
         if number {
             let value = i128::from(token.parse::<u64>().ok()?);
-            if label {
-                *parts.last_mut()? += value;
-            } else {
-                parts.push(value * 100_000);
-            }
-            label = false;
+            parts.push(label.take().map_or(value * SCALE, |base| base + value));
         } else {
-            let delta = match token.to_ascii_lowercase().as_str() {
-                "dev" | "scm" | "cvs" | "git" => {
-                    dev = true;
-                    0
-                }
-                "rc" => -1000,
-                "pre" => -10000,
-                "beta" => -100000,
-                "alpha" => -1000000,
-                _ => i128::from(token.as_bytes()[0]),
-            };
-            parts.push(delta * 100_000);
-            label = true;
+            // Only a number advances the component index. A later label replaces
+            // an earlier one in the same slot, even across a separator.
+            dev |= ["dev", "scm", "cvs", "git"]
+                .iter()
+                .any(|marker| token.eq_ignore_ascii_case(marker));
+
+            label = Some(match token {
+                "rc" => -1_000 * SCALE,
+                "pre" => -10_000 * SCALE,
+                "beta" => -100_000 * SCALE,
+                "alpha" => -1_000_000 * SCALE,
+                _ => i128::from(token.as_bytes()[0]) * (SCALE / 1_000),
+            });
         }
+
         text = text[size..].trim_start_matches(['.', '-', '_']);
     }
+
+    parts.extend(label);
+
     if parts.is_empty() {
         return None;
     }
-    parts.resize(128, 0);
-    Some((parts, revision, dev))
+
+    // Missing components compare as zero. Strip only trailing zeroes instead
+    // of reserving 128 integers for every version in the manifest.
+    while parts.last() == Some(&0) {
+        parts.pop();
+    }
+
+    Some((RockParts(parts), revision, dev))
 }
 
 fn semantic(value: &str) -> Option<Semantic> {
@@ -438,6 +482,44 @@ pub fn maven_release<'a>(
 mod tests {
     use super::*;
     use Provider::*;
+
+    #[test]
+    fn rock_letter_suffixes_rank_below_numeric_components() {
+        // Arrange
+        let versions = ["1.0b-1", "1.0.5-1"].map(|v| Candidate::new(v, false));
+
+        // Act
+        let selected = select(LuaRocks, "owner/kit", "latest", versions);
+
+        // Assert
+        assert_eq!(selected, Ok("1.0.5-1"));
+    }
+
+    #[test]
+    fn rock_tokens_use_the_original_fractional_scales() {
+        // Arrange
+        let versions = [
+            "1.0rc1-1", "1.0-1", "1.0B-1", "1.0a99-1", "1.0b-1", "1.0b1-1", "1.0b1-2", "1.0.1-1",
+        ];
+
+        // Act
+        let ranks = versions.map(|v| rock(v).unwrap());
+
+        // Assert
+        assert!(ranks.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn adjacent_rock_labels_share_one_slot_before_the_number() {
+        // Arrange
+        let versions = ["1.0a.b2-1", "1.0b2-1"];
+
+        // Act
+        let ranks = versions.map(|v| rock(v).unwrap());
+
+        // Assert
+        assert_eq!(ranks[0], ranks[1]);
+    }
 
     #[test]
     fn semver_numeric_prerelease_labels_can_exceed_u64() {

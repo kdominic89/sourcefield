@@ -91,6 +91,119 @@ async fn cargo_uses_conclusive_failure_for_yanks_or_conflicting_evidence() {
     }
 }
 
+fn python_history(legacy: &str, advertised: &[&str]) -> Value {
+    let file = |name| json!({"filename": name, "hashes":{"sha256":SHA}});
+
+    json!({
+        "name":"example.kit",
+        "versions": advertised,
+        "files":[file(legacy), file("example_kit-2.0.tar.gz")]
+    })
+}
+
+#[tokio::test]
+async fn python_ignores_historical_versions_outside_pep440() {
+    // Arrange
+    let index = python_history("example_kit-2004d.tar.gz", &["2004d", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    let release = release.unwrap();
+    assert_eq!(release.version, "2.0");
+    assert_eq!(release.facts.artifacts, ["example_kit-2.0.tar.gz"]);
+}
+
+#[tokio::test]
+async fn python_skips_legacy_archive_suffixes_for_a_pinned_release() {
+    // Arrange
+    let mut index = python_history("example-kit-0.1-bulbasaur.zip", &["0.1-bulbasaur", "2.0"]);
+    index["files"].as_array_mut().unwrap().push(json!({
+        "filename":"Example_Kit-1.0-rc1.tar.gz", "hashes":{"sha256":SHA}
+    }));
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "2.0", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap().facts.artifacts, ["example_kit-2.0.tar.gz"]);
+}
+
+#[tokio::test]
+async fn python_does_not_require_a_version_alias_for_an_unselected_archive() {
+    // Arrange
+    let index = python_history("example_kit-1.3.tar.gz", &["1.3.0", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "2.0");
+}
+
+#[tokio::test]
+async fn python_cannot_pin_an_unadvertised_file_even_with_other_valid_releases() {
+    // Arrange
+    let index = python_history("example_kit-1.3.tar.gz", &["1.3.0", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "1.3", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_rejects_conflicting_hashes_for_one_artifact() {
+    // Arrange
+    let mut index = python_history("example_kit-2.0.tar.gz", &["2.0"]);
+    index["files"][0]["hashes"]["sha256"] = json!("d".repeat(64));
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_rejects_a_foreign_prefix_match_even_in_an_older_release() {
+    // Arrange
+    let index = python_history("example-kit-tools-1.0.tar.gz", &["1.0", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "2.0", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_rejects_foreign_numeric_project_suffix_with_prefixed_version() {
+    // Arrange
+    let index = python_history("example-kit-1-v1.0.tar.gz", &["v1.0", "2.0"]);
+
+    // Act
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_never_uses_an_unorderable_version_as_an_exact_selector() {
+    // Arrange
+    let index = python_history("example_kit-2004d.tar.gz", &["2004d", "2.0"]);
+
+    // Act
+    let (release, urls) = run(PyPi, "example-kit", "2004d", None, vec![index.to_string()]).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert!(urls.is_empty());
+}
+
 fn python_index(project: &str, yanked: bool) -> String {
     let file = |suffix: &str, yank: bool| {
         json!({

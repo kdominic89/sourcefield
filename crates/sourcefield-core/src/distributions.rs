@@ -10,6 +10,7 @@ mod projection;
 mod tests;
 mod validation;
 
+pub use evidence::conflicting_registry_entries;
 pub use projection::render_sections_readme;
 pub(crate) use projection::{project_sections, scope_observations};
 pub(crate) use validation::{validate_distributions, validate_sections};

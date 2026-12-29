@@ -230,9 +230,18 @@ def _references(bindings: dict, observations: dict) -> None:
                     and (provider, name) not in seen, "ambiguous or invalid MCP reference")
             seen.add((provider, name))
             versions = targets.get((provider, name))
-            if versions is not None:
-                require(version in versions and (not digest or digest in versions[version]),
-                        "MCP reference conflicts with admitted target")
+            if versions is None:
+                continue
+
+            # Different OCI tags on one repository do not establish an artifact match.
+            if version not in versions and provider in {"ghcr", "docker-hub"}:
+                continue
+
+            require(version in versions, "MCP reference conflicts with admitted target")
+            if digest:
+                # A missing hash or another algorithm supplies no comparable SHA-256.
+                comparable = {value for value in versions[version] if value and value.startswith("sha256:")}
+                require(not comparable or comparable == {digest}, "MCP reference conflicts with admitted target")
 
 
 def _row(row: dict, binding: dict, member: dict, observed: dict | None) -> None:

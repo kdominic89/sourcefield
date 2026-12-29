@@ -665,8 +665,8 @@ async fn collect_enabled<'a>(
     }
 
     let mut collected = schedule(run, &rosters, strict).await?;
-    let mut observations = Vec::new();
-    let mut sources = Vec::new();
+    let mut observations = Vec::with_capacity(selectors);
+    let mut ranges = Vec::with_capacity(rosters.len());
 
     for (index, roster) in rosters.iter().enumerate() {
         let start = observations.len();
@@ -678,12 +678,31 @@ async fn collect_enabled<'a>(
             observations.extend(rows);
         }
 
+        ranges.push(start..observations.len());
+    }
+
+    // References can point at later bindings. Resolve them before computing coverage
+    // so a conflict affects only the referencing entry and strict publication stays atomic.
+    let bindings = rosters.iter().map(|roster| roster.binding);
+    for index in sourcefield_core::conflicting_registry_entries(bindings, &observations) {
+        let row = &mut observations[index];
+        row.status = Failure::Invalid.status().into();
+        row.version.clear();
+        row.facts = ReleaseFacts::default();
+        row.verified = false;
+        row.fallback_until = None;
+        row.revalidated_at = None;
+    }
+
+    let mut sources = Vec::with_capacity(rosters.len());
+    for (roster, range) in rosters.iter().zip(ranges) {
+        let rows = &observations[range];
         let incomplete = roster.discovery_error.is_some()
             || roster
                 .inventory
                 .as_ref()
                 .is_some_and(|inventory| inventory.partial || inventory.members.is_empty());
-        let status = coverage(&observations[start..], incomplete);
+        let status = coverage(rows, incomplete);
 
         if strict && status != DataStatus::Live {
             return Err(CollectorError::Response(
@@ -691,7 +710,7 @@ async fn collect_enabled<'a>(
             ));
         }
 
-        if observations.len() > start || roster.binding.manifest.is_some() {
+        if !rows.is_empty() || roster.binding.manifest.is_some() {
             sources.push(SourceStatus {
                 source: format!("distribution:{}", roster.binding.id),
                 status,

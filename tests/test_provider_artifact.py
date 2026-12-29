@@ -677,13 +677,58 @@ class EvidenceChecks(unittest.TestCase):
         self.assertEqual([r["name"] for r in rows], [MCP[1], NPM[1], "Some_Lib", "example/demo"])
         self.assertTrue(rows[0]["deprecated"])
 
+    def test_unrelated_tag_and_digest_are_inert(self):
+        """Neither an unselected image tag nor a distinct digest type can establish an edge."""
+        # Arrange
+        facts = {"evidence": [
+            "status:active", "ref|npm|@example/lib|1.0.0|sha256:" + "a" * 64,
+            "ref|docker-hub|example/demo|latest|",
+        ]}
+        package = {"digest": "sha512-" + base64.b64encode(bytes(range(64))).decode()}
+        image = {"digest": "sha256:" + "b" * 64}
+
+        # Act
+        rows = projected((*MCP, facts), (*NPM, package),
+                         ("docker-hub", "example/demo", "https://hub.docker.com/r/example/demo", image))
+
+        # Assert
+        self.assertEqual([row["name"] for row in rows], [MCP[1], NPM[1], "example/demo"])
+        self.assertFalse(any(row["verified"] for row in rows))
+
+    def test_missing_target_hash_is_not_confirmation(self):
+        """A directory hash cannot supply an independently observed package digest."""
+        # Arrange
+        reference = "ref|npm|@example/lib|1.0.0|sha256:" + "f" * 64
+        facts = {"evidence": ["status:active", reference]}
+
+        # Act
+        rows = projected((*MCP, facts), (*NPM, {}))
+
+        # Assert
+        self.assertFalse(any(row["verified"] for row in rows))
+        self.assertEqual(len(rows), 2)
+
+    def test_conflicting_image_digest(self):
+        """Matching OCI tags must not hide a changed digest."""
+        # Arrange
+        reference = "ref|docker-hub|example/demo|1.0.0|sha256:" + "a" * 64
+        facts = {"evidence": ["status:active", reference]}
+        image = {"digest": "sha256:" + "b" * 64}
+
+        # Act
+        with self.assertRaises(AssertionError) as failure:
+            projected((*MCP, facts), ("docker-hub", "example/demo", "https://hub.docker.com/r/example/demo", image))
+
+        # Assert
+        self.assertIn("MCP reference conflicts", str(failure.exception))
+
     def test_contradictory_references(self):
         """No cycles, noncanonical subjects, duplicate edges, version conflicts or digest swaps."""
         # Arrange
         ref = "ref|npm|@example/lib|1.0.0|"
         cases = [
             [ref, ref], ["ref|mcp-registry|org.example/demo|1.0.0|"], ["ref|pypi|Some_Lib|1.0.0|"],
-            ["ref|npm|@example/lib|2.0.0|"], [ref + "sha256:" + "f" * 64], [ref + "sha256:f"],
+            ["ref|npm|@example/lib|2.0.0|"], [ref + "sha256:f"],
             [ref + "|extra"], ["status:deprecated"], ["ref|pypi|absent|2.0.0|", "ref|pypi|absent|1.0.0|"],
         ]
 

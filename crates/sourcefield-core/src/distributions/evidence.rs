@@ -160,106 +160,145 @@ pub(super) fn report(item: &Observation, d: &Distribution) -> bool {
         })
 }
 
-/// Match metadata against existing admissions. Directory-to-directory edges are never
-/// valid package references, which excludes self-references and cycles by construction.
-pub(super) fn references(config: &crate::Config, snapshot: &crate::Snapshot) -> bool {
-    use Provider::*;
+/// A single target may be visible through multiple channels with the same version.
+type Targets<'a> = BTreeMap<Provider, BTreeMap<String, Vec<&'a Observation>>>;
 
-    if !config
-        .distributions
-        .iter()
-        .any(|d| d.provider == McpRegistry && d.enabled)
+/// Find invalid MCP entries by index after every independently selected target is known.
+/// Collection can isolate each failed entry before publication. Replay must reject
+/// any such entry in an existing capture without repairing the evidence.
+pub fn conflicting_registry_entries<'a>(
+    bindings: impl Iterator<Item = &'a Distribution> + Clone,
+    observations: &[Observation],
+) -> Vec<usize> {
+    if !bindings
+        .clone()
+        .any(|d| d.provider == Provider::McpRegistry && d.enabled)
     {
-        return true;
+        return Vec::new();
     }
 
-    let providers = config
-        .distributions
-        .iter()
-        .map(|d| (&d.id, d.provider))
+    let providers = bindings
+        .filter(|binding| binding.enabled)
+        .map(|binding| (binding.id.as_str(), binding.provider))
         .collect::<BTreeMap<_, _>>();
-    let mut targets = BTreeMap::<_, Vec<_>>::new();
+
+    let mut targets = Targets::new();
     let mut servers = Vec::new();
-    for item in &snapshot.observations {
+    for (index, item) in observations.iter().enumerate() {
         if !matches!(item.status.as_str(), "live" | "fallback") {
             continue;
         }
 
-        let Some(&kind) = providers.get(&item.distribution) else {
-            return false;
+        let Some(&kind) = providers.get(item.distribution.as_str()) else {
+            continue;
         };
 
-        if kind == McpRegistry {
-            servers.push(item);
+        if kind == Provider::McpRegistry {
+            servers.push(index);
         } else if let Some(name) = kind.canonical(&item.name) {
-            targets.entry((kind, name)).or_default().push(item);
+            targets
+                .entry(kind)
+                .or_default()
+                .entry(name)
+                .or_default()
+                .push(item);
         }
     }
 
-    for item in servers {
-        if single(item, "status:")
-            != Some(if item.facts.deprecated {
-                "deprecated"
-            } else {
-                "active"
-            })
+    servers.retain(|&index| !consistent(&observations[index], &targets));
+
+    servers
+}
+
+/// Directory entries can reference packages and images, never another directory entry.
+fn consistent(item: &Observation, targets: &Targets<'_>) -> bool {
+    use Provider::*;
+
+    if single(item, "status:")
+        != Some(if item.facts.deprecated {
+            "deprecated"
+        } else {
+            "active"
+        })
+    {
+        return false;
+    }
+
+    let mut seen = BTreeSet::new();
+    for entry in item
+        .facts
+        .evidence
+        .iter()
+        .filter_map(|s| s.strip_prefix("ref|"))
+    {
+        let mut fields = entry.split('|');
+        let (Some(kind), Some(name), Some(version), Some(digest), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return false;
+        };
+
+        let Some(provider) = [
+            Npm,
+            PyPi,
+            CratesIo,
+            NuGet,
+            GitHubContainerRegistry,
+            DockerHub,
+        ]
+        .into_iter()
+        .find(|p| p.as_str() == kind) else {
+            return false;
+        };
+
+        if provider.canonical(name).as_deref() != Some(name)
+            || !version_token(version)
+            || !seen.insert((kind, name))
+            || !(digest.is_empty()
+                || digest
+                    .strip_prefix("sha256:")
+                    .is_some_and(|s| hexadecimal(s, 64)))
         {
             return false;
         }
 
-        let mut seen = BTreeSet::new();
-        for entry in item
-            .facts
-            .evidence
+        let Some(candidates) = targets.get(&provider).and_then(|index| index.get(name)) else {
+            continue;
+        };
+
+        // Image observations identify the selected tag or digest, not a resolved version.
+        // Another tag on that repository says nothing about the referenced image.
+        let mut matching = candidates
             .iter()
-            .filter_map(|s| s.strip_prefix("ref|"))
+            .filter(|target| target.version == version)
+            .peekable();
+
+        if matching.peek().is_none() {
+            if matches!(provider, GitHubContainerRegistry | DockerHub) {
+                continue;
+            }
+
+            return false;
+        }
+
+        // fileSha256 cannot attest to or contradict an npm SHA-512 integrity value.
+        // Only a SHA-256 for the same target supplies comparable evidence.
+        if !digest.is_empty()
+            && matching
+                .filter_map(|target| target.facts.digest.as_deref())
+                .any(|hash| hash.starts_with("sha256:") && hash != digest)
         {
-            let mut fields = entry.split('|');
-            let (Some(kind), Some(name), Some(version), Some(digest), None) = (
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-            ) else {
-                return false;
-            };
-
-            let Some(provider) = [
-                Npm,
-                PyPi,
-                CratesIo,
-                NuGet,
-                GitHubContainerRegistry,
-                DockerHub,
-            ]
-            .into_iter()
-            .find(|p| p.as_str() == kind) else {
-                return false;
-            };
-
-            if provider.canonical(name).as_deref() != Some(name)
-                || !version_token(version)
-                || !seen.insert((kind, name))
-                || !(digest.is_empty()
-                    || digest
-                        .strip_prefix("sha256:")
-                        .is_some_and(|s| hexadecimal(s, 64)))
-            {
-                return false;
-            }
-
-            // Unknown references remain inert. A contradiction must not create an edge.
-            if let Some(matches) = targets.get(&(provider, name.to_owned()))
-                && !matches.iter().any(|target| {
-                    target.version == version
-                        && (digest.is_empty() || target.facts.digest.as_deref() == Some(digest))
-                })
-            {
-                return false;
-            }
+            return false;
         }
     }
 
     true
+}
+
+pub(super) fn references(config: &crate::Config, snapshot: &crate::Snapshot) -> bool {
+    conflicting_registry_entries(config.distributions.iter(), &snapshot.observations).is_empty()
 }

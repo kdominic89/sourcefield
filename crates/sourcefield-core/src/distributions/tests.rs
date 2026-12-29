@@ -270,3 +270,94 @@ fn documentation_binds_the_two_sections_to_one_organization_project() {
             .all(|d| d.project.as_deref() == Some("database"))
     );
 }
+
+fn registry_fixture(
+    provider: Provider,
+    name: &str,
+    version: &str,
+    digest: &str,
+    reference: &str,
+) -> (Config, Snapshot) {
+    let (mut config, mut snapshot) = fixture();
+    let target = &mut config.distributions[0];
+    target.members[0].name = name.into();
+    target.members[0].selectors = vec!["latest".into()];
+    target.provider = provider;
+
+    let mut entry = observation(target, "latest");
+    entry.version = version.into();
+    entry.facts.digest = Some(digest.into());
+
+    let mut directory = target.clone();
+    directory.provider = Provider::McpRegistry;
+    directory.id = "directory".into();
+    directory.members[0].name = "org.example/kit".into();
+
+    let mut server = observation(&directory, "latest");
+    server.facts.evidence = vec!["status:active".into(), format!("ref|{reference}")];
+    config.distributions.push(directory);
+    snapshot.observations = vec![entry, server];
+
+    (config, snapshot)
+}
+
+#[test]
+fn registry_reference_does_not_compare_distinct_digest_algorithms() {
+    // Arrange
+    let (config, snapshot) = registry_fixture(
+        Provider::Npm,
+        "@sample/button",
+        "1.0.0",
+        &format!("sha512-{}==", "A".repeat(86)),
+        &format!("npm|@sample/button|1.0.0|sha256:{}", "a".repeat(64)),
+    );
+
+    // Act
+    let state = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_eq!(state.sections.len(), 2);
+    assert!(!state.sections[1].rows[0].verified);
+}
+
+#[test]
+fn registry_reference_does_not_infer_the_version_behind_an_image_tag() {
+    // Arrange
+    let (config, snapshot) = registry_fixture(
+        Provider::DockerHub,
+        "example/kit",
+        "latest",
+        &format!("sha256:{}", "a".repeat(64)),
+        "docker-hub|example/kit|1.2.3|",
+    );
+
+    // Act
+    let state = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_eq!(state.sections[0].rows[0].version, "latest");
+    assert_eq!(state.sections[1].rows[0].version, "1.0.0");
+}
+
+#[test]
+fn registry_replay_rejects_a_conflicting_digest_for_the_same_image_tag() {
+    // Arrange
+    let (config, snapshot) = registry_fixture(
+        Provider::DockerHub,
+        "example/kit",
+        "latest",
+        &format!("sha256:{}", "a".repeat(64)),
+        &format!("docker-hub|example/kit|latest|sha256:{}", "b".repeat(64)),
+    );
+
+    // Act
+    let result = build_state(&config, &snapshot, DATE);
+
+    // Assert
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting registry reference")
+    );
+}

@@ -389,7 +389,10 @@ async fn distribution_rows_do_not_consume_project_node_reservations() {
             ..Default::default()
         })
         .collect();
-    let transport = Transport::fixture(Provider::Npm, vec![(404, HeaderMap::new(), vec![]); 513]);
+    let transport = Transport::fixture(
+        Provider::Npm,
+        vec![(404, HeaderMap::new(), vec![]); 513 * 2],
+    );
     let mut snapshot = Snapshot::default();
 
     // Act
@@ -406,5 +409,5 @@ async fn distribution_rows_do_not_consume_project_node_reservations() {
     assert!(result.is_ok());
     assert_eq!(snapshot.observations.len(), 513);
     assert_eq!(snapshot.observations[512].name, "kit-512");
-    assert_eq!(transport.requests().len(), 513);
+    assert_eq!(transport.requests().len(), 513 * 2);
 }

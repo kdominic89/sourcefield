@@ -255,6 +255,7 @@ async fn dangling_tag_cannot_fallback_to_a_different_version() {
         vec![
             response(json!({"latest":"1.0.0", "next":"2.0.0"})),
             (404, HeaderMap::new(), vec![]),
+            response(json!({"name":"demo","dist-tags":{"latest":"1.0.0"}})),
         ],
     );
 
@@ -263,19 +264,50 @@ async fn dangling_tag_cannot_fallback_to_a_different_version() {
 
     // Assert
     assert_eq!(error, Failure::Invalid);
-    assert_eq!(ctx.requests().len(), 2);
+    assert_eq!(ctx.requests().len(), 3);
+}
+
+fn tombstone(name: &str) -> Value {
+    json!({
+        "_id":name,"name":name,
+        "time":{"unpublished":{"time":"2026-05-30T12:59:55.794Z","versions":["1.0.0"]}}
+    })
 }
 
 #[tokio::test]
-async fn confirmed_unpublication_suppresses_existing_tag() {
+async fn withdrawn_package_requires_matching_package_metadata_after_missing_tags() {
+    // Arrange
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            (404, HeaderMap::new(), vec![]),
+            response(tombstone("@sample/ink")),
+        ],
+    );
+
+    // Act
+    let result = npm::observe(&ctx, "@sample/ink", "latest").await;
+
+    // Assert
+    assert_eq!(result.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(
+        ctx.requests(),
+        [
+            "https://registry.npmjs.org/-/package/@sample%2fink/dist-tags",
+            "https://registry.npmjs.org/@sample%2fink",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn withdrawn_package_can_explain_a_disappearing_release() {
     // Arrange
     let ctx = Transport::fixture(
         Provider::Npm,
         vec![
             response(json!({"latest":"1.0.0"})),
-            response(json!({
-                "name":"demo","version":"1.0.0","time":{"unpublished":{"time":"2026-03-10"}}
-            })),
+            (404, HeaderMap::new(), vec![]),
+            response(tombstone("demo")),
         ],
     );
 
@@ -284,6 +316,65 @@ async fn confirmed_unpublication_suppresses_existing_tag() {
 
     // Assert
     assert_eq!(result.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(ctx.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn missing_package_is_not_confirmed_withdrawn() {
+    // Arrange
+    let ctx = Transport::fixture(Provider::Npm, vec![(404, HeaderMap::new(), vec![]); 2]);
+
+    // Act
+    let result = npm::observe(&ctx, "demo", "latest").await;
+
+    // Assert
+    assert_eq!(result.unwrap_err(), Failure::Missing);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn failed_withdrawal_check_cannot_recover_the_missing_package() {
+    // Arrange
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            (404, HeaderMap::new(), vec![]),
+            (429, HeaderMap::new(), vec![]),
+        ],
+    );
+
+    // Act
+    let result = npm::observe(&ctx, "demo", "latest").await;
+
+    // Assert
+    assert_eq!(result.unwrap_err(), Failure::Missing);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn malformed_or_conflicting_tombstones_do_not_confirm_withdrawal() {
+    // Arrange
+    let mut cases = vec![tombstone("demo"); 6];
+    cases[0]["name"] = json!("foreign");
+    cases[1]["_id"] = json!("foreign");
+    cases[2]["time"]["unpublished"]["time"] = json!("bad date");
+    cases[3]["time"]["unpublished"] = json!(false);
+    cases[4]["versions"] = json!({"1.0.0":{}});
+    cases[5]["dist-tags"] = json!({"latest":"1.0.0"});
+    let mut results = Vec::new();
+
+    // Act
+    for case in cases {
+        let ctx = Transport::fixture(
+            Provider::Npm,
+            vec![(404, HeaderMap::new(), vec![]), response(case)],
+        );
+
+        results.push(npm::observe(&ctx, "demo", "latest").await.unwrap_err());
+    }
+
+    // Assert
+    assert_eq!(results, vec![Failure::Invalid; 6]);
 }
 
 #[test]

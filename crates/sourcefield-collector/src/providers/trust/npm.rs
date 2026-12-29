@@ -6,6 +6,7 @@ use serde::{
     de::{Error, IgnoredAny, MapAccess, Visitor},
 };
 use std::fmt;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const REGISTRY: &str = "https://registry.npmjs.org";
 
@@ -52,9 +53,62 @@ fn resolve(bytes: &[u8], selector: &str) -> Result<String, Failure> {
     Ok(version)
 }
 
+/// Package-level registry metadata is the authority for a full npm unpublication.
+/// Skip historical records without allocating their contents.
+#[derive(Deserialize)]
+struct Package {
+    name: String,
+    #[serde(rename = "_id")]
+    id: Option<String>,
+    #[serde(default)]
+    time: Times,
+    #[serde(default)]
+    private: bool,
+    versions: Option<IgnoredAny>,
+    #[serde(rename = "dist-tags")]
+    tags: Option<IgnoredAny>,
+}
+
 #[derive(Default, Deserialize)]
 struct Times {
-    unpublished: Option<IgnoredAny>,
+    unpublished: Option<Unpublication>,
+}
+
+#[derive(Deserialize)]
+struct Unpublication {
+    time: String,
+}
+
+/// A 404 alone proves neither withdrawal nor a temporary outage. A failed
+/// diagnostic must never revive the missing release through dated fallback.
+async fn classify_absence(ctx: &Transport, name: &str, encoded: &str, absent: Failure) -> Failure {
+    let bytes = match ctx.get(&format!("{REGISTRY}/{encoded}")).await {
+        Ok(bytes) => bytes,
+        Err(Failure::Missing | Failure::Unavailable) => return absent,
+        Err(error) => return error,
+    };
+
+    let Ok(package) = serde_json::from_slice::<Package>(&bytes) else {
+        return Failure::Invalid;
+    };
+
+    if package.name != name || package.id.is_some_and(|id| id != name) || package.private {
+        return Failure::Invalid;
+    }
+
+    let Some(unpublished) = package.time.unpublished else {
+        return absent;
+    };
+
+    if package.versions.is_some()
+        || package.tags.is_some()
+        || !OffsetDateTime::parse(&unpublished.time, &Rfc3339)
+            .is_ok_and(|at| at <= OffsetDateTime::now_utc())
+    {
+        return Failure::Invalid;
+    }
+
+    Failure::Withdrawn
 }
 
 #[derive(Deserialize)]
@@ -62,8 +116,6 @@ struct Version {
     name: String,
     version: String,
     deprecated: Option<Deprecation>,
-    #[serde(default)]
-    time: Times,
     #[serde(default)]
     private: bool,
     dist: Option<Dist>,
@@ -97,13 +149,23 @@ pub(super) async fn observe(
     // decoder before requesting the exact version, which also supplies provenance.
     let encoded = name.replace('/', "%2f");
     let tags = format!("{REGISTRY}/-/package/{encoded}/dist-tags");
-    let version = resolve(&ctx.get(&tags).await?, selector)?;
+    let version = match ctx.get(&tags).await {
+        Ok(bytes) => resolve(&bytes, selector)?,
+        Err(Failure::Missing) => {
+            return Err(classify_absence(ctx, name, &encoded, Failure::Missing).await);
+        }
+        Err(other) => return Err(other),
+    };
+
     let url = format!("{REGISTRY}/{encoded}/{version}");
-    let bytes = ctx.get(&url).await.map_err(|error| match error {
-        // A missing target contradicts a published tag. Never substitute another version.
-        Failure::Missing => Failure::Invalid,
-        other => other,
-    })?;
+    let bytes = match ctx.get(&url).await {
+        Ok(bytes) => bytes,
+        Err(Failure::Missing) => {
+            // A dangling tag is contradictory unless the package itself was withdrawn.
+            return Err(classify_absence(ctx, name, &encoded, Failure::Invalid).await);
+        }
+        Err(other) => return Err(other),
+    };
 
     select(&bytes, name, &version)
 }
@@ -113,10 +175,6 @@ fn select(bytes: &[u8], name: &str, version: &str) -> Result<Selection, Failure>
 
     if release.name != name || release.version != version || release.private {
         return Err(Failure::Invalid);
-    }
-
-    if release.time.unpublished.is_some() {
-        return Err(Failure::Withdrawn);
     }
 
     let mut result = Selection::new(release.version);

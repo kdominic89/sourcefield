@@ -344,10 +344,7 @@ pub fn build_prepared_state(
 
                     let detail = match line.version(&package.id) {
                         Some(version) => format!("{version} for {framework}"),
-                        None => format!(
-                            "{}.x for {framework}: no stable version observed",
-                            line.major
-                        ),
+                        None => format!("{}.x for {framework}: no version observed", line.major),
                     };
 
                     details.push(detail);

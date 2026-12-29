@@ -23,8 +23,8 @@ mod privacy;
 mod registry;
 mod release_lines;
 pub use release_lines::{
-    RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, normalized_version, release_repository,
-    restore_release_policies, stable_version,
+    RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, ReleaseVersion, normalized_version,
+    release_repository, restore_release_policies, stable_version,
 };
 mod repository_captions;
 mod surface_labels;

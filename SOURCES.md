@@ -391,6 +391,12 @@ the npm integrity values. The workflow and caller template pins matched the rele
   describes package owners, listed version entries and prerelease and SemVer 2 options.
 - [NuGet package versioning](https://learn.microsoft.com/en-us/nuget/concepts/package-versioning#normalized-version-numbers)
   describes normalization of numeric components, revisions and build metadata.
+- The [NuGet manifest reference](https://learn.microsoft.com/en-us/nuget/reference/nuspec#version)
+  specifies the 64-character nuget.org version limit.
+- NuGet.Client's [version parser](https://github.com/NuGet/NuGet.Client/blob/dev/src/NuGet.Core/NuGet.Versioning/NuGetVersionFactory.cs)
+  and [version comparer](https://github.com/NuGet/NuGet.Client/blob/dev/src/NuGet.Core/NuGet.Versioning/VersionComparer.cs)
+  define prerelease identifier validation and numeric, case-insensitive ordering. Sourcefield
+  applies its stable-first preference separately for each active major before comparing labels.
 
 The opt-in policy file, supported literal build-property subset and display limits are
 [Sourcefield conventions](docs/families.md#release-lines).

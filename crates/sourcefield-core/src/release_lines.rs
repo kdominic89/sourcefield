@@ -10,6 +10,10 @@ use crate::{
     SnapshotMode, ValidationError, publication_owner, publication_repository,
 };
 
+mod version;
+
+pub use version::{ReleaseVersion, normalized_version, stable_version};
+
 /// A public owner/repository maps to its active lines, newest package major first.
 pub type ReleaseLines = BTreeMap<String, Vec<ReleaseLine>>;
 
@@ -21,7 +25,7 @@ pub struct ReleaseLine {
     pub major: u32,
     /// Distinct target framework majors from this line's build properties, ascending.
     pub frameworks: Vec<u32>,
-    /// Latest stable version per observed lowercase package ID. Absence means unknown.
+    /// Stable version or, if absent, latest prerelease per observed lowercase package ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub versions: BTreeMap<String, String>,
 }
@@ -84,44 +88,6 @@ impl ProfileState {
             .and_then(|url| url.strip_prefix("https://github.com/"))
             .and_then(|repo| self.release_lines.get(repo))
             .map_or(&[], Vec::as_slice)
-    }
-}
-
-/// Parse stable NuGet components in numeric comparison order, padding omitted parts with zero.
-/// Build metadata does not participate in precedence and is never used in links.
-pub fn stable_version(value: &str) -> Option<[u32; 4]> {
-    let core = match value.split_once('+') {
-        Some((core, metadata)) => {
-            if metadata.split('.').any(|part| {
-                part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            }) {
-                return None;
-            }
-
-            core
-        }
-        None => value,
-    };
-
-    let mut parts = [0; 4];
-
-    for (index, component) in core.split('.').enumerate() {
-        if !component.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-
-        *parts.get_mut(index)? = component.parse::<i32>().ok()? as u32;
-    }
-
-    Some(parts)
-}
-
-/// Format a normalized stable NuGet version, preserving nonzero fourth components.
-pub fn normalized_version([major, minor, patch, revision]: [u32; 4]) -> String {
-    if revision == 0 {
-        format!("{major}.{minor}.{patch}")
-    } else {
-        format!("{major}.{minor}.{patch}.{revision}")
     }
 }
 
@@ -230,12 +196,10 @@ pub(crate) fn validate_lines(lines: &ReleaseLines) -> Result<(), ValidationError
             for (id, version) in &line.versions {
                 if !crate::valid_package_id(id)
                     || id.bytes().any(|byte| byte.is_ascii_uppercase())
-                    || !stable_version(version).is_some_and(|parts| {
-                        parts[0] == line.major && normalized_version(parts) == *version
-                    })
+                    || !ReleaseVersion::is_canonical(version, line.major)
                 {
                     return Err(invalid(
-                        "expected lowercase package ID and stable version matching the line",
+                        "expected lowercase package ID and canonical version matching the line",
                     ));
                 }
             }
@@ -393,15 +357,21 @@ fn reconcile_heads<'a>(
     owner: &str,
 ) {
     for package in members {
-        let fresh = package.version.as_deref().and_then(stable_version);
+        let fresh = package.version.as_deref().and_then(ReleaseVersion::parse);
         let id = package.id.to_ascii_lowercase();
+        let same_owner = owner_matches(old, &id, owner);
 
         for (line, previous) in active.iter_mut().zip(cached) {
-            if let Some(parts) = fresh.filter(|parts| parts[0] == line.major) {
-                line.versions.insert(id.clone(), normalized_version(parts));
-            } else if let Some(version) = previous.versions.get(&id)
-                && owner_matches(old, &id, owner)
+            let prior = previous.versions.get(&id).filter(|_| same_owner);
+            let current = fresh.filter(|version| version.major() == line.major);
+
+            // A head alone cannot prove that a stable package disappeared from the feed.
+            // Full pagination starts with empty lines and never uses this shortcut.
+            if let Some(version) = current
+                && !(version.is_prerelease() && prior.is_some_and(|v| stable_version(v).is_some()))
             {
+                line.versions.insert(id.clone(), version.normalized());
+            } else if let Some(version) = prior {
                 line.versions.insert(id.clone(), version.clone());
             }
         }

@@ -27,8 +27,9 @@ push or deploy. Consumer automation publishes an already validated candidate.
   Authenticated reads check public visibility and repository identity on both sides of
   each policy collection. A permissive refresh can recover dated targets before NuGet
   pagination, keeping registry observations independent of GitHub availability.
-  The collector reduces verified NuGet history to one stable version per active major and
-  member. Core scopes those observations to the public repository, validates the detached
+  The collector keeps one candidate per active major and package while scanning NuGet history.
+  Core ranks stable versions ahead of prereleases within each major, including when exact and
+  owner queries overlap. It scopes observations to the public repository, validates the detached
   state and hashes the scoped evidence before rendering. Frameworks remain independent of
   package majors. The capture stores neither upstream files nor a full version history.
 - `sourcefield-render`: static/animated SVG projections.

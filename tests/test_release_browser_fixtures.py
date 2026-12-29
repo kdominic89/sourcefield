@@ -139,6 +139,7 @@ class IconFixtureTests(unittest.TestCase):
                 data = json.loads(snapshot.read_text())
                 lines = list(data["release_lines"].values())
                 self.assertEqual([[line["major"] for line in family] for family in lines], [[10, 9], [10]])
+                self.assertEqual(set(lines[0][1]["versions"].values()), {"9.0.0-rc.10"})
                 self.assertEqual(lines[1][0]["frameworks"], [8, 9, 10])
                 observed = {package["id"].lower() for package in data["packages"]}
                 self.assertTrue(all(set(line["versions"]) <= observed for family in lines for line in family))

@@ -408,6 +408,95 @@ fn render_policy(config: &Config, snapshot: &Snapshot) -> String {
     render_svg(&state, Theme::Dark, false)
 }
 
+/// Both packages ship a stable maintenance line alongside the next major's RC.
+fn stable_and_rc_snapshot() -> Snapshot {
+    let mut snapshot = policy_snapshot(None);
+    let lines = snapshot.release_lines.values_mut().next().unwrap();
+    lines[0].frameworks = vec![11];
+
+    for package in &mut snapshot.packages {
+        let id = package.id.to_ascii_lowercase();
+        package.version = Some("11.0.0-rc.1".into());
+        lines[0].versions.insert(id.clone(), "11.0.0-rc.1".into());
+        lines[1].versions.insert(id, "10.3.0".into());
+    }
+
+    snapshot
+}
+
+/// Check each anchor in isolation so swapped links cannot pass on matching text elsewhere.
+fn assert_stable_and_rc_links(svg: &str, package: &str) {
+    for (version, framework) in [("11.0.0-rc.1", ".NET 11"), ("10.3.0", ".NET 10")] {
+        let href = format!("href=\"https://www.nuget.org/packages/{package}/{version}/\"");
+        let mut links = svg
+            .split("<a ")
+            .skip(1)
+            .filter_map(|anchor| anchor.split_once("</a>").map(|(link, _)| link))
+            .filter(|link| link.contains(&href));
+
+        let link = links.next().unwrap_or_else(|| panic!("missing {href}"));
+
+        assert!(links.next().is_none(), "duplicate {href}");
+        assert!(link.contains(&format!(
+            "aria-label=\"{package} {version} for {framework}\""
+        )));
+        assert!(link.contains(&format!(">{version}</text>")));
+        assert!(link.contains(&format!(">{framework}</text>")));
+    }
+}
+
+#[test]
+fn compact_links_stable_and_rc_lines_for_the_same_family() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let snapshot = stable_and_rc_snapshot();
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert_stable_and_rc_links(&svg, "Example.Lib");
+    assert_eq!(svg.matches("data-part=\"framework\"").count(), 2);
+    assert!(svg.contains("Example.Lib, 2 packages, 11.0.0-rc.1 for .NET 11, 10.3.0 for .NET 10"));
+}
+
+#[test]
+fn detailed_links_stable_and_rc_lines_for_each_package() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Detailed);
+    let snapshot = stable_and_rc_snapshot();
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert_stable_and_rc_links(&svg, "Example.Lib");
+    assert_stable_and_rc_links(&svg, "Example.Lib.Adapter");
+    assert_eq!(svg.matches("data-part=\"framework\"").count(), 4);
+}
+
+#[test]
+fn compact_prerelease_only_family_links_its_rc_without_an_extra_framework_line() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Compact);
+    let mut snapshot = policy_snapshot(Some("11.0.0-rc.1"));
+    let lines = snapshot.release_lines.values_mut().next().unwrap();
+    lines.truncate(1);
+    lines[0]
+        .versions
+        .insert("example.lib".into(), "11.0.0-rc.1".into());
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains(">11.0.0-rc.1</text>"));
+    assert!(svg.contains("href=\"https://www.nuget.org/packages/Example.Lib/11.0.0-rc.1/\""));
+    assert!(svg.contains("11.0.0-rc.1 for .NET 10 / 11"));
+    assert_eq!(svg.matches("data-part=\"framework\"").count(), 1);
+    assert!(!svg.contains("10.x missing"));
+}
+
 #[test]
 fn compact_release_lines_link_only_the_verified_common_version() {
     // Arrange
@@ -428,6 +517,21 @@ fn compact_release_lines_link_only_the_verified_common_version() {
     ));
     assert_eq!(svg.matches("data-part=\"framework\"").count(), 2);
     assert!(svg.contains("NUGET / 2 PUBLISHED PACKAGES"));
+}
+
+#[test]
+fn detailed_release_lines_link_each_rc_without_claiming_family_consensus() {
+    // Arrange
+    let config = policy_config(PublicationLayout::Detailed);
+    let snapshot = policy_snapshot(Some("11.0.0-rc.2"));
+
+    // Act
+    let svg = render_policy(&config, &snapshot);
+
+    // Assert
+    assert!(svg.contains("/Example.Lib.Adapter/11.0.0-rc.2/"));
+    assert!(svg.contains("/Example.Lib/11.1.0/"));
+    assert!(!svg.contains("/Example.Lib/11.0.0-rc.2/"));
 }
 
 #[test]

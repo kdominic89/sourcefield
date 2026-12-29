@@ -24,10 +24,14 @@ refresh stops before publication.
 
 A permissive refresh can use a dated policy to recover active majors and framework targets
 before processing NuGet search results. The policy stays marked as fallback. A successful
-registry response supplies fresh stable versions for every active major, including older
-lines when the latest package is a prerelease. Cached versions can fill a failed package
+registry response supplies the latest stable version per package and active major, falling
+back to the highest listed prerelease on that major. Cached versions can fill a failed package
 observation only when its owner, active major and targets still match. Without a usable
 policy the ordinary package view remains available with a missing source status.
+
+After upgrading from 0.2.0, run a live refresh to collect prereleases. Offline generation uses
+the captured line evidence. A package head alone cannot reconstruct the registry history.
+Version 0.2.0 rejects prerelease entries in line maps, including those in history archives.
 
 Keep the previous consumer revision, pins, captures and history together. Older readers reject
 unknown fields in configurations and stored states. A rollback must restore a compatible set

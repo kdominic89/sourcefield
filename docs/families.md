@@ -136,12 +136,17 @@ The plural form uses semicolons. Imports, XML declarations, entity references, c
 targets and computed values are outside this format. Sourcefield reports the declared targets
 and never runs MSBuild or reads project overrides.
 
-NuGet discovery still includes prereleases. The line view selects the highest listed **stable**
-version per verified package and active major, comparing numeric parts including nonzero
-revisions. Prerelease-only members have no stable version link. All published IDs still count
-once. The README retains its canonical unversioned package links.
+Sourcefield selects a version for each verified package on each active package major.
+The highest listed stable version wins, even over a prerelease with a higher minor or patch.
+If the major has no stable version, the latest listed prerelease wins. For example, a line
+with only `10.0.0-rc.2` and `10.0.0-rc.10` links to `10.0.0-rc.10`. Once `10.0.0` ships,
+it takes priority over both candidates and any `10.1.0-preview` on that line.
 
-- Compact cards move the package count next to the heading. Each line shows its stable
+Only active package majors in the release policy create rows. One active major 11 targeting
+both .NET 10 and 11 produces one row. The .NET 10 target alone never adds a `10.x` row.
+A package published on multiple lines still counts once. README links stay unversioned.
+
+- Compact cards move the package count next to the heading. Each line shows its selected
   version and targets. Only complete agreement links the version to the primary member.
   A line reads `11.x mixed` when versions differ, `11.x partial` when some members lack
   evidence and `11.x missing` when all do. These labels have no version link.
@@ -152,8 +157,10 @@ once. The README retains its canonical unversioned package links.
 
 Captures and states store `release_lines` by exact public repository name. Each entry has
 `major`, ascending `frameworks` and an optional `versions` map keyed by lowercase package ID.
-Majors are ordered newest first. Missing maps represent no observed stable versions. The
-scoped evidence participates in the semantic hash and locked replay. See
+Majors are ordered newest first. An absent map means no listed version was observed on that
+line. Versions retain nonzero revisions, omit build metadata and use lowercase prerelease labels
+so case variants agree across packages. The scoped evidence participates in the semantic hash
+and locked replay. See
 [rollout and recovery](operations.md#rolling-out-layered-icons-and-package-families).
 
 ## Choose a layout

@@ -19,7 +19,9 @@ PACKAGE = 'https://www.nuget.org/packages/Example.Lib/'
 ADAPTER = 'https://www.nuget.org/packages/Example.Lib.Adapter/'
 
 
-def fixture(*, detailed: bool = False, planned: bool = False) -> tuple[ET.Element, dict]:
+def fixture(
+    *, detailed: bool = False, planned: bool = False, version: str = '11.2.3',
+) -> tuple[ET.Element, dict]:
     """Two active lines of one published package, or a single not-yet-published plan."""
     name = 'Example.Lib'
     family = {'id': 'publication:example', 'kind': 'publication', 'label': name, 'domain': 'team',
@@ -44,7 +46,7 @@ def fixture(*, detailed: bool = False, planned: bool = False) -> tuple[ET.Elemen
         ET.SubElement(section, 'text').text = 'LIB / 1 PLANNED'
     else:
         add_package(state, name, PACKAGE)
-        active[0]['versions'] = {'example.lib': '11.2.3'}
+        active[0]['versions'] = {'example.lib': version}
         active.append({'major': 9, 'frameworks': [8]})
         ET.SubElement(section, 'text').text = 'NUGET / 1 PUBLISHED PACKAGE'
 
@@ -69,12 +71,12 @@ def fixture(*, detailed: bool = False, planned: bool = False) -> tuple[ET.Elemen
 
     qualifier = ' (planned)' if planned else ' on NuGet'
     base = name + (qualifier if detailed else ', 1 package')
-    suffix = 'Planned for .NET 10 / 11' if planned else '11.2.3 for .NET 10 / 11, 9.x missing for .NET 8'
+    suffix = 'Planned for .NET 10 / 11' if planned else f'{version} for .NET 10 / 11, 9.x missing for .NET 8'
     parent.set('aria-label', f'{base}, {suffix}')
     if planned:
         add_line(lines, 'Planned', '.NET 10 / 11')
     else:
-        add_line(lines, '11.2.3', '.NET 10 / 11', PACKAGE)
+        add_line(lines, version, '.NET 10 / 11', PACKAGE)
         add_line(lines, '9.x missing', '.NET 8')
 
     return svg, state
@@ -336,27 +338,31 @@ class ReleasePresentationTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'compact links'):
             validate_publications(svg, state)
 
-    def test_pre_release_identifiers_are_rejected(self) -> None:
-        """The presence of an authenticated package does not make prereleases publishable."""
+    def test_prerelease_link_matches_the_observed_version(self) -> None:
+        """A release candidate has the same evidence and link requirements as a stable version."""
         # Arrange
-        svg, state = fixture()
-        state['release_lines'][REPOSITORY][0]['versions']['example.lib'] = '11.2.3-rc.1'
+        svg, state = fixture(version='11.2.3-rc.1')
 
         # Act / Assert
-        with self.assertRaisesRegex(AssertionError, 'normalized stable'):
-            validate_publications(svg, state)
+        validate_publications(svg, state)
+
+    def test_malformed_prerelease_cannot_authorize_a_link(self) -> None:
+        """A version in a detached state must be safe as a single normalized URL segment."""
+        for suffix in ('', 'rc..1', 'rc.01', 'rc/1', 'rc+build', 'rc?', 'rc%2f', 'rc#', 'rc_1', 'rc\n',
+                       'RC.1', 'a' * 58):
+            with self.subTest(suffix=suffix):
+                # Arrange
+                svg, state = fixture()
+                state['release_lines'][REPOSITORY][0]['versions']['example.lib'] = f'11.2.3-{suffix}'
+
+                # Act / Assert
+                with self.assertRaisesRegex(AssertionError, 'normalized'):
+                    validate_publications(svg, state)
 
     def test_nonzero_fourth_component_is_preserved(self) -> None:
         """The fourth component remains in the displayed version and the NuGet link."""
         # Arrange
-        svg, state = fixture()
-        state['release_lines'][REPOSITORY][0]['versions']['example.lib'] = '11.2.3.4'
-        group = svg[0][-1]
-        row = group[-1][1]
-        row[0].text = '11.2.3.4'
-        row.set('href', f'{PACKAGE}11.2.3.4/')
-        row.set('aria-label', 'Example.Lib 11.2.3.4 for .NET 10 / 11')
-        group.set('aria-label', group.attrib['aria-label'].replace('11.2.3', '11.2.3.4'))
+        svg, state = fixture(version='11.2.3.4')
 
         # Act / Assert
         validate_publications(svg, state)
@@ -368,7 +374,7 @@ class ReleasePresentationTests(unittest.TestCase):
         state['release_lines'][REPOSITORY][0]['versions']['example.lib'] = '11.2.3.0'
 
         # Act / Assert
-        with self.assertRaisesRegex(AssertionError, 'normalized stable'):
+        with self.assertRaisesRegex(AssertionError, 'normalized release'):
             validate_publications(svg, state)
 
     def test_version_major_must_match_line(self) -> None:
@@ -378,7 +384,7 @@ class ReleasePresentationTests(unittest.TestCase):
         state['release_lines'][REPOSITORY][0]['versions']['example.lib'] = '10.2.3'
 
         # Act / Assert
-        with self.assertRaisesRegex(AssertionError, 'normalized stable'):
+        with self.assertRaisesRegex(AssertionError, 'normalized release'):
             validate_publications(svg, state)
 
     def test_release_evidence_cannot_escape_repository(self) -> None:

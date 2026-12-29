@@ -7,16 +7,8 @@ use sourcefield_core::Distribution;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-fn packument() -> Value {
-    json!({
-        "name":"@sample/ink",
-        "dist-tags":{"latest":"1.0.0", "next":"2.0.0-rc.3"},
-        "versions":{
-            "1.0.0":{"name":"@sample/ink", "version":"1.0.0", "deprecated":"old"},
-            "2.0.0-rc.3":{"name":"@sample/ink", "version":"2.0.0-rc.3"},
-            "3.0.0":{"name":"@sample/ink", "version":"3.0.0"}
-        }
-    })
+fn response(value: Value) -> (u16, HeaderMap, Vec<u8>) {
+    (200, HeaderMap::new(), value.to_string().into_bytes())
 }
 
 fn distribution() -> Distribution {
@@ -105,11 +97,66 @@ fn imported_inventory_rejects_another_organization_or_project() {
 }
 
 #[tokio::test]
+async fn npm_reads_only_the_requested_release_and_accepts_boolean_deprecation() {
+    // Arrange
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            response(json!({"latest":"1.0.0","next":"2.0.0-rc.3"})),
+            response(json!({
+                "name":"demo", "version":"1.0.0", "deprecated":false,
+                "dist":{"integrity":"sha512-AA==","attestations":{"url":"https://ignored.invalid"}}
+            })),
+        ],
+    );
+
+    // Act
+    let release = npm::observe(&ctx, "demo", "latest").await.unwrap();
+
+    // Assert
+    assert_eq!(
+        ctx.requests(),
+        [
+            "https://registry.npmjs.org/-/package/demo/dist-tags",
+            "https://registry.npmjs.org/demo/1.0.0"
+        ]
+    );
+    assert!(!release.facts.deprecated && !release.verified);
+    assert_eq!(release.facts.digest.as_deref(), Some("sha512-AA=="));
+    assert_eq!(release.facts.evidence, ["registry-attestation-listed"]);
+}
+
+#[tokio::test]
+async fn oversized_selected_metadata_still_obeys_the_response_limit() {
+    // Arrange
+    let mut large = br#"{"name":"demo","version":"1.0.0"}"#.to_vec();
+    large.resize(crate::MAX_RESPONSE_BYTES + 1, b' ');
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            response(json!({"latest":"1.0.0"})),
+            (200, HeaderMap::new(), large),
+        ],
+    );
+
+    // Act
+    let result = npm::observe(&ctx, "demo", "latest").await;
+
+    // Assert
+    assert_eq!(ctx.requests().len(), 2);
+    assert_eq!(result.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
 async fn scoped_query_preserves_order_and_deprecation() {
     // Arrange
     let ctx = Transport::fixture(
         Provider::Npm,
-        vec![(200, HeaderMap::new(), packument().to_string().into_bytes())],
+        vec![
+            response(json!({"latest":"1.0.0", "next":"2.0.0-rc.3"})),
+            response(json!({"name":"@sample/ink", "version":"1.0.0", "deprecated":"old"})),
+            response(json!({"name":"@sample/ink", "version":"2.0.0-rc.3"})),
+        ],
     );
 
     // Act
@@ -117,56 +164,123 @@ async fn scoped_query_preserves_order_and_deprecation() {
     let next = npm::observe(&ctx, "@sample/ink", "next").await.unwrap();
 
     // Assert
-    assert_eq!(ctx.requests(), ["https://registry.npmjs.org/@sample%2fink"]);
+    assert_eq!(
+        ctx.requests(),
+        [
+            "https://registry.npmjs.org/-/package/@sample%2fink/dist-tags",
+            "https://registry.npmjs.org/@sample%2fink/1.0.0",
+            "https://registry.npmjs.org/@sample%2fink/2.0.0-rc.3"
+        ]
+    );
     assert_eq!(stable.version, "1.0.0");
     assert_eq!(next.version, "2.0.0-rc.3");
     assert!(stable.facts.deprecated && !next.facts.deprecated && !stable.verified);
 }
 
-#[test]
-fn moving_tag_can_converge_without_fallback() {
+#[tokio::test]
+async fn moving_tag_can_converge_without_fallback() {
     // Arrange
-    let mut input = packument();
-    input["dist-tags"]["latest"] = json!("2.0.0-rc.3");
-    let bytes = input.to_string();
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            response(json!({"latest":"2.0.0-rc.3", "next":"2.0.0-rc.3"})),
+            response(json!({"name":"@sample/ink", "version":"2.0.0-rc.3"})),
+        ],
+    );
 
     // Act
-    let latest = npm::select(bytes.as_bytes(), "@sample/ink", "latest").unwrap();
-    let next = npm::select(bytes.as_bytes(), "@sample/ink", "next").unwrap();
-    let absent = npm::select(bytes.as_bytes(), "@sample/ink", "other");
+    let latest = npm::observe(&ctx, "@sample/ink", "latest").await.unwrap();
+    let next = npm::observe(&ctx, "@sample/ink", "next").await.unwrap();
+    let absent = npm::observe(&ctx, "@sample/ink", "other").await;
 
     // Assert
+    assert_eq!(ctx.requests().len(), 2);
     assert_eq!(latest.version, next.version);
     assert_eq!(absent.unwrap_err(), Failure::Missing);
 }
 
-#[test]
-fn identity_conflict_and_dangling_tag_are_invalid() {
+#[tokio::test]
+async fn inconsistent_or_private_version_never_satisfies_a_public_tag() {
     // Arrange
-    let mut cases = vec![packument(); 4];
-    cases[0]["name"] = json!("other");
-    cases[1]["dist-tags"]["latest"] = json!("missing");
-    cases[2]["versions"]["1.0.0"]["name"] = json!("other");
-    cases[3]["versions"]["1.0.0"]["private"] = json!(true);
+    let fixtures = [
+        json!({"name":"other","version":"1.0.0"}),
+        json!({"name":"demo","version":"2.0.0"}),
+        json!({"name":"demo","version":"1.0.0","private":true}),
+        json!({"name":"demo","version":"1.0.0","deprecated":1}),
+    ];
+    let mut failures = Vec::new();
 
     // Act
-    let failures = cases
-        .iter()
-        .map(|case| npm::select(case.to_string().as_bytes(), "@sample/ink", "latest").unwrap_err())
-        .collect::<Vec<_>>();
+    for release in fixtures {
+        let ctx = Transport::fixture(
+            Provider::Npm,
+            vec![response(json!({"latest":"1.0.0"})), response(release)],
+        );
+
+        failures.push(npm::observe(&ctx, "demo", "latest").await.unwrap_err());
+    }
 
     // Assert
     assert_eq!(failures, vec![Failure::Invalid; 4]);
 }
 
-#[test]
-fn confirmed_unpublication_suppresses_existing_tag() {
+#[tokio::test]
+async fn ambiguous_or_unsafe_tag_never_dispatches_a_version_request() {
     // Arrange
-    let mut input = packument();
-    input["time"] = json!({"unpublished":{"time":"2026-03-10"}});
+    let fixtures = [
+        br#"{"latest":"1.0.0","latest":"2.0.0"}"#.as_slice(),
+        br#"{"latest":"../other"}"#,
+        br#"{"latest":"2%2Fother"}"#,
+        br#"{"latest":"1.0.0"}{}"#,
+    ];
+    let mut results = Vec::new();
 
     // Act
-    let result = npm::select(input.to_string().as_bytes(), "@sample/ink", "latest");
+    for bytes in fixtures {
+        let ctx = Transport::fixture(Provider::Npm, vec![(200, HeaderMap::new(), bytes.to_vec())]);
+        let error = npm::observe(&ctx, "demo", "latest").await.unwrap_err();
+
+        results.push((error, ctx.requests().len()));
+    }
+
+    // Assert
+    assert_eq!(results, vec![(Failure::Invalid, 1); 4]);
+}
+
+#[tokio::test]
+async fn dangling_tag_cannot_fallback_to_a_different_version() {
+    // Arrange
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            response(json!({"latest":"1.0.0", "next":"2.0.0"})),
+            (404, HeaderMap::new(), vec![]),
+        ],
+    );
+
+    // Act
+    let error = npm::observe(&ctx, "demo", "latest").await.unwrap_err();
+
+    // Assert
+    assert_eq!(error, Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn confirmed_unpublication_suppresses_existing_tag() {
+    // Arrange
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            response(json!({"latest":"1.0.0"})),
+            response(json!({
+                "name":"demo","version":"1.0.0","time":{"unpublished":{"time":"2026-03-10"}}
+            })),
+        ],
+    );
+
+    // Act
+    let result = npm::observe(&ctx, "demo", "latest").await;
 
     // Assert
     assert_eq!(result.unwrap_err(), Failure::Withdrawn);
@@ -234,7 +348,10 @@ async fn cannot_discover_without_independent_proof() {
     // Arrange
     let ctx = Transport::fixture(
         Provider::Npm,
-        vec![(200, HeaderMap::new(), packument().to_string().into_bytes())],
+        vec![
+            response(json!({"latest":"1.0.0"})),
+            response(json!({"name":"@sample/ink","version":"1.0.0"})),
+        ],
     );
     let inventory = parse(manifest()).unwrap();
 

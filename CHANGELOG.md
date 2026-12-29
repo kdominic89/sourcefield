@@ -30,6 +30,8 @@ records actual publication and its date. Unassigned future changes belong under 
   confirmed throttling from access denial.
 - Keep MCP server listings visible when package versions diverge. Recognize historical
   PyPI post releases and distinguish confirmed npm withdrawals from missing packages.
+- Ignore local builds and legacy files that cannot be matched to a public
+  PyPI release. Keep project identity and artifact digest checks strict.
 - Read large PyPI indexes in bounded ranges and resolve all project selectors
   from the same revision. Reject incomplete or conflicting responses.
 - Count published packages and modules once across channels and omit incomparable totals.

@@ -6,7 +6,7 @@ use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use sourcefield_core::package_policies::{
-    Candidate, python_compatible, python_post_release, select, valid_selector,
+    Candidate, python_compatible, python_post_release, python_public_release, select,
 };
 
 use super::{DistributionMember, Failure, Provider, Selection, Transport, Value, digest, string};
@@ -75,38 +75,8 @@ pub(super) async fn fetch(
             return Err(Failure::Invalid);
         }
 
-        let Some((project, version, tags)) = identity(filename) else {
-            // Obsolete formats such as eggs do not qualify as a wheel or source archive.
-            if filename.ends_with(".whl")
-                || filename.ends_with(".tar.gz")
-                || filename.ends_with(".zip")
-            {
-                return Err(Failure::Invalid);
-            }
-
+        let Some(artifact) = artifact(name, filename, advertised.as_ref())? else {
             continue;
-        };
-
-        if !filename
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-+!".contains(&b))
-        {
-            return Err(Failure::Invalid);
-        }
-
-        let version = if Provider::PyPi.canonical(project).as_deref() == Some(name) {
-            advertised
-                .as_ref()
-                .and_then(|index| index.resolve(version))
-                .unwrap_or(version)
-        } else if tags.is_none() {
-            let Some(listed) = legacy_archive(name, project, version, advertised.as_ref())? else {
-                continue;
-            };
-
-            listed
-        } else {
-            return Err(Failure::Invalid);
         };
 
         let hash = string(&file["hashes"], "sha256")?;
@@ -130,11 +100,11 @@ pub(super) async fn fetch(
             _ => return Err(Failure::Invalid),
         };
 
-        if !python_compatible(target, requires, tags)? {
+        if !python_compatible(target, requires, artifact.tags)? {
             continue;
         }
 
-        let files = releases.entry(version.to_owned()).or_default();
+        let files = releases.entry(artifact.version.to_owned()).or_default();
         match file.get("yanked") {
             None | Some(Value::Bool(false)) => files.push(filename.to_owned()),
             Some(Value::Bool(true) | Value::String(_)) => (),
@@ -171,11 +141,7 @@ fn choose(
 
     let version = select(Provider::PyPi, name, selector, candidates)?;
 
-    // Historic filenames can disagree with the index spelling. Never link an
-    // unadvertised winner or silently substitute another release for it.
-    if advertised.is_some_and(|index| !index.listed.contains(version))
-        || releases[version].len() > 256
-    {
+    if releases[version].len() > 256 {
         return Err(Failure::Invalid);
     }
 
@@ -199,7 +165,7 @@ impl<'a> IndexVersions<'a> {
         let mut posts = BTreeMap::new();
 
         for version in versions.iter().map(String::as_str) {
-            if !listed.insert(version) {
+            if !python_public_release(version) || !listed.insert(version) {
                 continue;
             }
 
@@ -223,64 +189,90 @@ impl<'a> IndexVersions<'a> {
     }
 }
 
-/// A trailing number in a historic archive can be a post release, a build
-/// suffix or the version of a different project. Only the index can settle it.
-fn legacy_archive<'a>(
-    name: &str,
-    project: &str,
-    suffix: &str,
-    advertised: Option<&IndexVersions<'a>>,
-) -> Result<Option<&'a str>, Failure> {
-    let (owner, release) = project.rsplit_once('-').ok_or(Failure::Invalid)?;
+/// Only the release spelling and interpreter tags participate in selection.
+struct Artifact<'a> {
+    version: &'a str,
+    tags: Option<&'a str>,
+}
 
-    if Provider::PyPi.canonical(owner).as_deref() != Some(name)
-        || !release.starts_with(|c: char| c.is_ascii_digit())
-        || !valid_selector(Provider::PyPi, name, release, None)
+/// Admit files before inspecting their hashes or compatibility. A legacy filename
+/// without an exact project and release cannot establish or invalidate a listing.
+fn artifact<'a>(
+    name: &str,
+    filename: &'a str,
+    advertised: Option<&IndexVersions<'a>>,
+) -> Result<Option<Artifact<'a>>, Failure> {
+    let identity = if let Some(wheel) = filename.strip_suffix(".whl") {
+        wheel_identity(name, wheel).map(|(version, tags)| (version, Some(tags)))
+    } else if let Some(stem) = filename
+        .strip_suffix(".tar.gz")
+        .or_else(|| filename.strip_suffix(".zip"))
+    {
+        archive_version(name, stem).map(|version| (version, None))
+    } else {
+        return Ok(None);
+    };
+
+    let Some((version, tags)) = identity else {
+        // Older indexes have no independent inventory to constrain file identity.
+        return if advertised.is_some() {
+            Ok(None)
+        } else {
+            Err(Failure::Invalid)
+        };
+    };
+
+    let version = match advertised {
+        Some(index) => index.resolve(version),
+        // Without an inventory the same dash could introduce a post release
+        // or separate a longer project name from its version.
+        None if !version.contains('-') && python_public_release(version) => Some(version),
+        None => None,
+    };
+
+    let Some(version) = version else {
+        return Ok(None);
+    };
+
+    if !filename
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-+!".contains(&b))
     {
         return Err(Failure::Invalid);
     }
 
-    if let Some(index) = advertised {
-        let version = format!("{release}-{suffix}");
-
-        if let Some(listed) = index.resolve(&version) {
-            return Ok(Some(listed));
-        }
-
-        // Some historical uploads used build suffixes without publishing the
-        // corresponding post release. Do not assign their bytes to the base.
-        if suffix.bytes().all(|c| c.is_ascii_digit())
-            && index.listed.contains(release)
-            && !index.listed.contains(suffix)
-        {
-            return Ok(None);
-        }
-    }
-
-    if suffix.starts_with(|c: char| c.is_ascii_alphabetic())
-        && !valid_selector(Provider::PyPi, name, suffix, None)
-    {
-        return Ok(None);
-    }
-
-    Err(Failure::Invalid)
+    Ok(Some(Artifact { version, tags }))
 }
 
-fn identity(filename: &str) -> Option<(&str, &str, Option<&str>)> {
-    if let Some(wheel) = filename.strip_suffix(".whl") {
-        let fields: Vec<_> = wheel.split('-').collect();
+/// A dash can belong to the normalized project name or a PEP 440 release.
+/// Match the full project first and leave the entire suffix for the index.
+fn archive_version<'a>(name: &str, stem: &'a str) -> Option<&'a str> {
+    stem.match_indices('-').find_map(|(offset, _)| {
+        (offset >= name.len() && Provider::PyPi.canonical(&stem[..offset]).as_deref() == Some(name))
+            .then(|| &stem[offset + 1..])
+    })
+}
 
-        if fields.contains(&"") || !(5..=6).contains(&fields.len()) {
-            return None;
-        }
+/// A build tag starts with a digit. Reading compatibility tags from the right
+/// keeps that optional field separate from the distribution and version.
+fn wheel_identity<'a>(name: &str, wheel: &'a str) -> Option<(&'a str, &'a str)> {
+    let mut fields = wheel.split('-');
+    let project = fields.next()?;
+    let version = fields.next()?;
+    let platform = fields.next_back()?;
+    let abi = fields.next_back()?;
+    let tags = fields.next_back()?;
+    let build = fields.next();
 
-        return Some((fields[0], fields[1], Some(fields[fields.len() - 3])));
+    if platform.is_empty()
+        || abi.is_empty()
+        || tags.is_empty()
+        || build.is_some_and(|value| !value.starts_with(|c: char| c.is_ascii_digit()))
+        || fields.next().is_some()
+        || Provider::PyPi.canonical(project).as_deref() != Some(name)
+    {
+        return None;
     }
 
-    let source = filename
-        .strip_suffix(".tar.gz")
-        .or_else(|| filename.strip_suffix(".zip"))?;
-
-    let (project, version) = source.rsplit_once('-')?;
-    Some((project, version, None))
+    Some((version, tags))
 }

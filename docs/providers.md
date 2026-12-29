@@ -136,11 +136,16 @@ workflow = ".github/workflows/check-listing.yml"
   text deprecation fields are supported. After a missing tag document or release,
   a bounded package lookup can confirm withdrawal from `time.unpublished.time`.
   A 404 alone cannot establish withdrawal.
-- PyPI skips historical files with versions that cannot be ordered under PEP 440.
-  The selected version must still belong to the requested project. An unavailable
-  exact version cannot silently move to the latest release. For post releases,
-  `3.1.26-1` and `3.1.26.post1` can identify the same release. The index supplies
-  the spelling for the link.
+- PyPI matches the full normalized project name and release in each filename
+  against the public versions in the Simple index. Files for other projects,
+  local builds such as `15.3.0+fix` and unassignable legacy archives cannot
+  supply artifacts or change the winner. An empty version list admits no files.
+  Older indexes without a version list require an unambiguous filename and
+  matching project. A mismatched index name, an invalid SHA-256 digest on an
+  admitted file or conflicting metadata for that file still fails validation.
+  An exact pin with no eligible file cannot float to another release. For post
+  releases, `3.1.26-1` and `3.1.26.post1` can identify the same release. The
+  index supplies the spelling for the link.
   One Simple index supplies all selectors for a project and Python target.
   Sourcefield requests up to 8 MiB per response with identity encoding. Larger
   indexes require contiguous byte ranges with the same strong ETag, total length

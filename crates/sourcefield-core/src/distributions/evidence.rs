@@ -160,8 +160,8 @@ pub(super) fn report(item: &Observation, d: &Distribution) -> bool {
         })
 }
 
-/// A single target may be visible through multiple channels with the same version.
-type Targets<'a> = BTreeMap<Provider, BTreeMap<String, Vec<&'a Observation>>>;
+/// Only SHA-256 evidence for an independently observed release can contradict fileSha256.
+type Targets<'a> = BTreeMap<(Provider, String, &'a str), Vec<&'a str>>;
 
 /// Find invalid MCP entries by index after every independently selected target is known.
 /// Collection can isolate each failed entry before publication. Replay must reject
@@ -195,13 +195,14 @@ pub fn conflicting_registry_entries<'a>(
 
         if kind == Provider::McpRegistry {
             servers.push(index);
-        } else if let Some(name) = kind.canonical(&item.name) {
+        } else if let Some(hash) = item.facts.digest.as_deref()
+            && hash.starts_with("sha256:")
+            && let Some(name) = kind.canonical(&item.name)
+        {
             targets
-                .entry(kind)
+                .entry((kind, name, item.version.as_str()))
                 .or_default()
-                .entry(name)
-                .or_default()
-                .push(item);
+                .push(hash);
         }
     }
 
@@ -255,7 +256,11 @@ fn consistent(item: &Observation, targets: &Targets<'_>) -> bool {
             return false;
         };
 
-        if provider.canonical(name).as_deref() != Some(name)
+        let Some(canonical) = provider.canonical(name) else {
+            return false;
+        };
+
+        if canonical != name
             || !version_token(version)
             || !seen.insert((kind, name))
             || !(digest.is_empty()
@@ -266,31 +271,11 @@ fn consistent(item: &Observation, targets: &Targets<'_>) -> bool {
             return false;
         }
 
-        let Some(candidates) = targets.get(&provider).and_then(|index| index.get(name)) else {
-            continue;
-        };
-
-        // Image observations identify the selected tag or digest, not a resolved version.
-        // Another tag on that repository says nothing about the referenced image.
-        let mut matching = candidates
-            .iter()
-            .filter(|target| target.version == version)
-            .peekable();
-
-        if matching.peek().is_none() {
-            if matches!(provider, GitHubContainerRegistry | DockerHub) {
-                continue;
-            }
-
-            return false;
-        }
-
-        // fileSha256 cannot attest to or contradict an npm SHA-512 integrity value.
-        // Only a SHA-256 for the same target supplies comparable evidence.
+        // A directory and its packages can advance independently, including during
+        // fallback. An unselected release remains metadata and cannot redirect a link.
         if !digest.is_empty()
-            && matching
-                .filter_map(|target| target.facts.digest.as_deref())
-                .any(|hash| hash.starts_with("sha256:") && hash != digest)
+            && let Some(hashes) = targets.get(&(provider, canonical, version))
+            && hashes.iter().any(|&hash| hash != digest)
         {
             return false;
         }

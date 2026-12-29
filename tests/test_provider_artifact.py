@@ -677,6 +677,23 @@ class EvidenceChecks(unittest.TestCase):
         self.assertEqual([r["name"] for r in rows], [MCP[1], NPM[1], "Some_Lib", "example/demo"])
         self.assertTrue(rows[0]["deprecated"])
 
+    def test_version_skew_does_not_authorize_another_target(self):
+        """Keep both independent release links when the registry references another version."""
+        # Arrange
+        facts = {"deprecated": True, "evidence": [
+            "status:deprecated", "ref|npm|@example/lib|2.0.0|",
+            "ref|pypi|some-lib|2.0.0|sha256:" + "a" * 64,
+        ]}
+        python = ("pypi", "Some_Lib", "https://pypi.org/project/some-lib/1.0.0/", {"digest": "sha256:" + "b" * 64})
+
+        # Act
+        rows = projected((*MCP, facts), (*NPM, {}), python)
+
+        # Assert
+        self.assertEqual([row["url"] for row in rows], [MCP[2], NPM[2], python[2]])
+        self.assertEqual([row["deprecated"] for row in rows], [True, False, False])
+        self.assertFalse(any(row["verified"] for row in rows))
+
     def test_unrelated_tag_and_digest_are_inert(self):
         """Neither an unselected image tag nor a distinct digest type can establish an edge."""
         # Arrange
@@ -723,12 +740,12 @@ class EvidenceChecks(unittest.TestCase):
         self.assertIn("MCP reference conflicts", str(failure.exception))
 
     def test_contradictory_references(self):
-        """No cycles, noncanonical subjects, duplicate edges, version conflicts or digest swaps."""
+        """No cycles, noncanonical subjects, duplicate edges or malformed digest claims."""
         # Arrange
         ref = "ref|npm|@example/lib|1.0.0|"
         cases = [
             [ref, ref], ["ref|mcp-registry|org.example/demo|1.0.0|"], ["ref|pypi|Some_Lib|1.0.0|"],
-            ["ref|npm|@example/lib|2.0.0|"], [ref + "sha256:f"],
+            [ref + "sha256:f"],
             [ref + "|extra"], ["status:deprecated"], ["ref|pypi|absent|2.0.0|", "ref|pypi|absent|1.0.0|"],
         ]
 

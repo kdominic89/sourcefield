@@ -361,3 +361,33 @@ fn registry_replay_rejects_a_conflicting_digest_for_the_same_image_tag() {
             .contains("conflicting registry reference")
     );
 }
+
+#[test]
+fn section_capacity_is_independent_of_the_member_count() {
+    // Arrange
+    let (base, _) = fixture();
+    let cases = [511, 512, 513].map(|count| {
+        let mut config = base.clone();
+        let prototype = &base.distributions[0];
+
+        config.distributions = (0..count)
+            .map(|index| {
+                let mut binding = prototype.clone();
+                binding.id = format!("ui-{index}");
+                binding.members[0].name = format!("@sample/button-{index}");
+
+                binding
+            })
+            .collect();
+
+        config
+    });
+
+    // Act
+    let [below, limit, above] = cases.each_ref().map(validate_config);
+
+    // Assert
+    assert!(below.is_ok());
+    assert!(limit.is_ok());
+    assert!(above.unwrap_err().to_string().contains("section capacity"));
+}

@@ -59,7 +59,11 @@ label or prefix. If the grid has no free slot, check the occupied positions and 
    cannot replay a schema 2 distribution configuration or open a mixed history index.
 
 Permissive online recovery requires a matching observation younger than 36 hours at the time
-of refresh. A shorter provider expiry wins. A failed retry cannot renew that age. Denial,
+of refresh. HTTP `max-age` governs response freshness. A shorter provider deadline or an
+explicit restriction on reuse still applies to normalized observations. A failed retry cannot
+renew their age. A GitHub 403 requires a zero remaining quota or a valid retry signal to
+qualify as throttling. In mixed profiles, public account recovery preserves the original
+source date and never restores a private count from an individual account record. Denial,
 withdrawal, conflicting authority and invalid evidence cannot revive an earlier verified link.
 A missing source timestamp is insufficient when the retained partial capture contains a
 previous fallback. Historical replay validates dates relative to the recorded capture.
@@ -119,10 +123,17 @@ nonblank role. Sourcefield does not silently rewrite or discard invalid archives
 retained archives with the intended generator before upgrading and preserve the original history
 for recovery.
 
-For successful live refreshes with identical observation content, Sourcefield retains the previous
-capture and its original `fetched_at`. That timestamp describes the retained observation, not today's
-poll. Changed values, source status, warnings or mode create a new capture. This avoids commits caused
-only by the passage of time while keeping archived provenance truthful; it does not suppress real changes.
+Identical successful live refreshes keep the published capture and selector timestamps. A new
+poll alone creates no commit. Changed values, signed producer times, restrictions, source status,
+warnings or mode can create a new capture.
+
+After an unchanged live refresh the CLI can save a local receipt with the capture digest and
+successful check times. It stores no response bodies or credentials. The file lives under
+`sourcefield` in the user cache directory (`LOCALAPPDATA` on Windows, otherwise an absolute
+`XDG_CACHE_HOME`, defaulting to `~/Library/Caches` on macOS and `~/.cache` elsewhere).
+Only permissive online recovery reads a matching receipt. Signed reports and restricted
+selectors keep their own deadlines. A fresh runner without this cache uses the dates in the
+capture. Do not commit receipts or share the cache across trust boundaries.
 
 Ignored generated runtime files may be absent after a fresh checkout. Generation recreates missing
 owned output while still refusing to overwrite changed owned bytes or arbitrary unowned files.

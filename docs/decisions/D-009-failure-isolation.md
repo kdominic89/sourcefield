@@ -43,6 +43,12 @@ and fallback never extend eligibility. Invalidate changed authority, policy, ide
 visibility, withdrawal and corruption. Keep strict publication atomic with no fallback.
 Explicit historical replay retains its original dates and has no live age limit.
 
+HTTP `max-age` controls freshness of the HTTP representation. The application stores
+normalized observations separately. Apply the 36-hour rule to these observations,
+including a successful local check tied to the exact published capture. Never extend a
+signed report this way. Enforce tighter source deadlines and reject recovery for
+`no-store`, `no-cache`, `private` or `must-revalidate` on any required representation.
+
 ### Consequences
 
 - Good, because an unavailable provider cannot silently downgrade an unrelated live result.
@@ -85,8 +91,11 @@ cannot preserve the selected representation.
 - 2026-12-29: Status changed from proposed to accepted.
 - 2026-12-29: The approved fallback limit is strictly less than 36 hours.
 - 2026-12-29: Linked selector recovery and HTTP revalidation cases.
+- 2026-12-29: Distinguished HTTP freshness from eligibility of normalized evidence.
 
 ### Implementation References
+
+- [Local poll receipts](../../crates/sourcefield-cli/src/polling.rs)
 
 - [Selector recovery and expiry cases](../../crates/sourcefield-collector/src/providers/tests.rs)
 - [HTTP representation and revalidation cases](../../crates/sourcefield-collector/src/providers/transport/tests.rs)

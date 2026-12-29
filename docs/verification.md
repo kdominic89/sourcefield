@@ -283,6 +283,11 @@ for npm and the two producer-mediated catalogs. A release requires authorized po
 negative listing reports, including stale rehosting and an absent version. A fixture or
 unavailable issuer cannot satisfy that gate.
 
+Run `cargo run --locked -p sourcefield-collector --example public_regressions` for two
+strict passes over five large npm histories and eight PyPI projects, including eight
+historical version pins. Compare the 21 results per pass against the registries.
+These public probes require network access and do not publish anything.
+
 Use `cargo run --release --locked -p sourcefield-core --example benchmark` for the
 unchanged profile, growth and capacity baselines. Compare medians on the same host and
 toolchain. The request limits cover collector HTTP and response buffering. External proof

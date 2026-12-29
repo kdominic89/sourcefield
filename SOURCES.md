@@ -416,3 +416,21 @@ generator identity. Review the [Sigstore JS advisories](https://github.com/sigst
 [GitHub CLI attestation options](https://cli.github.com/manual/gh_attestation_verify)
 before updating it. A registry response or package signature alone cannot establish
 the authorized repository, workflow and build commit.
+
+## Publication provider checks (2026-12-29)
+
+- [npm dist-tag lookup](https://github.com/npm/cli/blob/latest/lib/commands/dist-tag.js#L181-L190)
+  and [version metadata](https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md#getpackageversion)
+  support bounded selection without parsing all historical releases.
+- [PyPI Simple API](https://packaging.python.org/en/latest/specifications/simple-repository-api/#project-detail)
+  and [version ordering](https://packaging.python.org/en/latest/specifications/version-specifiers/#public-version-identifiers)
+  distinguish legacy files from comparable versions.
+- [LuaRocks version comparison](https://github.com/luarocks/luarocks/blob/main/src/luarocks/core/vers.lua)
+  defines letter and numeric suffix weights.
+- [MCP server schema](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json)
+  identifies the file digest algorithm and referenced package.
+- [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit)
+  describe quota exhaustion and secondary throttling signals.
+- RFC 9111 distinguishes [stale HTTP responses](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2.4)
+  from [application data](https://www.rfc-editor.org/rfc/rfc9111.html#section-6).
+  The 36-hour recovery limit is Sourcefield policy.

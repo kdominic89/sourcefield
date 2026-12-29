@@ -591,8 +591,10 @@ impl Transport {
                                 }
                             }
 
+                            let authenticated = headers.contains_key(AUTHORIZATION);
+                            let scope = EvidenceScope::for_request(url, authenticated);
                             let entry = self
-                                .decode(reply, !registry && !headers.contains_key(AUTHORIZATION))
+                                .decode(reply, !registry && !authenticated, scope)
                                 .await?;
                             return Ok((exposed, entry));
                         }
@@ -619,7 +621,7 @@ impl Transport {
                                     .as_ref()
                                     .is_some_and(|tag| fields.get(ETAG) == Some(tag))
                                 && supported_variance(fields)
-                                && expiry(fields).is_none()
+                                && EvidenceScope::Standard.expiry(fields).is_none()
                             {
                                 entry.revalidated = true;
                                 return Ok((HeaderMap::new(), entry));
@@ -738,7 +740,12 @@ impl Transport {
         })
     }
 
-    async fn decode(&self, reply: Reply, retain: bool) -> Result<Entry, Failure> {
+    async fn decode(
+        &self,
+        reply: Reply,
+        retain: bool,
+        scope: EvidenceScope,
+    ) -> Result<Entry, Failure> {
         let fields = reply.headers();
 
         if fields
@@ -749,8 +756,14 @@ impl Transport {
             return Err(Failure::Invalid);
         }
 
-        let valid_until = expiry(fields);
-        let retain = retain && valid_until.is_none() && supported_variance(fields);
+        // An exception for normalized facts must never admit a restricted HTTP body.
+        let restriction = EvidenceScope::Standard.expiry(fields);
+        let retain = retain && restriction.is_none() && supported_variance(fields);
+        let valid_until = match (scope, restriction) {
+            (EvidenceScope::Standard, _) | (_, None) => restriction,
+            _ => scope.expiry(fields),
+        };
+
         let etag = fields
             .get(ETAG)
             .filter(|tag| {
@@ -882,23 +895,64 @@ fn supported_variance(fields: &HeaderMap) -> bool {
     })
 }
 
-/// RFC 9111 sections 4.2 and 6. max-age bounds HTTP freshness, not the age of
-/// normalized historical facts. Always revalidate a retained body on a new run.
-fn expiry(fields: &HeaderMap) -> Option<OffsetDateTime> {
-    let restricted = fields
-        .get_all(CACHE_CONTROL)
-        .iter()
-        .flat_map(|value| value.to_str().unwrap_or("no-store").split(','))
-        .any(|field| {
-            // Conservatively apply qualified private and no-cache to the whole response.
-            let name = field.split_once('=').map_or(field, |(key, _)| key).trim();
+/// Distinguish the cacheability of the HTTP representation from the lifetime of
+/// independently admitted public facts (RFC 9111 sections 5.2.2.7 and 6).
+#[derive(Clone, Copy)]
+enum EvidenceScope {
+    Standard,
+    AuthenticatedGitHub,
+    NuGetServiceIndex,
+}
 
-            ["no-store", "no-cache", "private", "must-revalidate"]
-                .iter()
-                .any(|directive| name.eq_ignore_ascii_case(directive))
-        });
+impl EvidenceScope {
+    fn for_request(url: &Url, authenticated: bool) -> Self {
+        if authenticated && url.host_str() == Some("api.github.com") {
+            return Self::AuthenticatedGitHub;
+        }
 
-    restricted.then(OffsetDateTime::now_utc)
+        if url.as_str() == crate::NUGET_INDEX {
+            return Self::NuGetServiceIndex;
+        }
+
+        Self::Standard
+    }
+
+    /// HTTP max-age alone never dates an observation. A prohibition on one
+    /// required response is sufficient to block recovery of the whole result.
+    fn expiry(self, fields: &HeaderMap) -> Option<OffsetDateTime> {
+        let restricted = fields
+            .get_all(CACHE_CONTROL)
+            .iter()
+            .flat_map(|value| value.to_str().unwrap_or("no-store").split(','))
+            .any(|field| self.restricts(field.trim()));
+
+        restricted.then(OffsetDateTime::now_utc)
+    }
+
+    fn restricts(self, directive: &str) -> bool {
+        // GitHub marks authenticated representations private even for public releases.
+        // Adapters still verify repository visibility or anonymous GHCR admission.
+        if matches!(self, Self::AuthenticatedGitHub) && directive.eq_ignore_ascii_case("private") {
+            return false;
+        }
+
+        // The fixed service index only locates a separately allowlisted search endpoint.
+        // Its revalidation requirement cannot expire the search result itself.
+        if matches!(self, Self::NuGetServiceIndex)
+            && directive.eq_ignore_ascii_case("must-revalidate")
+        {
+            return false;
+        }
+
+        let name = directive
+            .split_once('=')
+            .map_or(directive, |(key, _)| key)
+            .trim();
+
+        ["no-store", "no-cache", "private", "must-revalidate"]
+            .iter()
+            .any(|rule| name.eq_ignore_ascii_case(rule))
+    }
 }
 
 /// Keep credentials out of debugging output and fail only matching API requests

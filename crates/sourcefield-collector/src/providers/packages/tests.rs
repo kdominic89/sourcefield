@@ -16,6 +16,7 @@ async fn run(
 ) -> (Result<Selection, Failure>, Vec<String>) {
     let member = DistributionMember {
         name: name.into(),
+        selectors: vec![selector.into()],
         target: target.map(str::to_owned),
         ..Default::default()
     };
@@ -30,7 +31,7 @@ async fn run(
         })
         .collect();
     let ctx = Transport::fixture(provider, responses);
-    let result = fetch(&ctx, provider, &member, selector).await;
+    let result = fetch(&ctx, provider, &member, selector, &mut Default::default()).await;
 
     (result, ctx.requests())
 }
@@ -750,4 +751,29 @@ async fn maven_accepts_comments_and_reordered_siblings_in_artifact_metadata() {
     .await;
 
     assert_eq!(release.unwrap().version, "1.0");
+}
+
+#[tokio::test]
+async fn python_requires_a_named_project_object() {
+    // Arrange
+    let page = json!(["example-kit", ["1.0"], []]);
+
+    // Act
+    let (result, _) = run(PyPi, "example-kit", "latest", None, vec![page.to_string()]).await;
+
+    // Assert
+    assert_eq!(result.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_rejects_an_explicit_null_version_inventory() {
+    // Arrange
+    let mut page = python_history("example_kit-1.0.tar.gz", &["1.0", "2.0"]);
+    page["versions"] = Value::Null;
+
+    // Act
+    let (result, _) = run(PyPi, "example-kit", "latest", None, vec![page.to_string()]).await;
+
+    // Assert
+    assert_eq!(result.unwrap_err(), Failure::Invalid);
 }

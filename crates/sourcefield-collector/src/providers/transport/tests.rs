@@ -1,6 +1,7 @@
 //! Deterministic work counters, cancellation and hostile response probes.
 
 mod policy;
+mod ranges;
 
 use super::*;
 use std::task::{Context, Waker};
@@ -529,7 +530,14 @@ async fn authenticated_catalog_rejects_a_transfer_before_reading_the_public_file
     };
 
     // Act
-    let result = crate::providers::fetch(&ctx, Provider::Opam, &member, "latest").await;
+    let result = crate::providers::fetch(
+        &ctx,
+        Provider::Opam,
+        &member,
+        "latest",
+        &mut Default::default(),
+    )
+    .await;
 
     // Assert
     assert_eq!(result.unwrap_err(), Failure::Invalid);

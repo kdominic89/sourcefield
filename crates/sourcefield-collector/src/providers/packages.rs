@@ -24,11 +24,18 @@ impl From<PackageError> for Failure {
     }
 }
 
+/// Keep only selected observations while one member's channels are reduced.
+#[derive(Default)]
+pub(super) struct Batch {
+    python: Option<Result<python::Selections, Failure>>,
+}
+
 pub(super) async fn fetch(
     ctx: &Transport,
     provider: Provider,
     member: &DistributionMember,
     selector: &str,
+    batch: &mut Batch,
 ) -> Result<Selection, Failure> {
     let name = provider.canonical(&member.name).ok_or(Failure::Invalid)?;
     let target = member.target.as_deref();
@@ -38,7 +45,17 @@ pub(super) async fn fetch(
 
     match provider {
         Provider::CratesIo => registries::cargo(ctx, &name, selector).await,
-        Provider::PyPi => python::fetch(ctx, &name, selector, target).await,
+        Provider::PyPi => {
+            let project = match &mut batch.python {
+                Some(project) => project,
+                None => batch.python.insert(python::fetch(ctx, &name, member).await),
+            };
+
+            match project {
+                Ok(results) => results.remove(selector).ok_or(Failure::Invalid)?,
+                Err(error) => Err(*error),
+            }
+        }
         Provider::GoModules => go::fetch(ctx, &name, selector).await,
         Provider::Packagist => registries::composer(ctx, &name, selector).await,
         Provider::Hex => registries::hex(ctx, &name, selector).await,

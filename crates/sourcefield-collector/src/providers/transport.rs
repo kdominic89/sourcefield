@@ -29,9 +29,13 @@ use tokio::{
 use super::Failure;
 use crate::{CollectorError, MAX_RESPONSE_BYTES, RetryPolicy, retry_delay};
 
+mod ranges;
 #[cfg(test)]
 mod tests;
 
+pub(super) const SIMPLE: &str = "application/vnd.pypi.simple.v1+json";
+
+const ACTIVE_BYTES: usize = 3 * MAX_RESPONSE_BYTES;
 const MAX_ATTEMPTS: usize = 4096;
 const MAX_ENTRIES: usize = 512;
 const HOST_LIMIT: usize = 4;
@@ -197,7 +201,7 @@ impl Run {
             hosts: Mutex::default(),
             requests: Semaphore::new(ACTIVE),
             decodes: Arc::new(Semaphore::new(4)),
-            buffers: Arc::new(Semaphore::new(3 * MAX_RESPONSE_BYTES)),
+            buffers: Arc::new(Semaphore::new(ACTIVE_BYTES)),
             reads: Mutex::default(),
             manifests: Mutex::default(),
             #[cfg(test)]
@@ -236,6 +240,7 @@ struct Fixture {
     requests: Vec<String>,
     validators: Vec<Option<HeaderValue>>,
     authenticated: Vec<bool>,
+    ranges: Vec<(Option<HeaderValue>, Option<HeaderValue>)>,
 }
 
 impl Transport {
@@ -545,7 +550,7 @@ impl Transport {
     async fn exchange(
         &self,
         url: &Url,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         mut saved: Option<Entry>,
         deadline: Instant,
         registry: bool,
@@ -556,14 +561,26 @@ impl Transport {
             .host_gate(url.host_str().ok_or(Failure::Invalid)?)?;
         let mut retried_unconditional = false;
 
-        for attempt in 0..policy.attempts {
-            let origin = host.acquire().await.map_err(|_| Failure::Invalid)?;
-            let global = self
-                .run
-                .requests
-                .acquire()
-                .await
-                .map_err(|_| Failure::Invalid)?;
+        let ranged = self.provider == Provider::PyPi && ranges::start(url, &mut headers);
+        let mut partial = None;
+        let mut attempt = 0;
+
+        loop {
+            // Reserve both slots until the last byte. Otherwise every slot could be
+            // occupied by a reader waiting for the current project's buffer.
+            let (origin, global, project) = match partial.take() {
+                Some((origin, global, project)) => (origin, global, Some(project)),
+                None => (
+                    host.acquire().await.map_err(|_| Failure::Invalid)?,
+                    self.run
+                        .requests
+                        .acquire()
+                        .await
+                        .map_err(|_| Failure::Invalid)?,
+                    None,
+                ),
+            };
+
             let mut request = self.run.client.get(url.clone()).headers(headers.clone());
 
             if let Some(tag) = saved.as_ref().and_then(|entry| entry.etag.as_ref()) {
@@ -582,7 +599,39 @@ impl Transport {
                     let fields = reply.headers();
 
                     match status {
+                        StatusCode::PARTIAL_CONTENT if ranged => {
+                            let mut project = match project {
+                                Some(project) => project,
+                                None => ranges::Project::reserve(&self.run, fields).await?,
+                            };
+
+                            let cacheable = supported_variance(fields);
+                            project.append(reply).await?;
+
+                            if project.more(&mut headers) {
+                                partial = Some((origin, global, project));
+                                saved = None;
+                                attempt = 0;
+                                continue;
+                            }
+
+                            return Ok((HeaderMap::new(), project.finish(cacheable)));
+                        }
+                        // A changed If-Range validator can yield a fresh 200 response.
+                        // Never treat it or a 304 as the tail of the previous revision.
+                        StatusCode::OK
+                        | StatusCode::NOT_MODIFIED
+                        | StatusCode::NOT_FOUND
+                        | StatusCode::GONE
+                            if project.is_some() =>
+                        {
+                            return Err(Failure::Invalid);
+                        }
                         StatusCode::OK => {
+                            if ranged && fields.contains_key(reqwest::header::CONTENT_RANGE) {
+                                return Err(Failure::Invalid);
+                            }
+
                             let mut exposed = HeaderMap::new();
 
                             for name in ["docker-content-digest", "content-type"] {
@@ -632,6 +681,7 @@ impl Transport {
                             }
 
                             retried_unconditional = true;
+                            attempt += 1;
                             continue;
                         }
                         StatusCode::NOT_FOUND => return Err(Failure::Missing),
@@ -652,8 +702,12 @@ impl Transport {
                 }
             };
 
-            drop(global);
-            drop(origin);
+            if let Some(project) = project {
+                partial = Some((origin, global, project));
+            } else {
+                drop(global);
+                drop(origin);
+            }
 
             if attempt + 1 >= policy.attempts
                 || delay >= deadline.saturating_duration_since(Instant::now())
@@ -661,10 +715,9 @@ impl Transport {
                 return Err(Failure::Unavailable);
             }
 
+            attempt += 1;
             tokio::time::sleep(delay).await;
         }
-
-        Err(Failure::Unavailable)
     }
 
     async fn send(
@@ -682,6 +735,11 @@ impl Transport {
                 fixture
                     .validators
                     .push(sent.headers().get(IF_NONE_MATCH).cloned());
+                fixture.ranges.push((
+                    sent.headers().get("range").cloned(),
+                    sent.headers().get("if-range").cloned(),
+                ));
+
                 let authorization = sent.headers().get(AUTHORIZATION);
                 if let Some(Ok(expected)) = &self.run.github
                     && let Some(actual) = authorization
@@ -850,35 +908,47 @@ impl Reply {
     }
 
     async fn read(self, maximum: usize) -> Result<Vec<u8>, Failure> {
+        let known = self.length()?.is_some();
+        let mut bytes = Vec::with_capacity(if known { maximum } else { 0 });
+
+        self.append(&mut bytes, maximum).await?;
+
+        // Keep small chunked documents from monopolizing the validator pool.
+        if !known {
+            bytes.shrink_to_fit();
+        }
+
+        Ok(bytes)
+    }
+
+    /// Append directly to the reserved allocation, even across response boundaries.
+    async fn append(self, bytes: &mut Vec<u8>, limit: usize) -> Result<(), Failure> {
         match self {
             Self::Http(mut response) => {
-                // Unknown lengths reserve their full allowance before the first byte.
-                // Keep small chunked documents from monopolizing the validator pool.
-                let known = response.content_length().is_some();
-                let mut bytes = Vec::with_capacity(if known { maximum } else { 0 });
-
                 while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Unavailable)? {
-                    if chunk.len() > maximum - bytes.len() {
+                    if chunk.len() > limit - bytes.len() {
                         return Err(Failure::Invalid);
                     }
 
-                    if !known && bytes.len() + chunk.len() > bytes.capacity() {
-                        let needed = (bytes.len() + chunk.len()).next_power_of_two();
+                    if bytes.len() + chunk.len() > bytes.capacity() {
+                        let needed = (bytes.len() + chunk.len()).next_power_of_two().min(limit);
                         bytes.reserve_exact(needed - bytes.len());
                     }
 
                     bytes.extend_from_slice(&chunk);
                 }
-
-                if !known {
-                    bytes.shrink_to_fit();
-                }
-
-                Ok(bytes)
             }
             #[cfg(test)]
-            Self::Mock(_, _, bytes) => Ok(bytes.into_boxed_slice().into_vec()),
+            Self::Mock(_, _, part) => {
+                if part.len() > limit - bytes.len() {
+                    return Err(Failure::Invalid);
+                }
+
+                bytes.extend_from_slice(&part);
+            }
         }
+
+        Ok(())
     }
 }
 

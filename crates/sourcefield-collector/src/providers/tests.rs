@@ -411,3 +411,65 @@ async fn distribution_rows_do_not_consume_project_node_reservations() {
     assert_eq!(snapshot.observations[512].name, "kit-512");
     assert_eq!(transport.requests().len(), 513 * 2);
 }
+
+#[tokio::test]
+async fn python_selectors_share_one_uncacheable_revision_across_a_split_json_token() {
+    // Arrange
+    let mut group = binding();
+    group.provider = Provider::PyPi;
+    group.members[0].name = "kit".into();
+    group.members[0].selectors = vec!["latest".into(), "1.0".into()];
+    let file = |version: &str| json!({"filename":format!("kit-{version}.tar.gz"), "hashes":{"sha256":"d".repeat(64)}});
+    let document = json!({
+        "name":"kit", "versions":["1.0","2.0"], "files":[file("1.0"),file("2.0")]
+    })
+    .to_string();
+
+    let split = crate::MAX_RESPONSE_BYTES;
+    let mut body = vec![b' '; split - 5];
+    body.extend_from_slice(document.as_bytes());
+    let total = body.len();
+    let tail = body.split_off(split);
+    let response = |start, end, bytes| {
+        let mut fields = HeaderMap::new();
+        let range = format!("bytes {start}-{end}/{total}");
+        fields.insert("content-type", transport::SIMPLE.parse().unwrap());
+        fields.insert("content-range", range.parse().unwrap());
+        fields.insert("etag", "\"same\"".parse().unwrap());
+        fields.insert("cache-control", "no-store".parse().unwrap());
+
+        (206, fields, bytes)
+    };
+
+    let transport = Transport::fixture(
+        Provider::PyPi,
+        vec![
+            response(0, split - 1, body),
+            response(split, total - 1, tail),
+        ],
+    );
+    let mut candidate = Snapshot::default();
+
+    // Act
+    let result = collect_enabled(
+        [&group].into_iter(),
+        &mut candidate,
+        &Snapshot::default(),
+        true,
+        transport.test_run(),
+    )
+    .await;
+
+    // Assert
+    assert!(result.is_ok());
+    assert_eq!(transport.requests().len(), 2);
+    assert_eq!(candidate.observations.len(), 2);
+    assert_eq!(candidate.observations[0].version, "2.0");
+    assert_eq!(candidate.observations[1].version, "1.0");
+    assert!(
+        candidate
+            .observations
+            .iter()
+            .all(|row| row.fallback_until.is_some())
+    );
+}

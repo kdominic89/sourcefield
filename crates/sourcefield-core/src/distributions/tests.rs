@@ -239,7 +239,7 @@ fn registry_references_cannot_override_the_bound_version_or_create_cycles() {
     });
 
     // Assert
-    assert_eq!(outcomes, [true, false, true, false]);
+    assert_eq!(outcomes, [true, true, true, false]);
 }
 
 #[test]
@@ -299,6 +299,49 @@ fn registry_fixture(
     snapshot.observations = vec![entry, server];
 
     (config, snapshot)
+}
+
+#[test]
+fn registry_skew_keeps_live_and_fallback_lifecycles_independent() {
+    // Arrange
+    let (config, snapshot) = registry_fixture(
+        Provider::PyPi,
+        "example-kit",
+        "2.0.0",
+        &format!("sha256:{}", "a".repeat(64)),
+        &format!("pypi|example-kit|1.0.0|sha256:{}", "b".repeat(64)),
+    );
+
+    let cases = [0, 1].map(|fallback| {
+        let mut capture = snapshot.clone();
+        let server = &mut capture.observations[1];
+        server.facts.deprecated = true;
+        server.facts.evidence[0] = "status:deprecated".into();
+
+        let prior = &mut capture.observations[fallback];
+        prior.status = "fallback".into();
+        prior.observed_at = "2026-09-30T00:00:00Z".into();
+
+        capture
+    });
+
+    // Act
+    let states = cases.map(|capture| build_state(&config, &capture, DATE).unwrap());
+
+    // Assert
+    for (state, statuses) in states
+        .iter()
+        .zip([["fallback", "live"], ["live", "fallback"]])
+    {
+        let package = &state.sections[0].rows[0];
+        let server = &state.sections[1].rows[0];
+        assert_eq!([package.status.as_str(), server.status.as_str()], statuses);
+        assert!(server.deprecated);
+        assert!(!package.deprecated);
+        assert_eq!(package.version, "2.0.0");
+        assert_eq!(server.version, "1.0.0");
+        assert_eq!(state.sections.len(), 2);
+    }
 }
 
 #[test]

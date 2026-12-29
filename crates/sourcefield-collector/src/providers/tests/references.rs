@@ -19,12 +19,27 @@ fn distributions() -> [Distribution; 2] {
 }
 
 fn fixtures(referenced: &str) -> Transport {
+    with_packages(json!([{"registryType":"nuget","identifier":"kit.tools","version":referenced}]))
+}
+
+fn contradictory_hashes() -> Transport {
+    let packages = ["a", "b"].map(|digit| {
+        json!({
+            "registryType":"nuget", "identifier":"kit.tools",
+            "version":"1.1.0", "fileSha256":digit.repeat(64)
+        })
+    });
+
+    with_packages(json!(packages))
+}
+
+fn with_packages(packages: serde_json::Value) -> Transport {
     // All three requests get the same synthetic envelope so the fixture is independent
     // of which task reaches the transport first.
     let response = json!({
         "server": {
             "name":"org.example/server", "version":"9.0.0",
-            "packages":[{"registryType":"nuget","identifier":"kit.tools","version":referenced}]
+            "packages":packages
         },
         "_meta":{"io.modelcontextprotocol.registry/official":{"status":"active","isLatest":true}},
         "resources":[{
@@ -45,7 +60,7 @@ fn fixtures(referenced: &str) -> Transport {
 }
 
 #[tokio::test]
-async fn stale_reference_isolated_from_a_successful_package_refresh() {
+async fn version_skew_keeps_both_observations_live() {
     // Arrange
     let groups = distributions();
     let transport = fixtures("1.0.0");
@@ -65,27 +80,63 @@ async fn stale_reference_isolated_from_a_successful_package_refresh() {
     // Assert
     let server = &snapshot.observations[0];
     let package = &snapshot.observations[1];
-    assert_eq!(snapshot.mode, SnapshotMode::Partial);
-    assert_eq!(server.status, "invalid");
-    assert!(server.version.is_empty());
-    assert_eq!(server.facts, ReleaseFacts::default());
+    assert_eq!(snapshot.mode, SnapshotMode::Live);
+    assert_eq!(server.status, "live");
+    assert_eq!(server.version, "9.0.0");
+    assert!(
+        server
+            .facts
+            .evidence
+            .iter()
+            .any(|e| e == "ref|nuget|kit.tools|1.0.0|")
+    );
     assert_eq!(package.status, "live");
     assert_eq!(package.version, "1.1.0");
-    assert_eq!(snapshot.sources[0].status, DataStatus::Missing);
+    assert_eq!(snapshot.sources[0].status, DataStatus::Live);
     assert_eq!(snapshot.sources[1].status, DataStatus::Live);
 }
 
 #[tokio::test]
-async fn strict_reference_failure_preserves_the_candidate() {
+async fn strict_refresh_accepts_an_independently_advanced_package() {
     // Arrange
     let groups = distributions();
     let transport = fixtures("1.0.0");
+    let mut snapshot = Snapshot::default();
+
+    // Act
+    collect_enabled(
+        groups.iter().rev(),
+        &mut snapshot,
+        &Snapshot::default(),
+        true,
+        transport.test_run(),
+    )
+    .await
+    .unwrap();
+
+    // Assert
+    assert_eq!(snapshot.mode, SnapshotMode::Live);
+    assert_eq!(snapshot.observations[0].version, "1.1.0");
+    assert_eq!(snapshot.observations[1].version, "9.0.0");
+    assert!(
+        snapshot
+            .sources
+            .iter()
+            .all(|source| source.status == DataStatus::Live)
+    );
+}
+
+#[tokio::test]
+async fn strict_conflict_preserves_the_candidate() {
+    // Arrange
+    let groups = distributions();
+    let transport = contradictory_hashes();
     let mut snapshot = Snapshot::default();
     let before = serde_json::to_vec(&snapshot).unwrap();
 
     // Act
     let result = collect_enabled(
-        groups.iter().rev(),
+        groups.iter(),
         &mut snapshot,
         &Snapshot::default(),
         true,
@@ -96,6 +147,32 @@ async fn strict_reference_failure_preserves_the_candidate() {
     // Assert
     assert!(result.is_err());
     assert_eq!(serde_json::to_vec(&snapshot).unwrap(), before);
+}
+
+#[tokio::test]
+async fn conflicting_hashes_invalidate_only_the_server_in_permissive_mode() {
+    // Arrange
+    let groups = distributions();
+    let transport = contradictory_hashes();
+    let mut snapshot = Snapshot::default();
+
+    // Act
+    collect_enabled(
+        groups.iter(),
+        &mut snapshot,
+        &Snapshot::default(),
+        false,
+        transport.test_run(),
+    )
+    .await
+    .unwrap();
+
+    // Assert
+    assert_eq!(snapshot.mode, SnapshotMode::Partial);
+    assert_eq!(snapshot.observations[0].status, "invalid");
+    assert_eq!(snapshot.observations[0].facts, ReleaseFacts::default());
+    assert_eq!(snapshot.observations[1].status, "live");
+    assert_eq!(snapshot.observations[1].version, "1.1.0");
 }
 
 #[tokio::test]
@@ -124,7 +201,7 @@ async fn matching_reference_preserves_both_independent_versions() {
 }
 
 #[tokio::test]
-async fn stale_npm_reference_still_produces_a_partial_profile() {
+async fn npm_version_skew_preserves_the_deprecated_server_and_its_own_link() {
     // Arrange
     let mut config = sourcefield_core::load_config(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -147,7 +224,9 @@ async fn stale_npm_reference_still_produces_a_partial_profile() {
             "name":"org.example/server", "version":"9.0.0",
             "packages":[{"registryType":"npm","identifier":"@sample/button","version":"1.0.0"}]
         },
-        "_meta":{"io.modelcontextprotocol.registry/official":{"status":"active","isLatest":true}},
+        "_meta":{
+            "io.modelcontextprotocol.registry/official":{"status":"deprecated","isLatest":true}
+        },
         "latest":"1.1.0", "version":"1.1.0", "name":"@sample/button"
     })
     .to_string()
@@ -172,8 +251,17 @@ async fn stale_npm_reference_still_produces_a_partial_profile() {
     // Assert
     let server = &state.sections[0].rows[0];
     let release = &state.sections[1].rows[0];
-    assert_eq!(server.status, "invalid");
-    assert!(server.url.is_none());
+    assert_eq!(server.status, "live");
+    assert_eq!(server.version, "9.0.0");
+    assert!(server.deprecated);
+    assert_eq!(
+        server.url.as_deref(),
+        Some(concat!(
+            "https://registry.modelcontextprotocol.io/v0.1/servers/",
+            "org.example%2Fserver/versions/9.0.0"
+        ))
+    );
+    assert!(!release.deprecated);
     assert_eq!(release.status, "live");
     assert_eq!(release.version, "1.1.0");
     assert_eq!(

@@ -193,7 +193,7 @@ def _report(item: dict, provider: str | None = None, member: dict | None = None)
 
 
 def _references(bindings: dict, observations: dict) -> None:
-    """Resolve MCP references only against admitted non-directory observations."""
+    """Check comparable digests only for an independently admitted target version."""
     if not any(binding["provider"] == "mcp-registry" for binding in bindings.values()):
         return
 
@@ -207,10 +207,9 @@ def _references(bindings: dict, observations: dict) -> None:
 
             if provider == "mcp-registry":
                 servers.append(item["facts"])
-            else:
-                identity = provider, canonical(provider, item["name"])
-                versions = targets.setdefault(identity, {})
-                versions.setdefault(item["version"], set()).add(item["facts"].get("digest"))
+            elif (digest := item["facts"].get("digest")) and digest.startswith("sha256:"):
+                identity = provider, canonical(provider, item["name"]), item["version"]
+                targets.setdefault(identity, set()).add(digest)
 
     for facts in servers:
         evidence = facts.get("evidence", [])
@@ -229,19 +228,11 @@ def _references(bindings: dict, observations: dict) -> None:
                     and (not digest or re.fullmatch("sha256:[a-f0-9]{64}", digest))
                     and (provider, name) not in seen, "ambiguous or invalid MCP reference")
             seen.add((provider, name))
-            versions = targets.get((provider, name))
-            if versions is None:
-                continue
 
-            # Different OCI tags on one repository do not establish an artifact match.
-            if version not in versions and provider in {"ghcr", "docker-hub"}:
-                continue
-
-            require(version in versions, "MCP reference conflicts with admitted target")
+            # A different version, tag or digest algorithm supplies no comparable evidence.
             if digest:
-                # A missing hash or another algorithm supplies no comparable SHA-256.
-                comparable = {value for value in versions[version] if value and value.startswith("sha256:")}
-                require(not comparable or comparable == {digest}, "MCP reference conflicts with admitted target")
+                hashes = targets.get((provider, name, version))
+                require(not hashes or hashes == {digest}, "MCP reference conflicts with admitted target")
 
 
 def _row(row: dict, binding: dict, member: dict, observed: dict | None) -> None:

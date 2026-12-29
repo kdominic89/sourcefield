@@ -360,6 +360,53 @@ async fn github_throttle_recognizes_secondary_limits_with_remaining_quota() {
     assert_eq!(ctx.requests().len(), 1);
 }
 
+#[tokio::test]
+async fn http_freshness_does_not_expire_normalized_public_evidence() {
+    // Arrange
+    let mut fields = HeaderMap::new();
+    fields.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=60"),
+    );
+    fields.insert("age", HeaderValue::from_static("120"));
+    let ctx = Transport::fixture(Provider::Npm, vec![(200, fields, b"{}".to_vec())]);
+
+    // Act
+    let result = ctx.json(URL).await;
+
+    // Assert
+    assert!(result.is_ok());
+    assert_eq!(ctx.fallback_until(), None);
+}
+
+#[test]
+fn http_freshness_never_overrides_revalidation_or_storage_restrictions() {
+    // Arrange
+    let controls = [
+        "max-age=300, no-store",
+        "max-age=300, private",
+        "public, must-revalidate, max-age=300",
+        "no-cache",
+        "No-Cache=\"header\"",
+        "private=\"field\"",
+    ];
+
+    // Act
+    let limits = controls.map(|value| {
+        let mut fields = HeaderMap::new();
+        fields.insert(CACHE_CONTROL, HeaderValue::from_static(value));
+        expiry(&fields)
+    });
+
+    // Assert
+    let now = OffsetDateTime::now_utc();
+    assert!(
+        limits
+            .into_iter()
+            .all(|bound| bound.is_some_and(|date| date <= now))
+    );
+}
+
 const GITHUB: &str = "https://api.github.com/repos/example/ink";
 
 fn authenticated(provider: Provider, responses: Vec<(u16, HeaderMap, Vec<u8>)>) -> Transport {
@@ -529,6 +576,29 @@ async fn provider_authentication_never_enters_a_shared_validator() {
 }
 
 #[tokio::test]
+async fn http_freshness_requires_a_new_read_when_reuse_is_restricted() {
+    // Arrange
+    let mut fields = tagged("\"old\"");
+    fields.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            (200, fields, b"1".to_vec()),
+            (200, HeaderMap::new(), b"2".to_vec()),
+        ],
+    );
+    ctx.json(URL).await.unwrap();
+
+    // Act
+    let latest = ctx.json(URL).await.unwrap();
+
+    // Assert
+    assert_eq!(latest, 2);
+    assert_eq!(ctx.requests().len(), 2);
+    assert!(ctx.fallback_until().is_some());
+}
+
+#[tokio::test]
 async fn github_throttle_rejects_malformed_secondary_limit_evidence() {
     // Arrange
     let mut fields = HeaderMap::new();
@@ -541,4 +611,137 @@ async fn github_throttle_rejects_malformed_secondary_limit_evidence() {
     // Assert
     assert_eq!(result, Err(Failure::Invalid));
     assert_eq!(ctx.requests().len(), 1);
+}
+
+async fn inventory_outage(control: &'static str) -> crate::providers::Job {
+    use crate::providers::{Roster, Selection};
+    use serde_json::json;
+
+    let source = serde_json::from_value(json!({
+        "id":"public", "project":"ink", "provider":"npm",
+        "family":"ink", "label":"Ink",
+        "members":[{"name":"sample","selectors":["next"]}],
+        "manifest":{
+            "repository":"example/ink", "repository_id":42, "reference":"main",
+            "workflow":".github/workflows/release.yml", "path":"manifest.json",
+            "allowed":["sample"]
+        }
+    }))
+    .unwrap();
+
+    let records = [
+        json!({"id":42,"private":false,"visibility":"public","full_name":"example/ink"}),
+        json!({"sha":"a".repeat(40),"commit":{"tree":{"sha":"b".repeat(40)}}}),
+        json!({"sha":"b".repeat(40),"truncated":false,"tree":[
+            {"mode":"100644","path":"manifest.json","sha":"c".repeat(40)}
+        ]}),
+    ];
+
+    let manifest = json!({
+        "schema_version":1,"project":"ink","repository":"example/ink",
+        "release":{"id":"r1","status":"complete","source_commit":"a".repeat(40)},
+        "groups":[{"id":"kit","label":"Kit"}],"successions":[],
+        "members":[{"name":"sample","provider":"npm","source":"npmjs","status":"published",
+            "group":"kit","channels":[{"selector":"latest","version":"1.0.0","evidence":"proof"}]
+        }]
+    });
+
+    let mut headers = HeaderMap::new();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static(control));
+    let mut responses = records
+        .into_iter()
+        .map(|record| (200, HeaderMap::new(), record.to_string().into_bytes()))
+        .collect::<Vec<_>>();
+
+    responses.push((200, headers, manifest.to_string().into_bytes()));
+    responses.extend((0..2).map(|_| (429, HeaderMap::new(), vec![])));
+    let ctx = Transport::fixture(Provider::Npm, responses);
+    let roster = Roster::resolve(&ctx.run, &source, &Default::default()).await;
+    let mut job = roster.job(ctx.test_run(), &roster.members[0]);
+    let revision = job.inventory.as_ref().unwrap().revision.clone();
+
+    for selector in ["next", "latest"] {
+        let mut previous = Selection::new("1.0.0");
+        previous.verified = selector == "latest";
+        previous.facts.revision = previous.verified.then(|| revision.clone());
+        job.prior.push(job.resolve(
+            selector,
+            Ok(previous),
+            false,
+            OffsetDateTime::now_utc(),
+            None,
+        ));
+    }
+
+    job
+}
+
+#[tokio::test]
+async fn inventory_reuse_restriction_excludes_only_discovered_channels_during_an_outage() {
+    // Arrange
+    let job = inventory_outage("no-store").await;
+
+    // Act
+    let rows = job.execute(false).await;
+
+    // Assert
+    assert_eq!(rows[0].selector, "next");
+    assert_eq!(rows[0].status, "fallback");
+    assert_eq!(rows[0].fallback_until, None);
+    assert_eq!(rows[1].selector, "latest");
+    assert_eq!(rows[1].status, "unavailable");
+    assert!(rows[1].fallback_until.is_some());
+}
+
+#[tokio::test]
+async fn inventory_http_freshness_allows_dated_recovery_of_verified_channels() {
+    // Arrange
+    let job = inventory_outage("public, max-age=0").await;
+
+    // Act
+    let rows = job.execute(false).await;
+
+    // Assert
+    assert_eq!(rows[1].selector, "latest");
+    assert_eq!(rows[1].status, "fallback");
+    assert_eq!(rows[1].fallback_until, None);
+}
+
+#[tokio::test]
+async fn inventory_recovery_tightens_an_existing_deadline() {
+    // Arrange
+    let mut job = inventory_outage("public").await;
+    let now = OffsetDateTime::now_utc();
+    let limit = now + time::Duration::minutes(10);
+    job.prior[1].fallback_until = Some((now + time::Duration::hours(1)).format(&Rfc3339).unwrap());
+
+    // Act
+    let recovered = job.resolve("latest", Err(Failure::Unavailable), false, now, Some(limit));
+
+    // Assert
+    assert_eq!(recovered.status, "fallback");
+    assert_eq!(
+        recovered.fallback_until,
+        Some(limit.format(&Rfc3339).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn inventory_recovery_cannot_extend_a_stored_deadline() {
+    // Arrange
+    let mut job = inventory_outage("public").await;
+    let now = OffsetDateTime::now_utc();
+    let limit = now + time::Duration::hours(1);
+    job.prior[1].fallback_until = Some(
+        (now + time::Duration::minutes(10))
+            .format(&Rfc3339)
+            .unwrap(),
+    );
+
+    // Act
+    let recovered = job.resolve("latest", Err(Failure::Unavailable), false, now, Some(limit));
+
+    // Assert
+    assert_eq!(recovered.status, "fallback");
+    assert_eq!(recovered.fallback_until, job.prior[1].fallback_until);
 }

@@ -334,7 +334,14 @@ impl Job {
             };
 
             let now = OffsetDateTime::now_utc();
-            let mut observation = self.resolve(selector, result, strict, now, ctx.fallback_until());
+            // Only discovered selectors depend on both the inventory and the channel.
+            let fallback_until = discovered
+                .and_then(|inventory| inventory.fallback_until)
+                .into_iter()
+                .chain(ctx.fallback_until())
+                .min();
+
+            let mut observation = self.resolve(selector, result, strict, now, fallback_until);
 
             if ctx.revalidated()
                 && observation.status == "live"
@@ -372,7 +379,7 @@ impl Job {
         result: Result<Selection, Failure>,
         strict: bool,
         now: OffsetDateTime,
-        fallback_until: Option<String>,
+        fallback_until: Option<OffsetDateTime>,
     ) -> Observation {
         let mut observation = Observation {
             distribution: self.distribution.clone(),
@@ -383,7 +390,7 @@ impl Job {
             observed_at: now.format(&Rfc3339).unwrap_or_default(),
             authority: self.authority.clone(),
             facts: ReleaseFacts::default(),
-            fallback_until,
+            fallback_until: None,
             revalidated_at: None,
             verified: false,
         };
@@ -409,7 +416,9 @@ impl Job {
             }
             Ok(_) => observation.status = "invalid".into(),
             Err(Failure::Unavailable) if !strict => {
-                if let Some(prior) = self.fallback(selector, now) {
+                if fallback_until.is_none_or(|limit| now < limit)
+                    && let Some(prior) = self.fallback(selector, now)
+                {
                     observation = prior.clone();
                     observation.status = "fallback".into();
                 } else {
@@ -417,6 +426,15 @@ impl Job {
                 }
             }
             Err(error) => observation.status = error.status().into(),
+        }
+
+        // A newly fetched restriction can shorten, but never extend, an older deadline.
+        if let Some(limit) = fallback_until
+            && observation.fallback_until.as_deref().is_none_or(|prior| {
+                OffsetDateTime::parse(prior, &Rfc3339).is_ok_and(|old| limit < old)
+            })
+        {
+            observation.fallback_until = limit.format(&Rfc3339).ok();
         }
 
         observation

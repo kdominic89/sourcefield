@@ -187,6 +187,7 @@ fn lifecycle(
 
 pub(in crate::providers) struct Inventory {
     pub(in crate::providers) revision: String,
+    pub(in crate::providers) fallback_until: Option<time::OffsetDateTime>,
     pub(in crate::providers) members: Vec<DistributionMember>,
     pub(in crate::providers) partial: bool,
     pub(in crate::providers) outcomes: Vec<(String, Failure)>,
@@ -209,7 +210,7 @@ pub(in crate::providers) async fn discover(
     let file = document(ctx, source).await?;
     ctx.reserve_manifest(file.bytes.len())?;
 
-    let inventory = parse(
+    let mut inventory = parse(
         distribution,
         previous,
         &file.bytes,
@@ -221,6 +222,8 @@ pub(in crate::providers) async fn discover(
     drop(file.bytes);
     ctx.confirm_repository(&source.repository, source.repository_id)
         .await?;
+
+    inventory.fallback_until = ctx.fallback_until();
 
     Ok(inventory)
 }
@@ -372,6 +375,7 @@ pub(super) fn parse(
     }
 
     Ok(Inventory {
+        fallback_until: None,
         partial: manifest.release.status == "partial",
         outcomes,
         retired,

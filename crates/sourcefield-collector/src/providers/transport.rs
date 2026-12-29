@@ -18,7 +18,9 @@ use reqwest::{
     },
 };
 use sourcefield_core::Provider;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
+#[cfg(test)]
+use time::format_description::well_known::Rfc3339;
 use tokio::{
     sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
     time::{Instant, timeout_at},
@@ -311,8 +313,12 @@ impl Transport {
         Ok(())
     }
 
-    pub(super) fn fallback_until(&self) -> Option<String> {
-        self.limits.lock().ok()?.as_ref()?.format(&Rfc3339).ok()
+    /// Keep the deadline typed so inventory and channel limits compare as instants.
+    pub(super) fn fallback_until(&self) -> Option<OffsetDateTime> {
+        self.limits
+            .lock()
+            .map(|limit| *limit)
+            .unwrap_or_else(|_| Some(OffsetDateTime::now_utc()))
     }
 
     // WHY: A syntactically valid response is not evidence until the adapter has admitted
@@ -612,10 +618,10 @@ impl Transport {
                                     .etag
                                     .as_ref()
                                     .is_some_and(|tag| fields.get(ETAG) == Some(tag))
-                                && cacheable(fields)
+                                && supported_variance(fields)
+                                && expiry(fields).is_none()
                             {
                                 entry.revalidated = true;
-                                entry.valid_until = expiry(fields).or(entry.valid_until);
                                 return Ok((HeaderMap::new(), entry));
                             }
 
@@ -744,7 +750,7 @@ impl Transport {
         }
 
         let valid_until = expiry(fields);
-        let retain = retain && cacheable(fields);
+        let retain = retain && valid_until.is_none() && supported_variance(fields);
         let etag = fields
             .get(ETAG)
             .filter(|tag| {
@@ -863,56 +869,36 @@ impl Reply {
     }
 }
 
-fn cacheable(fields: &HeaderMap) -> bool {
+/// The validator key includes Accept. Other permitted request fields remain constant.
+fn supported_variance(fields: &HeaderMap) -> bool {
     fields.get_all(VARY).iter().all(|value| {
         value.to_str().is_ok_and(|text| {
             text.split(',').all(|field| {
-                matches!(
-                    field.trim().to_ascii_lowercase().as_str(),
-                    "accept" | "accept-encoding" | "user-agent"
-                )
+                ["accept", "accept-encoding", "user-agent"]
+                    .iter()
+                    .any(|expected| field.trim().eq_ignore_ascii_case(expected))
             })
         })
-    }) && !directives(fields).any(|directive| matches!(directive.as_str(), "no-store" | "private"))
+    })
 }
 
-fn directives(fields: &HeaderMap) -> impl Iterator<Item = String> + '_ {
-    fields
+/// RFC 9111 sections 4.2 and 6. max-age bounds HTTP freshness, not the age of
+/// normalized historical facts. Always revalidate a retained body on a new run.
+fn expiry(fields: &HeaderMap) -> Option<OffsetDateTime> {
+    let restricted = fields
         .get_all(CACHE_CONTROL)
         .iter()
         .flat_map(|value| value.to_str().unwrap_or("no-store").split(','))
-        .map(|field| field.trim().to_ascii_lowercase())
-}
+        .any(|field| {
+            // Conservatively apply qualified private and no-cache to the whole response.
+            let name = field.split_once('=').map_or(field, |(key, _)| key).trim();
 
-fn expiry(fields: &HeaderMap) -> Option<OffsetDateTime> {
-    let now = OffsetDateTime::now_utc();
-    let mut until = None;
+            ["no-store", "no-cache", "private", "must-revalidate"]
+                .iter()
+                .any(|directive| name.eq_ignore_ascii_case(directive))
+        });
 
-    for directive in directives(fields) {
-        if matches!(
-            directive.as_str(),
-            "no-store" | "no-cache" | "private" | "must-revalidate"
-        ) {
-            return Some(now);
-        }
-
-        if let Some(seconds) = directive.strip_prefix("max-age=") {
-            let age = fields
-                .get("age")
-                .and_then(|v| v.to_str().ok()?.parse::<i64>().ok())
-                .unwrap_or_default();
-            let remaining = seconds
-                .parse::<i64>()
-                .unwrap_or_default()
-                .saturating_sub(age)
-                .clamp(0, 36 * 3600);
-            let expires = now + time::Duration::seconds(remaining);
-
-            until = Some(until.map_or(expires, |prior: OffsetDateTime| prior.min(expires)));
-        }
-    }
-
-    until
+    restricted.then(OffsetDateTime::now_utc)
 }
 
 /// Keep credentials out of debugging output and fail only matching API requests

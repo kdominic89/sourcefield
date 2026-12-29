@@ -60,7 +60,9 @@ label or prefix. If the grid has no free slot, check the occupied positions and 
 
 Permissive online recovery requires a matching observation younger than 36 hours at the time
 of refresh. HTTP `max-age` governs response freshness. A shorter provider deadline or an
-explicit restriction on reuse still applies to normalized observations. A failed retry cannot
+explicit restriction on reuse still applies to normalized observations. See the
+[GitHub and NuGet exceptions](decisions/D-009-failure-isolation.md) for restrictions that
+apply only to the HTTP representation. A failed retry cannot
 renew their age. A GitHub 403 requires a zero remaining quota or a valid retry signal to
 qualify as throttling. In mixed profiles, public account recovery preserves the original
 source date and never restores a private count from an individual account record. Denial,

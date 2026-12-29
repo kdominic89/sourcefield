@@ -28,6 +28,10 @@ records actual publication and its date. Unassigned future changes belong under 
   for eligible recovery and honor source restrictions independently of HTTP freshness.
 - Use the public GitHub credential for approved provider API reads and distinguish
   confirmed throttling from access denial.
+- Keep MCP server listings visible when package versions diverge. Recognize historical
+  PyPI post releases and distinguish confirmed npm withdrawals from missing packages.
+- Read large PyPI indexes in bounded ranges and resolve all project selectors
+  from the same revision. Reject incomplete or conflicting responses.
 - Count published packages and modules once across channels and omit incomparable totals.
 
 ## 0.2.1

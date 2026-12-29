@@ -6,8 +6,8 @@ use std::num::NonZeroU64;
 use reqwest::{RequestBuilder, StatusCode, header::ACCEPT};
 use serde::Deserialize;
 use sourcefield_core::{
-    Config, PublicationConfig, RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, Snapshot,
-    normalized_version, release_repository, stable_version, validate_repository_name,
+    Config, PublicationConfig, RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, ReleaseVersion,
+    Snapshot, release_repository, validate_repository_name,
 };
 
 use super::{Collector, NugetPackage, bounded_body, record, release_policy, send_read_request};
@@ -132,11 +132,11 @@ impl Collector {
 /// Buffer at most one candidate per active major and package until pagination is complete.
 #[derive(Default)]
 pub(super) struct VerifiedVersions<'a> {
-    values: Vec<(&'a str, String, [u32; 4])>,
+    values: Vec<(&'a str, String, u32, String)>,
 }
 
 impl<'a> VerifiedVersions<'a> {
-    /// Retain the numeric maximum for each active line, even when the head is a prerelease.
+    /// Select a stable release when available, otherwise the newest prerelease per active line.
     pub(super) fn observe(
         &mut self,
         config: &'a Config,
@@ -161,42 +161,50 @@ impl<'a> VerifiedVersions<'a> {
             .iter()
             .map(|entry| entry.version.as_str())
             .chain(std::iter::once(package.version.as_str()))
-            .filter_map(stable_version);
+            .filter_map(ReleaseVersion::parse);
 
         // A single pass covers both the response head and all listed versions. Only the
         // bounded winners survive the current page, regardless of package age or popularity.
-        let mut latest = [None; release_policy::MAX_LINES];
+        let mut latest = [None::<ReleaseVersion>; release_policy::MAX_LINES];
 
         for version in versions {
-            if let Some(index) = active.iter().position(|line| line.major == version[0]) {
-                latest[index] = latest[index].max(Some(version));
+            if let Some(index) = active.iter().position(|line| line.major == version.major())
+                && latest[index].is_none_or(|current| version.preferred_to(current))
+            {
+                latest[index] = Some(version);
             }
         }
 
         for version in latest.into_iter().flatten() {
-            self.values
-                .push((repository, package.id.to_ascii_lowercase(), version));
+            self.values.push((
+                repository,
+                package.id.to_ascii_lowercase(),
+                version.major(),
+                version.normalized(),
+            ));
         }
     }
 
     /// Reconcile overlapping exact and owner queries without letting an older response win.
     pub(super) fn commit(self, lines: &mut ReleaseLines) {
-        for (repository, id, latest) in self.values {
+        for (repository, id, major, latest) in self.values {
             let Some(line) = lines
                 .get_mut(repository)
-                .and_then(|active| active.iter_mut().find(|line| line.major == latest[0]))
+                .and_then(|active| active.iter_mut().find(|line| line.major == major))
             else {
                 continue;
             };
 
-            if line
+            if let Some(current) = line
                 .versions
                 .get(&id)
-                .and_then(|value| stable_version(value))
-                .is_none_or(|current| latest > current)
+                .and_then(|v| ReleaseVersion::parse(v))
+                && !ReleaseVersion::parse(&latest).is_some_and(|v| v.preferred_to(current))
             {
-                line.versions.insert(id, normalized_version(latest));
+                continue;
             }
+
+            line.versions.insert(id, latest);
         }
     }
 }

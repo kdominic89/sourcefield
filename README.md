@@ -72,8 +72,9 @@ Use the [icon catalog](docs/icons.md) to draw hubs, project orbits and package m
 Each consumer can choose [curved connections](docs/configuration.md#orbital-layout) and a
 [compact family overview or detailed NuGet list](docs/families.md). Both layouts share the same
 organization manifest. Planned packages stay separate from published counts and links.
-Enable [release lines](docs/families.md#release-lines) to show the latest stable package version
-for each maintained major alongside the .NET targets declared by its branch.
+Enable [release lines](docs/families.md#release-lines) to show each maintained package major
+alongside its .NET targets. Each package uses its latest stable version on that line or the
+latest prerelease when the line has no stable version yet.
 
 ## Ownership
 

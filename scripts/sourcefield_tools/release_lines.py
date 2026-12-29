@@ -49,11 +49,23 @@ def _object(raw: object, section: str) -> dict:
 
 
 def _normalized(value: object, major: int) -> bool:
-    """Accept three canonical numeric components and an optional nonzero revision."""
-    if not isinstance(value, str) or not _VERSION.fullmatch(value):
+    """Check the canonical lowercase NuGet link segment independently of the renderer."""
+    if not isinstance(value, str) or len(value) > 64:
         return False
 
-    parts = value.split('.')
+    core, separator, label = value.partition('-')
+    if not _VERSION.fullmatch(core):
+        return False
+
+    if separator:
+        for part in label.split('.'):
+            if not re.fullmatch(r'[a-z0-9-]+', part):
+                return False
+
+            if len(part) > 1 and part.startswith('0') and part.isdigit():
+                return False
+
+    parts = core.split('.')
 
     return int(parts[0]) == major and all(int(part) <= 2_147_483_647 for part in parts)
 
@@ -79,7 +91,7 @@ def _line(raw: dict, previous: int, published: set[str]) -> ReleaseLine:
             raise AssertionError('release version requires a lowercase ID from the published family')
 
         if not _normalized(value, major):
-            raise AssertionError('expected a normalized stable release version matching its major')
+            raise AssertionError('expected a normalized release version matching its major')
 
     return ReleaseLine(major, '.NET ' + ' / '.join(map(str, frameworks)), versions)
 

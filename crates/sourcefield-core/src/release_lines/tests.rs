@@ -77,7 +77,7 @@ fn shortened_numeric_inputs_have_canonical_three_part_labels() {
 }
 
 #[test]
-fn malformed_or_unstable_inputs_never_produce_a_release_url() {
+fn stable_parser_excludes_malformed_and_prerelease_inputs() {
     // Arrange
     let inputs = [
         "",
@@ -101,6 +101,113 @@ fn malformed_or_unstable_inputs_never_produce_a_release_url() {
 
     // Assert
     assert!(result.iter().all(Option::is_none));
+}
+
+#[test]
+fn listed_prereleases_follow_nuget_identifier_order_with_stable_priority() {
+    // Arrange
+    let ascending = [
+        "1.0.0-1",
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-beta",
+        "1.0.0-RC.2",
+        "1.0.0-rc.10",
+        "1.0.0-rc.10.next",
+        "1.0.0.1-preview",
+        "1.1.0-preview",
+        "1.0.0",
+        "1.0.1",
+    ];
+
+    // Act
+    let observations = ascending.map(|value| ReleaseVersion::parse(value).unwrap());
+
+    // Assert
+    for pair in observations.windows(2) {
+        assert!(pair[1].preferred_to(pair[0]));
+        assert!(!pair[0].preferred_to(pair[1]));
+    }
+}
+
+#[test]
+fn equivalent_release_labels_agree_without_build_metadata() {
+    // Arrange
+    let inputs = ["1.0.0-rc.2", "1.0.0.0-RC.2+build-001", "01.00-Rc.2+007"];
+
+    // Act
+    let versions = inputs.map(|value| ReleaseVersion::parse(value).unwrap().normalized());
+
+    // Assert
+    assert_eq!(versions, ["1.0.0-rc.2"; 3]);
+}
+
+#[test]
+fn invalid_prerelease_identifiers_cannot_enter_a_release_line() {
+    // Arrange
+    let invalid = [
+        "1.0.0-",
+        "1.0.0-.rc",
+        "1.0.0-rc.",
+        "1.0.0-rc..2",
+        "1.0.0-rc.01",
+        "1.0.0-rc+bad..build",
+        "1.0.0-rc/1",
+        "1.0.0-rc%2f",
+        "1.0.0-rc?query",
+        "1.0.0-rc#fragment",
+        "1.0.0-rc_1",
+        "1.0.0-rc\n",
+    ];
+
+    // Act
+    let versions = invalid.map(ReleaseVersion::parse);
+
+    // Assert
+    assert!(versions.iter().all(Option::is_none));
+}
+
+#[test]
+fn version_length_limit_applies_to_the_normalized_url_segment() {
+    // Arrange
+    let label = "a".repeat(58);
+    let inputs = [
+        format!("1.0.0-{label}"),
+        format!("1.0.0-{label}b"),
+        format!("1-{label}b"),
+    ];
+
+    // Act
+    let accepted = inputs.map(|value| ReleaseVersion::parse(&value).is_some());
+
+    // Assert
+    assert_eq!(accepted, [true, false, false]);
+}
+
+#[test]
+fn canonical_rc_reaches_details_and_detached_state_validation() {
+    // Arrange
+    let mut snapshot = observed();
+    line(&mut snapshot)
+        .versions
+        .insert(ID.into(), "1.2.0-rc.1".into());
+    let config = config();
+
+    // Act
+    let state = build_state(&config, &snapshot, "fixture").unwrap();
+
+    // Assert
+    assert!(validate_state(&state).is_ok());
+    let node = state
+        .nodes
+        .iter()
+        .find(|node| node.kind == NodeKind::Package && node.label.eq_ignore_ascii_case(ID))
+        .unwrap();
+    assert!(
+        node.details
+            .iter()
+            .any(|text| text == "1.2.0-rc.1 for .NET 10 / 11")
+    );
 }
 
 #[test]
@@ -307,8 +414,8 @@ rejects_capture!(wrong_package_major, |line| line.major = 10);
 rejects_capture!(noncanonical_version, |line| {
     line.versions.insert(ID.into(), "1.02.0".into());
 });
-rejects_capture!(prerelease_as_stable, |line| {
-    line.versions.insert(ID.into(), "1.2.0-rc.1".into());
+rejects_capture!(invalid_prerelease_label, |line| {
+    line.versions.insert(ID.into(), "1.2.0-rc.01".into());
 });
 rejects_capture!(noncanonical_id, |line| {
     line.versions
@@ -474,6 +581,20 @@ fn fresh_stable_head_supersedes_a_cached_version_of_the_same_major() {
     // Assert
     assert_eq!(snapshot.sources[0].status, DataStatus::Fallback);
     assert_eq!(line(&mut snapshot).version(ID), Some("1.10.0"));
+}
+
+#[test]
+fn verified_prerelease_head_fills_an_empty_cached_line() {
+    // Arrange
+    let mut snapshot = missing_policy_with_head("1.2.0-RC.1+build");
+    let mut cache = observed();
+    line(&mut cache).versions.clear();
+
+    // Act
+    restore_package_cache(&mut snapshot, &cache, &config());
+
+    // Assert
+    assert_eq!(line(&mut snapshot).version(ID), Some("1.2.0-rc.1"));
 }
 
 #[test]

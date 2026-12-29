@@ -41,7 +41,7 @@ async fn refresh(previous: &Snapshot) -> Snapshot {
 }
 
 #[tokio::test]
-async fn cached_majors_use_live_stable_versions_from_exact_and_owner_queries() {
+async fn cached_majors_use_live_versions_from_exact_and_owner_queries() {
     // Arrange
     let previous = previous_observation();
 
@@ -64,7 +64,10 @@ async fn cached_majors_use_live_stable_versions_from_exact_and_owner_queries() {
         lines[1].version("Example.Migrations.Provider"),
         Some("10.3.0")
     );
-    assert_eq!(lines[0].version("Example.Migrations.Provider"), None);
+    assert_eq!(
+        lines[0].version("Example.Migrations.Provider"),
+        Some("11.0.0-rc.1")
+    );
     assert_eq!(lines[1].version("Example.Migrations.Other"), None);
 }
 

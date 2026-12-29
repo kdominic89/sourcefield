@@ -320,7 +320,57 @@ async fn authenticated_contents_do_not_follow_redirects() {
 }
 
 #[tokio::test]
-async fn active_lines_select_the_numeric_latest_verified_stable_per_package() {
+async fn prerelease_only_line_uses_verified_heads_and_numeric_history() {
+    // Arrange
+    let mut replies = responses();
+    replies[5].1 = json!({"data":[{
+        "id":"Example.Caching", "owners":"Example-Labs", "version":"11.0.0-rc.1",
+        "totalDownloads":42, "versions":[
+            {"version":"10.0.0-RC.10+ci.3"}, {"version":"10.0.0-rc.2"},
+            {"version":"10.0.1-rc.01"}, {"version":"10.1.0-bad/label"}
+        ]
+    }]})
+    .to_string();
+
+    let (endpoint, _, worker) = fixture(replies);
+    let collector = local_collector(endpoint);
+
+    // Act
+    let snapshot = collector.collect(&opted_in(), false).await.unwrap();
+
+    // Assert
+    worker.join().unwrap();
+    let lines = snapshot.repository_lines(REPOSITORY);
+    assert_eq!(snapshot.mode, SnapshotMode::Live);
+    assert_eq!(lines[0].version("Example.Caching"), Some("11.0.0-rc.1"));
+    assert_eq!(lines[1].version("Example.Caching"), Some("10.0.0-rc.10"));
+}
+
+#[tokio::test]
+async fn a_single_active_major_does_not_infer_lines_from_targets_or_nuget_history() {
+    // Arrange
+    let mut replies = responses();
+    let mut single: serde_json::Value = serde_json::from_str(&policy()).unwrap();
+    single["lines"].as_array_mut().unwrap().truncate(1);
+    replies[1].1 = single.to_string();
+    replies.remove(3);
+    let (endpoint, _, worker) = fixture(replies);
+    let collector = local_collector(endpoint);
+
+    // Act
+    let snapshot = collector.collect(&opted_in(), false).await.unwrap();
+
+    // Assert
+    worker.join().unwrap();
+    let lines = snapshot.repository_lines(REPOSITORY);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].major, 11);
+    assert_eq!(lines[0].frameworks, [10, 11]);
+    assert_eq!(lines[0].version("Example.Caching"), Some("11.0.2"));
+}
+
+#[tokio::test]
+async fn active_lines_prefer_verified_stable_versions_per_member() {
     // Arrange
     let (endpoint, _, worker) = fixture(responses());
     let collector = local_collector(endpoint);
@@ -336,7 +386,11 @@ async fn active_lines_select_the_numeric_latest_verified_stable_per_package() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].major, 11);
     assert_eq!(lines[0].frameworks, [10, 11]);
-    assert_eq!(lines[0].versions.len(), 1);
+    assert_eq!(lines[0].versions.len(), 2);
+    assert_eq!(
+        lines[0].version("Example.Migrations.Provider"),
+        Some("11.0.0-rc.1")
+    );
     assert_eq!(lines[0].version("Example.Caching"), Some("11.0.2"));
     assert_eq!(lines[1].major, 10);
     assert_eq!(lines[1].frameworks, [10]);
@@ -425,7 +479,8 @@ async fn unverified_exact_owner_cannot_supply_a_stable_version() {
 
     assert_eq!(snapshot.mode, SnapshotMode::Partial);
     assert_eq!(lines.len(), 2);
-    assert!(lines[0].versions.is_empty());
+    assert_eq!(lines[0].version("Example.Caching"), None);
+    assert_eq!(lines[1].version("Example.Caching"), None);
     assert_eq!(lines[1].versions.len(), 1);
     assert_eq!(
         lines[1].version("Example.Migrations.Provider"),
@@ -475,6 +530,39 @@ async fn verified_exact_versions_are_independent_of_missing_download_metrics() {
 
     assert_eq!(snapshot.mode, SnapshotMode::Partial);
     assert_eq!(lines[0].version("Example.Caching"), Some("11.2.0"));
+}
+
+#[tokio::test]
+async fn overlapping_queries_prefer_stable_releases_in_either_order() {
+    // Arrange
+    let mut config = opted_in();
+    config.publications[0]
+        .discovery_prefixes
+        .push("Example.Caching".into());
+
+    let mut replies = responses();
+    replies[5].1 = json!({"data":[{
+        "id":"Example.Caching", "owners":"Example-Labs", "version":"11.0.0-rc.1",
+        "totalDownloads":42, "versions":[{"version":"10.0.0"}]
+    }]})
+    .to_string();
+    replies[6].1 = json!({"totalHits":1, "data":[{
+        "id":"Example.Caching", "owners":"Example-Labs", "version":"11.0.0",
+        "totalDownloads":42, "versions":[{"version":"10.1.0-rc.1"}]
+    }]})
+    .to_string();
+
+    let (endpoint, _, worker) = fixture(replies);
+    let collector = local_collector(endpoint);
+
+    // Act
+    let snapshot = collector.collect(&config, false).await.unwrap();
+
+    // Assert
+    worker.join().unwrap();
+    let lines = snapshot.repository_lines(REPOSITORY);
+    assert_eq!(lines[0].version("Example.Caching"), Some("11.0.0"));
+    assert_eq!(lines[1].version("Example.Caching"), Some("10.0.0"));
 }
 
 #[tokio::test]

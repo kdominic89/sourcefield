@@ -4,7 +4,7 @@ use std::{borrow::Cow, fmt::Write as _};
 
 use sourcefield_core::{
     COMPACT_RELEASE_STEP, COMPACT_TEXT_WIDTH, DETAILED_RELEASE_STEP, Node, PUBLICATION_FONT_FACTOR,
-    ReleaseLine, normalized_version, stable_version, validate_package_link,
+    ReleaseLine, ReleaseVersion, validate_package_link,
 };
 
 use super::{Coverage, Family, Label, LabelKind, View, link};
@@ -72,12 +72,11 @@ impl<'a> Reading<'a> {
 }
 
 /// A detached state might bypass config validation. Only canonical NuGet package URLs
-/// and normalized stable versions can become version-specific destinations.
+/// and normalized release versions can become version-specific destinations.
 fn version_url(node: &Node, version: &str, major: u32) -> Option<String> {
-    let parts = stable_version(version)?;
     let url = node.url.as_deref()?;
 
-    if parts[0] != major || normalized_version(parts) != version {
+    if !ReleaseVersion::is_canonical(version, major) {
         return None;
     }
 
@@ -225,7 +224,7 @@ impl View<'_> {
             );
 
             // Keep the approved short-version geometry while sharing the available width
-            // between long numeric versions and large target framework sets.
+            // between long versions and large target framework sets.
             let size = if compact { 20.0 } else { 16.0 };
             let advance = Label::mono_width(&row.version, size);
             let width = advance.clamp(92.0, 186.0);

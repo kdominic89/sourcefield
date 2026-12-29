@@ -6,6 +6,16 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## Unreleased
 
+## 0.2.1
+
+### Fixed
+
+- Show and link the latest listed prerelease when a maintained package major has no stable
+  version. A release candidate alone no longer appears as missing. Stable versions retain
+  priority within their own major, and framework targets never create extra release lines.
+- Accept normalized prerelease versions in captures, replay, history and publication checks.
+  Refresh live after upgrading to populate line evidence omitted by 0.2.0.
+
 ## 0.2.0
 
 ### Added

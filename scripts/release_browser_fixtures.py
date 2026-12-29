@@ -235,7 +235,8 @@ def release_snapshot_fixture(source: Path, config: Path, destination: Path) -> P
         lines = [{"major": 10, "frameworks": [10] if index == 0 else [8, 9, 10], "versions": versions}]
 
         if index == 0:
-            older = {identifier: "9." + version.split(".", 1)[1] for identifier, version in versions.items()}
+            # Exercise prerelease text, links and framework spacing in both family layouts.
+            older = {identifier: "9.0.0-rc.10" for identifier in versions}
             lines.append({"major": 9, "frameworks": [9], "versions": older})
 
         releases[repository] = lines

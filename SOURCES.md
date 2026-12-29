@@ -425,6 +425,11 @@ the authorized repository, workflow and build commit.
 - [PyPI Simple API](https://packaging.python.org/en/latest/specifications/simple-repository-api/#project-detail)
   and [version ordering](https://packaging.python.org/en/latest/specifications/version-specifiers/#public-version-identifiers)
   distinguish legacy files from comparable versions.
+- The [PyPI index API](https://docs.pypi.org/api/index-api/) defines the JSON
+  representation. [If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5)
+  and [combining parts](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3)
+  require a strong validator when assembling an index. Range support is checked
+  on each response and is not assumed for all servers.
 - [LuaRocks version comparison](https://github.com/luarocks/luarocks/blob/main/src/luarocks/core/vers.lua)
   defines letter and numeric suffix weights.
 - [MCP server schema](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json)
@@ -434,3 +439,13 @@ the authorized repository, workflow and build commit.
 - RFC 9111 distinguishes [stale HTTP responses](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2.4)
   from [application data](https://www.rfc-editor.org/rfc/rfc9111.html#section-6).
   The 36-hour recovery limit is Sourcefield policy.
+
+- [PEP 440 implicit post releases](https://packaging.python.org/en/latest/specifications/version-specifiers/#implicit-post-releases)
+  describe the numeric hyphen suffix. The index spelling determines the project link.
+- [npm view](https://github.com/npm/cli/blob/latest/lib/commands/view.js#L140-L147)
+  checks withdrawal on the package document.
+- [RFC 9111 private responses](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.7)
+  restrict shared storage of HTTP responses. The observed GitHub public repository
+  returned `public` anonymously and `private` with authentication.
+- The [NuGet service index](https://learn.microsoft.com/en-us/nuget/api/service-index)
+  supplies resource URLs. The search endpoint supplies the package data.

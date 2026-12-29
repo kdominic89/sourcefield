@@ -46,8 +46,19 @@ Explicit historical replay retains its original dates and has no live age limit.
 HTTP `max-age` controls freshness of the HTTP representation. The application stores
 normalized observations separately. Apply the 36-hour rule to these observations,
 including a successful local check tied to the exact published capture. Never extend a
-signed report this way. Enforce tighter source deadlines and reject recovery for
-`no-store`, `no-cache`, `private` or `must-revalidate` on any required representation.
+signed report this way. Enforce tighter source deadlines. Reject recovery for
+`no-store` and `no-cache`. Honor `private` and `must-revalidate` except for these
+two narrowly scoped cases involving already admitted public facts.
+
+- GitHub returns `private` for authenticated API responses even when the underlying
+  release is public. Do not retain the authenticated body or validator. Allow dated
+  recovery of verified public metadata only. Public repository and identity checks,
+  anonymous container access and signed report requirements still apply.
+- The fixed NuGet service index locates an allowlisted search endpoint. Its
+  `must-revalidate` directive governs that routing document. Never reuse that
+  restricted body. Enforce the package search response's own directives separately.
+
+Neither exception applies to access denial or a change in visibility.
 
 ### Consequences
 
@@ -92,8 +103,11 @@ cannot preserve the selected representation.
 - 2026-12-29: The approved fallback limit is strictly less than 36 hours.
 - 2026-12-29: Linked selector recovery and HTTP revalidation cases.
 - 2026-12-29: Distinguished HTTP freshness from eligibility of normalized evidence.
+- 2026-12-29: Clarified GitHub and NuGet routing restrictions on public evidence.
 
 ### Implementation References
+
+- [Public evidence recovery controls](../../crates/sourcefield-collector/src/providers/transport/tests/policy.rs)
 
 - [Local poll receipts](../../crates/sourcefield-cli/src/polling.rs)
 

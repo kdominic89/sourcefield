@@ -133,13 +133,25 @@ workflow = ".github/workflows/check-listing.yml"
 
 - npm resolves the requested dist-tag and fetches metadata for that exact version.
   Unrelated release history cannot exhaust the response budget. Both boolean and
-  text deprecation fields are supported.
+  text deprecation fields are supported. After a missing tag document or release,
+  a bounded package lookup can confirm withdrawal from `time.unpublished.time`.
+  A 404 alone cannot establish withdrawal.
 - PyPI skips historical files with versions that cannot be ordered under PEP 440.
   The selected version must still belong to the requested project. An unavailable
-  exact version cannot silently move to the latest release.
-- An MCP reference with a contradictory selected version invalidates the directory
-  observation. Other providers remain usable in permissive mode. An unselected OCI
-  tag or SHA-256 alongside npm SHA-512 supplies no comparable evidence.
+  exact version cannot silently move to the latest release. For post releases,
+  `3.1.26-1` and `3.1.26.post1` can identify the same release. The index supplies
+  the spelling for the link.
+  One Simple index supplies all selectors for a project and Python target.
+  Sourcefield requests up to 8 MiB per response with identity encoding. Larger
+  indexes require contiguous byte ranges with the same strong ETag, total length
+  and JSON media type. A server ignoring the first range must return the entire
+  index within 8 MiB. A changed or incomplete representation fails validation.
+  The active pool allows up to 24 MiB for one index, with 8 MiB reserved for
+  retained responses across the run. A partial index never enters that cache.
+- The MCP directory keeps its own server version, status and link when a referenced
+  package advances first or falls behind. Only matching target versions can supply
+  comparable evidence. Conflicting SHA-256 values for the same target invalidate
+  the directory observation. A SHA-512 value cannot contradict a SHA-256 value.
 - The public GitHub token is scoped to approved reads on `api.github.com`.
   Authenticated repository reads check public visibility and identity. The
   private count token is separate and never authorizes provider lookups.
@@ -152,9 +164,10 @@ workflow = ".github/workflows/check-listing.yml"
   member and selector. The default window is strictly less than 36 hours from the
   last successful check. A shorter source deadline wins. Strict refresh rejects
   cached results. HTTP `max-age` alone cannot shorten the normalized evidence
-  window. `private`, `no-store`, `no-cache` and `must-revalidate` prevent offline
-  substitution during a refresh. Discovered selectors inherit restrictions from
-  both the inventory and the channel.
+  window. Discovered selectors inherit restrictions from both the inventory
+  and the channel. The [recovery policy](decisions/D-009-failure-isolation.md)
+  distinguishes GitHub's authenticated responses and the NuGet service index
+  from the public facts derived from them.
 - `missing`, `unavailable`, `withdrawn` and `invalid` carry no current link.
   Check the selected version and target for a miss, service availability for an
   outage, and the identity and evidence for a mismatch. A confirmed withdrawal

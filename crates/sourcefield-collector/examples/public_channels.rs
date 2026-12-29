@@ -111,7 +111,7 @@ async fn main() -> Result<()> {
         ..Snapshot::default()
     };
 
-    collect_distributions(&config, &mut snapshot, &Snapshot::default(), false).await?;
+    collect_distributions(&config, &mut snapshot, &Snapshot::default(), false, None).await?;
 
     for observation in &snapshot.observations {
         println!("{}", serde_json::to_string(observation)?);

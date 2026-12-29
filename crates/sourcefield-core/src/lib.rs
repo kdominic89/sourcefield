@@ -43,7 +43,8 @@ pub use privacy::scope_snapshot;
 pub use registry::{
     PackageIndex, expanded_config, fallback_eligible, package_label, package_matches,
     publication_owner, publication_repository, render_package_readme_prepared,
-    render_project_readme, restore_package_cache, usable_observation, valid_package_id,
+    render_project_readme, restore_account_cache, restore_package_cache, usable_observation,
+    valid_package_id,
 };
 pub use repository_captions::{RepositoryCaptionConfig, RepositoryCaptionSource};
 pub use validate::{

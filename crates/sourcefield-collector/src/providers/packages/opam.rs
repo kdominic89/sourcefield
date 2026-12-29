@@ -10,6 +10,7 @@ pub(super) async fn fetch(
     name: &str,
     selector: &str,
 ) -> Result<Selection, Failure> {
+    let identity = ctx.authenticated_identity(REPO).await?;
     let root = format!("https://api.github.com/repos/{REPO}");
     let head = ctx.json(&format!("{root}/commits/master")).await?;
     let revision = string(&head, "sha")?;
@@ -34,6 +35,10 @@ pub(super) async fn fetch(
         versions.push(Candidate::new(version, false));
     }
     let version = select(Provider::Opam, name, selector, versions)?;
+    if let Some(expected) = identity {
+        ctx.confirm_repository(REPO, expected).await?;
+    }
+
     let url =
         format!("https://raw.githubusercontent.com/{REPO}/{revision}/{dir}/{name}.{version}/opam");
     let body = ctx.get(&url).await?;

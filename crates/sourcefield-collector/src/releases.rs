@@ -12,7 +12,6 @@ use sourcefield_core::{
 
 use super::{
     Collector, CollectorError, NugetPackage, bounded_body, record, record_status, release_policy,
-    send_read_request,
 };
 
 /// Require both visibility fields so incomplete or inconsistent evidence cannot authorize reads.
@@ -132,7 +131,7 @@ impl Collector {
         &self,
         request: RequestBuilder,
     ) -> Result<Vec<u8>, CollectorError> {
-        let response = send_read_request(self.authorized(request)).await?;
+        let response = self.github_response(request).await?;
 
         if response.status() != StatusCode::OK {
             return Err(CollectorError::Http {

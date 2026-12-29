@@ -68,10 +68,8 @@ async fn document(ctx: &Transport, source: &ManifestSource) -> Result<Document, 
 
     let root = format!("https://api.github.com/repos/{}", source.repository);
     let repo = ctx.json(&root).await?;
-    if repo["id"] != source.repository_id
+    if super::repository_id(&repo, &source.repository)? != source.repository_id
         || repo["full_name"] != source.repository
-        || repo["private"] != false
-        || repo["visibility"] != "public"
     {
         return Err(Failure::Invalid);
     }

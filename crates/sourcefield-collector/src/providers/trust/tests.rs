@@ -389,7 +389,7 @@ async fn public_npm_provenance() {
     let wrong = load(&binding);
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
     let ctx = Transport::new(
-        Arc::new(Run::new(now).unwrap()),
+        Arc::new(Run::new(now, None).unwrap()),
         Provider::Npm,
         "qualification".into(),
     );

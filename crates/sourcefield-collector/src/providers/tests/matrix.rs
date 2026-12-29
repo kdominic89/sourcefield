@@ -304,7 +304,7 @@ async fn fully_disabled_profile_removes_all_cached_sources_before_acquisition() 
     let mut candidate = previous.clone();
 
     // Act
-    collect_distributions(&config, &mut candidate, &previous, true)
+    collect_distributions(&config, &mut candidate, &previous, true, None)
         .await
         .unwrap();
 

@@ -1,6 +1,7 @@
 //! Exercise the real dispatch, scheduling and candidate boundary without network access.
 
 mod matrix;
+mod references;
 
 use super::*;
 use reqwest::header::HeaderMap;

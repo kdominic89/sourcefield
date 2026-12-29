@@ -24,6 +24,10 @@ records actual publication and its date. Unassigned future changes belong under 
   profiles remain valid. Upgrade every reader before sharing a schema 2 manifest.
 - Limit permissive fallback to matching evidence younger than 36 hours or a tighter expiry.
   Keep successful providers independent and reject incomplete strict refreshes.
+- Preserve published timestamps across identical successful polls. Use local check times
+  for eligible recovery and honor source restrictions independently of HTTP freshness.
+- Use the public GitHub credential for approved provider API reads and distinguish
+  confirmed throttling from access denial.
 - Count published packages and modules once across channels and omit incomparable totals.
 
 ## 0.2.1

@@ -129,6 +129,21 @@ path = "reports/redhat.java.json"
 workflow = ".github/workflows/check-listing.yml"
 ```
 
+## How lookups stay independent
+
+- npm resolves the requested dist-tag and fetches metadata for that exact version.
+  Unrelated release history cannot exhaust the response budget. Both boolean and
+  text deprecation fields are supported.
+- PyPI skips historical files with versions that cannot be ordered under PEP 440.
+  The selected version must still belong to the requested project. An unavailable
+  exact version cannot silently move to the latest release.
+- An MCP reference with a contradictory selected version invalidates the directory
+  observation. Other providers remain usable in permissive mode. An unselected OCI
+  tag or SHA-256 alongside npm SHA-512 supplies no comparable evidence.
+- The public GitHub token is scoped to approved reads on `api.github.com`.
+  Authenticated repository reads check public visibility and identity. The
+  private count token is separate and never authorizes provider lookups.
+
 ## Read a refresh result
 
 - `live` means the provider lookup succeeded for this selector. A publisher
@@ -136,7 +151,10 @@ workflow = ".github/workflows/check-listing.yml"
 - `fallback` means a temporary failure reused eligible evidence for the same binding,
   member and selector. The default window is strictly less than 36 hours from the
   last successful check. A shorter source deadline wins. Strict refresh rejects
-  cached results.
+  cached results. HTTP `max-age` alone cannot shorten the normalized evidence
+  window. `private`, `no-store`, `no-cache` and `must-revalidate` prevent offline
+  substitution during a refresh. Discovered selectors inherit restrictions from
+  both the inventory and the channel.
 - `missing`, `unavailable`, `withdrawn` and `invalid` carry no current link.
   Check the selected version and target for a miss, service availability for an
   outage, and the identity and evidence for a mismatch. A confirmed withdrawal

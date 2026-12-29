@@ -1,0 +1,876 @@
+//! Anonymous public metadata reads with one deadline, work counter and buffer pool.
+
+use std::{
+    collections::BTreeMap,
+    ops::Deref,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use reqwest::{
+    Client, StatusCode, Url,
+    header::{
+        ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_ENCODING, ETAG, HeaderMap, HeaderValue,
+        IF_NONE_MATCH, VARY, WWW_AUTHENTICATE,
+    },
+};
+use sourcefield_core::Provider;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio::{
+    sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
+    time::{Instant, timeout_at},
+};
+
+use super::Failure;
+use crate::{CollectorError, MAX_RESPONSE_BYTES, RetryPolicy, retry_delay};
+
+#[cfg(test)]
+mod tests;
+
+const MAX_ATTEMPTS: usize = 4096;
+const MAX_ENTRIES: usize = 512;
+const HOST_LIMIT: usize = 4;
+pub(super) const ACTIVE: usize = 8;
+const RUN_LIMIT: Duration = Duration::from_secs(120);
+
+// WHY: Keep at least three full unknown-length reads possible even when every retained
+// representation is still borrowed. A permit follows the allocation to its final reader.
+static RETAINED: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_RESPONSE_BYTES)));
+static VALIDATORS: Mutex<BTreeMap<Key, Entry>> = Mutex::new(BTreeMap::new());
+
+tokio::task_local! {
+    static BUDGET: Arc<Budget>;
+}
+
+struct Budget {
+    deadline: Instant,
+    attempts: AtomicUsize,
+}
+
+impl Budget {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            deadline: Instant::now() + RUN_LIMIT,
+            attempts: AtomicUsize::new(0),
+        })
+    }
+
+    fn charge(&self) -> Result<(), Failure> {
+        if Instant::now() >= self.deadline {
+            return Err(Failure::Unavailable);
+        }
+
+        if self.attempts.fetch_add(1, Ordering::Relaxed) >= MAX_ATTEMPTS {
+            return Err(Failure::Invalid);
+        }
+
+        Ok(())
+    }
+
+    fn check(&self) -> Result<(), CollectorError> {
+        if self.attempts.load(Ordering::Relaxed) > MAX_ATTEMPTS {
+            return Err(CollectorError::Response(
+                "acquisition attempt limit exceeded".into(),
+            ));
+        }
+
+        if Instant::now() >= self.deadline {
+            return Err(CollectorError::Client);
+        }
+
+        Ok(())
+    }
+}
+
+/// Apply a single monotonic deadline and outbound attempt cap to the combined live run.
+/// The future includes legacy collection and publication acquisition, never promotion.
+pub async fn within_acquisition_budget<F: Future>(future: F) -> Result<F::Output, CollectorError> {
+    let budget = Budget::new();
+
+    let output = timeout_at(budget.deadline, BUDGET.scope(budget.clone(), future))
+        .await
+        .map_err(|_| CollectorError::Client)?;
+
+    // A caller may isolate transient errors, but exhausting the run invalidates the candidate.
+    budget.check()?;
+    Ok(output)
+}
+
+pub(crate) fn charge_legacy_attempt() -> Result<(), CollectorError> {
+    BUDGET
+        .try_with(|budget| budget.charge())
+        .unwrap_or(Ok(()))
+        .map_err(|_| CollectorError::Client)
+}
+
+struct Buffer {
+    bytes: Vec<u8>,
+    _capacity: OwnedSemaphorePermit,
+}
+
+/// A decode permit lives until the adapter has finished inspecting the borrowed bytes.
+pub(super) struct Body {
+    buffer: Arc<Buffer>,
+    _decode: OwnedSemaphorePermit,
+}
+
+impl Deref for Body {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        &self.buffer.bytes
+    }
+}
+
+impl AsRef<[u8]> for Body {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    provider: Provider,
+    authority: String,
+    url: String,
+    accept: Vec<u8>,
+}
+
+#[derive(Clone)]
+struct Entry {
+    body: Arc<Buffer>,
+    etag: Option<HeaderValue>,
+    valid_until: Option<OffsetDateTime>,
+    revalidated: bool,
+}
+
+type SharedRead = Arc<AsyncMutex<Option<Result<Entry, Failure>>>>;
+
+pub(super) struct Run {
+    client: Client,
+    refresh_at: String,
+    budget: Arc<Budget>,
+    hosts: Mutex<BTreeMap<String, Arc<Semaphore>>>,
+    requests: Semaphore,
+    decodes: Arc<Semaphore>,
+    buffers: Arc<Semaphore>,
+    reads: Mutex<BTreeMap<Key, SharedRead>>,
+    manifests: Mutex<(usize, usize)>,
+    #[cfg(test)]
+    fixture: Option<Mutex<Fixture>>,
+}
+
+impl Run {
+    pub(super) fn new(refresh_at: String) -> Result<Self, CollectorError> {
+        let client = Client::builder()
+            .user_agent(concat!(
+                "sourcefield-profile/",
+                env!("CARGO_PKG_VERSION"),
+                " (+",
+                env!("CARGO_PKG_REPOSITORY"),
+                ")"
+            ))
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(8))
+            .build()?;
+
+        Ok(Self {
+            client,
+            refresh_at,
+            budget: BUDGET
+                .try_with(Arc::clone)
+                .unwrap_or_else(|_| Budget::new()),
+            hosts: Mutex::default(),
+            requests: Semaphore::new(ACTIVE),
+            decodes: Arc::new(Semaphore::new(4)),
+            buffers: Arc::new(Semaphore::new(3 * MAX_RESPONSE_BYTES)),
+            reads: Mutex::default(),
+            manifests: Mutex::default(),
+            #[cfg(test)]
+            fixture: None,
+        })
+    }
+
+    pub(super) fn check(&self) -> Result<(), CollectorError> {
+        self.budget.check()
+    }
+
+    fn host_gate(&self, host: &str) -> Result<Arc<Semaphore>, Failure> {
+        let mut hosts = self.hosts.lock().map_err(|_| Failure::Invalid)?;
+
+        Ok(hosts
+            .entry(host.into())
+            .or_insert_with(|| Arc::new(Semaphore::new(HOST_LIMIT)))
+            .clone())
+    }
+}
+
+/// Only the orchestrator supplies the provider and policy fingerprint.
+pub(super) struct Transport {
+    run: Arc<Run>,
+    provider: Provider,
+    authority: String,
+    limits: Mutex<Option<OffsetDateTime>>,
+    revalidated: AtomicBool,
+    pending: Mutex<Vec<(Key, Entry)>>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct Fixture {
+    responses: std::collections::VecDeque<(u16, HeaderMap, Vec<u8>)>,
+    requests: Vec<String>,
+    validators: Vec<Option<HeaderValue>>,
+}
+
+impl Transport {
+    pub(super) fn new(run: Arc<Run>, provider: Provider, authority: String) -> Self {
+        Self {
+            run,
+            provider,
+            authority,
+            limits: Mutex::default(),
+            revalidated: AtomicBool::new(false),
+            pending: Mutex::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture(provider: Provider, responses: Vec<(u16, HeaderMap, Vec<u8>)>) -> Self {
+        let mut run = Run::new(OffsetDateTime::now_utc().format(&Rfc3339).unwrap()).unwrap();
+        run.fixture = Some(Mutex::new(Fixture {
+            responses: responses.into(),
+            ..Fixture::default()
+        }));
+
+        Self::new(
+            Arc::new(run),
+            provider,
+            format!("fixture-{:?}", Instant::now()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn requests(&self) -> Vec<String> {
+        self.run
+            .fixture
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .requests
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_run(&self) -> Arc<Run> {
+        self.run.clone()
+    }
+
+    pub(super) fn revalidated(&self) -> bool {
+        self.revalidated.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn refresh_at(&self) -> &str {
+        &self.run.refresh_at
+    }
+
+    pub(super) fn reserve_manifest(&self, size: usize) -> Result<(), Failure> {
+        let mut totals = self.run.manifests.lock().map_err(|_| Failure::Invalid)?;
+
+        if size > 1 << 20 || totals.0 >= 32 || size > MAX_RESPONSE_BYTES - totals.1 {
+            return Err(Failure::Invalid);
+        }
+
+        totals.0 += 1;
+        totals.1 += size;
+        Ok(())
+    }
+
+    pub(super) fn fallback_until(&self) -> Option<String> {
+        self.limits.lock().ok()?.as_ref()?.format(&Rfc3339).ok()
+    }
+
+    // WHY: A syntactically valid response is not evidence until the adapter has admitted
+    // its identity, selection and authority. Failed selections must never seed validators.
+    pub(super) fn finish(&self, admitted: bool) {
+        let Ok(mut pending) = self.pending.lock() else {
+            return;
+        };
+
+        if admitted && let Ok(mut cache) = VALIDATORS.lock() {
+            for (key, entry) in pending.drain(..) {
+                if cache.len() >= MAX_ENTRIES {
+                    cache.pop_first();
+                }
+
+                cache.insert(key, entry);
+            }
+        }
+
+        pending.clear();
+    }
+
+    pub(super) async fn get(&self, url: &str) -> Result<Body, Failure> {
+        self.get_with(url, HeaderMap::new()).await
+    }
+
+    pub(super) async fn get_with(&self, url: &str, headers: HeaderMap) -> Result<Body, Failure> {
+        self.read(url, headers, false, false)
+            .await
+            .map(|(_, body)| body)
+    }
+
+    pub(super) async fn json(&self, url: &str) -> Result<serde_json::Value, Failure> {
+        serde_json::from_slice(&self.get(url).await?).map_err(|_| Failure::Invalid)
+    }
+
+    pub(super) async fn json_fresh(&self, url: &str) -> Result<serde_json::Value, Failure> {
+        let (_, body) = self.read(url, HeaderMap::new(), false, true).await?;
+
+        serde_json::from_slice(&body).map_err(|_| Failure::Invalid)
+    }
+
+    pub(super) async fn registry(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+    ) -> Result<(HeaderMap, Body), Failure> {
+        self.read(url, headers, true, true).await
+    }
+
+    async fn read(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+        registry: bool,
+        fresh: bool,
+    ) -> Result<(HeaderMap, Body), Failure> {
+        let url = Url::parse(url).map_err(|_| Failure::Invalid)?;
+        let host = url.host_str().ok_or(Failure::Invalid)?;
+
+        if url.scheme() != "https"
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || !approved(self.provider, host)
+            || headers.keys().any(|key| {
+                key != ACCEPT && !(key == AUTHORIZATION && registry && registry_host(host))
+            })
+            || (registry && !registry_host(host))
+        {
+            return Err(Failure::Invalid);
+        }
+
+        // Credentials, challenges and anonymous registry tokens never enter a cache key.
+        let token = host == "auth.docker.io" || host == "ghcr.io" && url.path() == "/token";
+        let key = (!fresh && !token).then(|| Key {
+            provider: self.provider,
+            authority: self.authority.clone(),
+            url: url.to_string(),
+            accept: headers
+                .get(ACCEPT)
+                .map_or_else(Vec::new, |value| value.as_bytes().to_vec()),
+        });
+
+        let deadline = self
+            .run
+            .budget
+            .deadline
+            .min(Instant::now() + RetryPolicy::default().budget);
+
+        timeout_at(deadline, async {
+            let (response_headers, entry) = match key {
+                Some(key) => (
+                    HeaderMap::new(),
+                    self.shared(key, &url, headers, deadline).await?,
+                ),
+                None => {
+                    self.exchange(&url, headers, None, deadline, registry)
+                        .await?
+                }
+            };
+
+            if entry.revalidated {
+                self.revalidated.store(true, Ordering::Relaxed);
+            }
+
+            if !token && let Some(bound) = entry.valid_until {
+                let mut limits = self.limits.lock().map_err(|_| Failure::Invalid)?;
+                *limits = Some(limits.map_or(bound, |prior| prior.min(bound)));
+            }
+
+            let body = Body {
+                buffer: entry.body,
+                _decode: self
+                    .run
+                    .decodes
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| Failure::Invalid)?,
+            };
+
+            Ok((response_headers, body))
+        })
+        .await
+        .map_err(|_| Failure::Unavailable)?
+    }
+
+    async fn shared(
+        &self,
+        key: Key,
+        url: &Url,
+        headers: HeaderMap,
+        deadline: Instant,
+    ) -> Result<Entry, Failure> {
+        let slot = {
+            let mut reads = self.run.reads.lock().map_err(|_| Failure::Invalid)?;
+
+            reads.entry(key.clone()).or_default().clone()
+        };
+
+        let mut slot = slot.lock().await;
+
+        if let Some(result) = slot.as_ref() {
+            return result.clone();
+        }
+
+        let saved = VALIDATORS
+            .lock()
+            .map_err(|_| Failure::Invalid)?
+            .remove(&key);
+        let result = self.exchange(url, headers, saved, deadline, false).await;
+
+        match result {
+            Ok((_, entry)) => {
+                if Arc::ptr_eq(entry.body._capacity.semaphore(), &RETAINED) {
+                    if entry.etag.is_some() {
+                        self.pending
+                            .lock()
+                            .map_err(|_| Failure::Invalid)?
+                            .push((key, entry.clone()));
+                    }
+
+                    *slot = Some(Ok(entry.clone()));
+                }
+
+                Ok(entry)
+            }
+            Err(error) => {
+                *slot = Some(Err(error));
+                Err(error)
+            }
+        }
+    }
+
+    async fn exchange(
+        &self,
+        url: &Url,
+        headers: HeaderMap,
+        mut saved: Option<Entry>,
+        deadline: Instant,
+        registry: bool,
+    ) -> Result<(HeaderMap, Entry), Failure> {
+        let policy = RetryPolicy::default();
+        let host = self
+            .run
+            .host_gate(url.host_str().ok_or(Failure::Invalid)?)?;
+        let mut retried_unconditional = false;
+
+        for attempt in 0..policy.attempts {
+            let origin = host.acquire().await.map_err(|_| Failure::Invalid)?;
+            let global = self
+                .run
+                .requests
+                .acquire()
+                .await
+                .map_err(|_| Failure::Invalid)?;
+            let mut request = self.run.client.get(url.clone()).headers(headers.clone());
+
+            if let Some(tag) = saved.as_ref().and_then(|entry| entry.etag.as_ref()) {
+                request = request.header(IF_NONE_MATCH, tag);
+            }
+
+            self.run.budget.charge()?;
+
+            let result = self.send(url, request, deadline).await;
+            let backoff = policy.initial_delay.saturating_mul(1 << attempt);
+            let delay = match result {
+                Err(Failure::Unavailable) => backoff,
+                Err(error) => return Err(error),
+                Ok(reply) => {
+                    let status = reply.status();
+                    let fields = reply.headers();
+
+                    match status {
+                        StatusCode::OK => {
+                            let mut exposed = HeaderMap::new();
+
+                            for name in ["docker-content-digest", "content-type"] {
+                                for value in fields.get_all(name) {
+                                    exposed.append(name, value.clone());
+                                }
+                            }
+
+                            let entry = self.decode(reply, !registry).await?;
+                            return Ok((exposed, entry));
+                        }
+                        StatusCode::UNAUTHORIZED
+                            if registry && !headers.contains_key(AUTHORIZATION) =>
+                        {
+                            let mut exposed = HeaderMap::new();
+                            for value in fields.get_all(WWW_AUTHENTICATE) {
+                                exposed.append(WWW_AUTHENTICATE, value.clone());
+                            }
+
+                            if exposed.is_empty() {
+                                return Err(Failure::Invalid);
+                            }
+
+                            return Ok((exposed, self.empty().await?));
+                        }
+                        StatusCode::NOT_MODIFIED => {
+                            // RFC 9111 section 4.3.4. Never turn an unmatched bodyless
+                            // response into evidence. One unconditional attempt may remain.
+                            if let Some(mut entry) = saved.take()
+                                && entry
+                                    .etag
+                                    .as_ref()
+                                    .is_some_and(|tag| fields.get(ETAG) == Some(tag))
+                                && cacheable(fields)
+                            {
+                                entry.revalidated = true;
+                                entry.valid_until = expiry(fields).or(entry.valid_until);
+                                return Ok((HeaderMap::new(), entry));
+                            }
+
+                            if retried_unconditional || attempt + 1 == policy.attempts {
+                                return Err(Failure::Invalid);
+                            }
+
+                            retried_unconditional = true;
+                            continue;
+                        }
+                        StatusCode::NOT_FOUND => return Err(Failure::Missing),
+                        StatusCode::GONE => return Err(Failure::Withdrawn),
+                        _ => {
+                            let throttle = status == StatusCode::FORBIDDEN
+                                && url.host_str() == Some("api.github.com")
+                                && fields
+                                    .get("x-ratelimit-remaining")
+                                    .is_some_and(|v| v == "0");
+
+                            if !throttle
+                                && !matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
+                            {
+                                return Err(Failure::Invalid);
+                            }
+
+                            retry_delay(status, fields, backoff).ok_or(Failure::Unavailable)?
+                        }
+                    }
+                }
+            };
+
+            drop(global);
+            drop(origin);
+
+            if attempt + 1 >= policy.attempts
+                || delay >= deadline.saturating_duration_since(Instant::now())
+            {
+                return Err(Failure::Unavailable);
+            }
+
+            tokio::time::sleep(delay).await;
+        }
+
+        Err(Failure::Unavailable)
+    }
+
+    async fn send(
+        &self,
+        url: &Url,
+        request: reqwest::RequestBuilder,
+        deadline: Instant,
+    ) -> Result<Reply, Failure> {
+        #[cfg(test)]
+        if let Some(fixture) = &self.run.fixture {
+            let (code, fields, body) = {
+                let mut fixture = fixture.lock().map_err(|_| Failure::Invalid)?;
+                fixture.requests.push(url.to_string());
+                let sent = request.build().map_err(|_| Failure::Invalid)?;
+                fixture
+                    .validators
+                    .push(sent.headers().get(IF_NONE_MATCH).cloned());
+                fixture.responses.pop_front().ok_or(Failure::Invalid)?
+            };
+
+            if code == 0 {
+                return std::future::pending().await;
+            }
+
+            return Ok(Reply::Mock(
+                StatusCode::from_u16(code).map_err(|_| Failure::Invalid)?,
+                fields,
+                body,
+            ));
+        }
+
+        let request = request.timeout(deadline.saturating_duration_since(Instant::now()));
+        let response = request.send().await.map_err(|error| {
+            if error.is_connect() || error.is_timeout() {
+                Failure::Unavailable
+            } else {
+                Failure::Invalid
+            }
+        })?;
+
+        if response.url() != url {
+            return Err(Failure::Invalid);
+        }
+
+        Ok(Reply::Http(response))
+    }
+
+    async fn empty(&self) -> Result<Entry, Failure> {
+        let permit = self
+            .run
+            .buffers
+            .clone()
+            .acquire_many_owned(0)
+            .await
+            .map_err(|_| Failure::Invalid)?;
+
+        Ok(Entry {
+            body: Arc::new(Buffer {
+                bytes: Vec::new(),
+                _capacity: permit,
+            }),
+            etag: None,
+            valid_until: None,
+            revalidated: false,
+        })
+    }
+
+    async fn decode(&self, reply: Reply, retain: bool) -> Result<Entry, Failure> {
+        let fields = reply.headers();
+
+        if fields
+            .get_all(CONTENT_ENCODING)
+            .iter()
+            .any(|value| value != "identity")
+        {
+            return Err(Failure::Invalid);
+        }
+
+        let valid_until = expiry(fields);
+        let retain = retain && cacheable(fields);
+        let etag = fields
+            .get(ETAG)
+            .filter(|tag| {
+                tag.len() <= 256
+                    && tag.as_bytes().starts_with(b"\"")
+                    && tag.as_bytes().ends_with(b"\"")
+            })
+            .cloned();
+
+        let maximum = reply.length()?.unwrap_or(MAX_RESPONSE_BYTES);
+
+        if maximum > MAX_RESPONSE_BYTES {
+            return Err(Failure::Invalid);
+        }
+
+        let permit = self
+            .run
+            .buffers
+            .clone()
+            .acquire_many_owned(maximum as u32)
+            .await
+            .map_err(|_| Failure::Invalid)?;
+        let bytes = reply.read(maximum).await?;
+        let capacity = bytes.capacity();
+
+        if capacity > maximum {
+            return Err(Failure::Invalid);
+        }
+
+        // A retained allocation replaces its live reservation, never waits for a new one.
+        let permit = if retain {
+            RETAINED
+                .clone()
+                .try_acquire_many_owned(capacity as u32)
+                .unwrap_or(permit)
+        } else {
+            permit
+        };
+
+        Ok(Entry {
+            body: Arc::new(Buffer {
+                bytes,
+                _capacity: permit,
+            }),
+            etag,
+            valid_until,
+            revalidated: false,
+        })
+    }
+}
+
+enum Reply {
+    Http(reqwest::Response),
+    #[cfg(test)]
+    Mock(StatusCode, HeaderMap, Vec<u8>),
+}
+
+impl Reply {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Http(response) => response.status(),
+            #[cfg(test)]
+            Self::Mock(code, ..) => *code,
+        }
+    }
+
+    fn headers(&self) -> &HeaderMap {
+        match self {
+            Self::Http(response) => response.headers(),
+            #[cfg(test)]
+            Self::Mock(_, fields, _) => fields,
+        }
+    }
+
+    fn length(&self) -> Result<Option<usize>, Failure> {
+        match self {
+            Self::Http(response) => response
+                .content_length()
+                .map(|length| usize::try_from(length).map_err(|_| Failure::Invalid))
+                .transpose(),
+            #[cfg(test)]
+            Self::Mock(_, _, bytes) => Ok(Some(bytes.len())),
+        }
+    }
+
+    async fn read(self, maximum: usize) -> Result<Vec<u8>, Failure> {
+        match self {
+            Self::Http(mut response) => {
+                // Unknown lengths reserve their full allowance before the first byte.
+                // Keep small chunked documents from monopolizing the validator pool.
+                let known = response.content_length().is_some();
+                let mut bytes = Vec::with_capacity(if known { maximum } else { 0 });
+
+                while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Unavailable)? {
+                    if chunk.len() > maximum - bytes.len() {
+                        return Err(Failure::Invalid);
+                    }
+
+                    if !known && bytes.len() + chunk.len() > bytes.capacity() {
+                        let needed = (bytes.len() + chunk.len()).next_power_of_two();
+                        bytes.reserve_exact(needed - bytes.len());
+                    }
+
+                    bytes.extend_from_slice(&chunk);
+                }
+
+                if !known {
+                    bytes.shrink_to_fit();
+                }
+
+                Ok(bytes)
+            }
+            #[cfg(test)]
+            Self::Mock(_, _, bytes) => Ok(bytes.into_boxed_slice().into_vec()),
+        }
+    }
+}
+
+fn cacheable(fields: &HeaderMap) -> bool {
+    fields.get_all(VARY).iter().all(|value| {
+        value.to_str().is_ok_and(|text| {
+            text.split(',').all(|field| {
+                matches!(
+                    field.trim().to_ascii_lowercase().as_str(),
+                    "accept" | "accept-encoding" | "user-agent"
+                )
+            })
+        })
+    }) && !directives(fields).any(|directive| matches!(directive.as_str(), "no-store" | "private"))
+}
+
+fn directives(fields: &HeaderMap) -> impl Iterator<Item = String> + '_ {
+    fields
+        .get_all(CACHE_CONTROL)
+        .iter()
+        .flat_map(|value| value.to_str().unwrap_or("no-store").split(','))
+        .map(|field| field.trim().to_ascii_lowercase())
+}
+
+fn expiry(fields: &HeaderMap) -> Option<OffsetDateTime> {
+    let now = OffsetDateTime::now_utc();
+    let mut until = None;
+
+    for directive in directives(fields) {
+        if matches!(
+            directive.as_str(),
+            "no-store" | "no-cache" | "private" | "must-revalidate"
+        ) {
+            return Some(now);
+        }
+
+        if let Some(seconds) = directive.strip_prefix("max-age=") {
+            let age = fields
+                .get("age")
+                .and_then(|v| v.to_str().ok()?.parse::<i64>().ok())
+                .unwrap_or_default();
+            let remaining = seconds
+                .parse::<i64>()
+                .unwrap_or_default()
+                .saturating_sub(age)
+                .clamp(0, 36 * 3600);
+            let expires = now + time::Duration::seconds(remaining);
+
+            until = Some(until.map_or(expires, |prior: OffsetDateTime| prior.min(expires)));
+        }
+    }
+
+    until
+}
+
+fn registry_host(host: &str) -> bool {
+    matches!(host, "ghcr.io" | "registry-1.docker.io")
+}
+
+fn approved(provider: Provider, host: &str) -> bool {
+    match provider {
+        Provider::NuGet => matches!(
+            host,
+            "api.nuget.org" | "azuresearch-usnc.nuget.org" | "azuresearch-ussc.nuget.org"
+        ),
+        Provider::Npm => matches!(
+            host,
+            "registry.npmjs.org" | "api.github.com" | "raw.githubusercontent.com"
+        ),
+        Provider::CratesIo => matches!(host, "index.crates.io" | "crates.io"),
+        Provider::PyPi => host == "pypi.org",
+        Provider::GoModules => host == "proxy.golang.org",
+        Provider::Packagist => host == "repo.packagist.org",
+        Provider::Hex => host == "hex.pm",
+        Provider::Opam | Provider::WinGet | Provider::VsCodeMarketplace => {
+            matches!(host, "api.github.com" | "raw.githubusercontent.com")
+        }
+        Provider::LuaRocks => host == "luarocks.org",
+        Provider::MavenCentral => matches!(host, "repo.maven.apache.org" | "search.maven.org"),
+        Provider::GitHubReleases => host == "api.github.com",
+        Provider::GitHubContainerRegistry => matches!(host, "ghcr.io" | "api.github.com"),
+        Provider::DockerHub => matches!(host, "registry-1.docker.io" | "auth.docker.io"),
+        Provider::OpenVsx => host == "open-vsx.org",
+        Provider::Homebrew => host == "formulae.brew.sh",
+        Provider::McpRegistry => host == "registry.modelcontextprotocol.io",
+    }
+}

@@ -8,9 +8,23 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## 0.3.0
 
+### Added
+
+- Configure distribution sections across 18 providers with explicit members, independent
+  channels, planned releases, lifecycle relationships and provider-specific links.
+- Verify npm discovery against a public inventory and independent build and publication
+  attestations. Support signed listing reports for VS Code Marketplace and WinGet.
+- Share compact, grouped and detailed selections across SVG, README and browser navigation.
+  Preserve existing NuGet release lines and read mixed history without rewriting archives.
+
 ### Changed
 
 - License Sourcefield under the Mozilla Public License 2.0. Earlier versions remain under MIT.
+- Bind new capture and replay schemas to the same six input roles. Existing schema 1
+  profiles remain valid. Upgrade every reader before sharing a schema 2 manifest.
+- Limit permissive fallback to matching evidence younger than 36 hours or a tighter expiry.
+  Keep successful providers independent and reject incomplete strict refreshes.
+- Count published packages and modules once across channels and omit incomparable totals.
 
 ## 0.2.1
 

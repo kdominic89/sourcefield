@@ -3,9 +3,11 @@
 #![forbid(unsafe_code)]
 
 mod diagnostics;
+mod providers;
 mod release_policy;
 mod releases;
 pub use diagnostics::CollectorWarning;
+pub use providers::{collect_distributions, within_acquisition_budget};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,6 +58,22 @@ pub enum CollectorError {
     Response(String),
 }
 
+impl CollectorError {
+    // WHY: Only a transiently missing legacy observation can use the dated cache.
+    // Incomplete or contradictory responses remain partial until a successful check.
+    fn source_status(&self) -> DataStatus {
+        match self {
+            Self::Client => DataStatus::Missing,
+            Self::Http { status }
+                if matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504) =>
+            {
+                DataStatus::Missing
+            }
+            _ => DataStatus::Partial,
+        }
+    }
+}
+
 impl From<reqwest::Error> for CollectorError {
     fn from(_: reqwest::Error) -> Self {
         // Transport errors can contain URLs; public diagnostics keep only the category.
@@ -96,6 +114,7 @@ impl Collector {
             .timeout(std::time::Duration::from_secs(24))
             .connect_timeout(std::time::Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()?;
 
         Ok(Self {
@@ -146,12 +165,28 @@ impl Collector {
         let collect_user = config.profile.variant == sourcefield_core::ProfileVariant::Personal
             && !config.collection.github_user.is_empty();
 
-        // An organization has no user contribution calendar or owned-private user aggregate.
+        // A failed personal account cannot cancel an independent public distribution.
+        // Preserve the legacy total-outage path for an unavailable legacy-only refresh.
+        let isolate = |error: &CollectorError| {
+            policy_cache.is_some()
+                && (error.source_status() == DataStatus::Partial
+                    || config.distributions.iter().any(|binding| binding.enabled))
+        };
+
         if collect_user {
-            snapshot.user = self
+            match self
                 .fetch_account(&config.collection.github_user, AccountKind::User)
-                .await?;
-            record(&mut snapshot, "github:user", true);
+                .await
+            {
+                Ok(user) => {
+                    snapshot.user = user;
+                    record(&mut snapshot, "github:user", true);
+                }
+                Err(error) if isolate(&error) => {
+                    record_status(&mut snapshot, "github:user", error.source_status());
+                }
+                Err(error) => return Err(error),
+            }
         }
 
         for organization in &config.collection.github_organizations {
@@ -170,26 +205,29 @@ impl Collector {
 
         if config.collection.discover_public_repositories {
             let mut repositories = if collect_user {
-                let inventory = self
-                    .list_repositories(
-                        &config.collection.github_user,
-                        AccountKind::User,
-                        config.collection.repository_limit,
-                    )
-                    .await?;
-                record(
-                    &mut snapshot,
-                    &format!("github:repositories:{}", config.collection.github_user),
-                    inventory.complete,
-                );
+                let login = &config.collection.github_user;
+                let key = format!("github:repositories:{login}");
+                match self
+                    .list_repositories(login, AccountKind::User, config.collection.repository_limit)
+                    .await
+                {
+                    Ok(inventory) => {
+                        record(&mut snapshot, &key, inventory.complete);
 
-                if !inventory.complete {
-                    snapshot
-                        .warnings
-                        .push(CollectorWarning::RepositoryLimit.to_string());
+                        if !inventory.complete {
+                            snapshot
+                                .warnings
+                                .push(CollectorWarning::RepositoryLimit.to_string());
+                        }
+
+                        inventory.repositories
+                    }
+                    Err(error) if isolate(&error) => {
+                        record_status(&mut snapshot, &key, error.source_status());
+                        Vec::new()
+                    }
+                    Err(error) => return Err(error),
                 }
-
-                inventory.repositories
             } else {
                 Vec::new()
             };
@@ -271,7 +309,10 @@ impl Collector {
             sourcefield_core::restore_release_policies(config, &mut snapshot, cache);
         }
 
-        let packages = self.collect_registry(config, &mut snapshot).await;
+        let mut rejected = BTreeSet::new();
+        let packages = self
+            .collect_registry(config, &mut snapshot, &mut rejected)
+            .await;
 
         for package in config
             .publications
@@ -279,9 +320,17 @@ impl Collector {
             .flat_map(|publication| &publication.packages)
         {
             let id = package.id.to_ascii_lowercase();
-            let complete = packages.get(&id).is_some_and(PackageSnapshot::is_complete);
+            // The registry can publish a version before providing download statistics.
+            // Keep the stricter cache contract separate from live release availability.
+            let complete = packages.get(&id).is_some_and(|p| p.version.is_some());
 
-            record(&mut snapshot, &format!("nuget:{id}"), complete);
+            let key = format!("nuget:{id}");
+
+            if !complete && rejected.contains(&id) {
+                record_status(&mut snapshot, &key, DataStatus::Partial);
+            } else {
+                record(&mut snapshot, &key, complete);
+            }
         }
 
         // Keep the existing merge index through status collection to avoid a second lookup table.
@@ -410,6 +459,7 @@ impl Collector {
         &self,
         config: &Config,
         snapshot: &mut Snapshot,
+        rejected: &mut BTreeSet<String>,
     ) -> BTreeMap<String, PackageSnapshot> {
         if config.publications.is_empty() {
             return BTreeMap::new();
@@ -424,11 +474,22 @@ impl Collector {
 
         let endpoint = match self.nuget_search_endpoint().await {
             Ok(endpoint) => endpoint,
-            Err(_) => {
-                record(snapshot, "nuget:service-index", false);
+            Err(error) => {
+                let status = error.source_status();
+                record_status(snapshot, "nuget:service-index", status);
+
+                if status == DataStatus::Partial {
+                    rejected.extend(
+                        config
+                            .publications
+                            .iter()
+                            .flat_map(|group| &group.packages)
+                            .map(|package| package.id.to_ascii_lowercase()),
+                    );
+                }
 
                 for owner in owners {
-                    record(snapshot, &format!("nuget:owner:{owner}"), false);
+                    record_status(snapshot, &format!("nuget:owner:{owner}"), status);
                 }
 
                 return BTreeMap::new();
@@ -439,6 +500,7 @@ impl Collector {
             .collect_packages(
                 config,
                 &mut snapshot.warnings,
+                rejected,
                 &endpoint,
                 &mut snapshot.release_lines,
             )
@@ -463,7 +525,11 @@ impl Collector {
                     record(snapshot, &format!("nuget:owner:{owner}"), true);
                 }
 
-                Err(_) => record(snapshot, &format!("nuget:owner:{owner}"), false),
+                Err(error) => record_status(
+                    snapshot,
+                    &format!("nuget:owner:{owner}"),
+                    error.source_status(),
+                ),
             }
         }
 
@@ -474,6 +540,7 @@ impl Collector {
         &self,
         config: &Config,
         warnings: &mut Vec<String>,
+        rejected: &mut BTreeSet<String>,
         endpoint: &str,
         lines: &mut sourcefield_core::ReleaseLines,
     ) -> Vec<PackageSnapshot> {
@@ -507,43 +574,46 @@ impl Collector {
                 && sourcefield_core::release_repository(config, group)
                     .is_some_and(|repository| lines.contains_key(repository));
 
-            match send_read_request(request).await {
-                Ok(response) => match decode_search(response, history).await {
-                    Ok(result) => {
-                        if let Some(found) = result.data.into_iter().find(|value| {
-                            value.id.eq_ignore_ascii_case(&package.id)
-                                && !value.version.is_empty()
-                                && expected_owner.is_none_or(|owner| value.owners.contains(owner))
-                        }) {
-                            versions.observe(config, group, &found, lines);
-                            packages.push(PackageSnapshot {
-                                id: package.id.clone(),
-                                owner: expected_owner.map(str::to_owned),
-                                version: Some(found.version),
-                                total_downloads: found.total_downloads,
-                                updated_at: None,
-                                url: Some(package.url.clone()),
-                            });
-                        } else {
-                            warnings
-                                .push(CollectorWarning::NugetNoExactMatch(&package.id).to_string());
-                            packages.push(PackageSnapshot {
-                                id: package.id.clone(),
-                                url: Some(package.url.clone()),
-                                ..PackageSnapshot::default()
-                            });
-                        }
+            let response = match send_read_request(request).await {
+                Ok(response) => decode_search(response, history).await,
+                Err(error) => Err(error),
+            };
+
+            match response {
+                Ok(result) => {
+                    if let Some(found) = result.data.into_iter().find(|value| {
+                        value.id.eq_ignore_ascii_case(&package.id)
+                            && !value.version.is_empty()
+                            && expected_owner.is_none_or(|owner| value.owners.contains(owner))
+                    }) {
+                        versions.observe(config, group, &found, lines);
+                        packages.push(PackageSnapshot {
+                            id: package.id.clone(),
+                            owner: expected_owner.map(str::to_owned),
+                            version: Some(found.version),
+                            total_downloads: found.total_downloads,
+                            updated_at: None,
+                            url: Some(package.url.clone()),
+                        });
+                    } else {
+                        rejected.insert(package.id.to_ascii_lowercase());
+                        warnings.push(CollectorWarning::NugetNoExactMatch(&package.id).to_string());
+                        packages.push(PackageSnapshot {
+                            id: package.id.clone(),
+                            url: Some(package.url.clone()),
+                            ..PackageSnapshot::default()
+                        });
+                    }
+                }
+
+                Err(error) => {
+                    if error.source_status() == DataStatus::Partial {
+                        rejected.insert(package.id.to_ascii_lowercase());
                     }
 
-                    Err(_) => {
-                        warnings.push(
-                            CollectorWarning::NugetMetadataUnavailable(&package.id).to_string(),
-                        );
-                    }
-                },
-
-                Err(_) => warnings
-                    .push(CollectorWarning::NugetMetadataUnavailable(&package.id).to_string()),
+                    warnings
+                        .push(CollectorWarning::NugetMetadataUnavailable(&package.id).to_string());
+                }
             }
         }
 
@@ -576,7 +646,15 @@ impl Collector {
         let mut seen = BTreeSet::new();
         let mut skip = 0;
         let mut expected_total = None;
+        let mut pages = 0;
+
         loop {
+            // WHY: A page can contain fewer than 100 entries without exhausting the inventory.
+            if pages == 64 {
+                return Err(CollectorError::Response("NuGet page limit exceeded".into()));
+            }
+
+            pages += 1;
             let request = self.client.get(endpoint).query(&[
                 ("q", format!("owner:{owner}")),
                 ("prerelease", "true".into()),
@@ -627,7 +705,7 @@ impl Collector {
                     continue;
                 };
 
-                if package.version.is_empty() || package.total_downloads.is_none() {
+                if package.version.is_empty() {
                     return Err(CollectorError::Response(
                         "invalid NuGet package metadata".into(),
                     ));
@@ -659,21 +737,7 @@ impl Collector {
     async fn nuget_search_endpoint(&self) -> Result<String, CollectorError> {
         let response = send_read_request(self.client.get(&self.nuget_api)).await?;
         let index: Value = decode(response).await?;
-        let endpoint = index
-            .get("resources")
-            .and_then(Value::as_array)
-            .and_then(|resources| {
-                resources.iter().find(|resource| {
-                    resource
-                        .get("@type")
-                        .and_then(Value::as_str)
-                        .is_some_and(|kind| {
-                            kind == "SearchQueryService" || kind.starts_with("SearchQueryService/")
-                        })
-                })
-            })
-            .and_then(|resource| resource.get("@id"))
-            .and_then(Value::as_str)
+        let endpoint = providers::nuget::search_resource(&index)
             .ok_or_else(|| CollectorError::Response("NuGet search resource missing".into()))?;
 
         let parsed = reqwest::Url::parse(endpoint)
@@ -697,6 +761,12 @@ impl Collector {
 
             return Err(CollectorError::Response(
                 "NuGet resource requires HTTPS".into(),
+            ));
+        }
+
+        if !providers::nuget::approved_search(&parsed) {
+            return Err(CollectorError::Response(
+                "unapproved NuGet search origin".into(),
             ));
         }
 
@@ -939,6 +1009,7 @@ async fn send_with_policy(
         let attempt_request =
             request_with_remaining_budget(&request, deadline, tokio::time::Instant::now())?;
 
+        providers::charge_legacy_attempt()?;
         let result = attempt_request.send().await;
         let fallback_delay = policy.initial_delay.saturating_mul(1_u32 << attempt);
         let delay = match &result {
@@ -1253,15 +1324,24 @@ fn u32_at(value: Option<&Value>) -> u32 {
 
 /// Publish a stable source code instead of untrusted upstream diagnostics.
 fn record(snapshot: &mut Snapshot, source: &str, complete: bool) {
-    snapshot.sources.push(SourceStatus {
-        source: source.into(),
-        status: if complete {
+    record_status(
+        snapshot,
+        source,
+        if complete {
             DataStatus::Live
         } else {
             DataStatus::Missing
         },
+    );
+}
+
+fn record_status(snapshot: &mut Snapshot, source: &str, status: DataStatus) {
+    snapshot.sources.push(SourceStatus {
+        source: source.into(),
+        status,
     });
-    if !complete {
+
+    if status != DataStatus::Live {
         snapshot.mode = SnapshotMode::Partial;
         snapshot
             .warnings
@@ -1282,7 +1362,7 @@ mod tests {
     };
 
     /// Bound accept and subsequent socket I/O so a failed request cannot strand a join.
-    fn accept_fixture(listener: &TcpListener) -> Option<std::net::TcpStream> {
+    pub(crate) fn accept_fixture(listener: &TcpListener) -> Option<std::net::TcpStream> {
         listener.set_nonblocking(true).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
 
@@ -1592,10 +1672,23 @@ mod tests {
         assert_eq!(request_count, 1);
     }
 
+    #[tokio::test]
+    async fn service_index_cannot_extend_the_search_origin_allowlist() {
+        // Arrange
+        let resource = "https://azuresearch-usnc.nuget.org.example.invalid/query";
+
+        // Act
+        let (result, request_count) = resolve_fixture_resource(resource).await;
+
+        // Assert
+        assert!(result.is_err());
+        assert_eq!(request_count, 1);
+    }
+
     /// Normal HTTPS service resources remain valid without contacting the resource.
     #[tokio::test]
     async fn service_index_accepts_https_resource() {
-        let resource = "https://example.invalid/query";
+        let resource = "https://azuresearch-usnc.nuget.org/query";
 
         let (result, request_count) = resolve_fixture_resource(resource).await;
 
@@ -2135,7 +2228,13 @@ mod tests {
         let mut warnings = Vec::new();
 
         let packages = collector
-            .collect_packages(&config, &mut warnings, &endpoint, &mut BTreeMap::new())
+            .collect_packages(
+                &config,
+                &mut warnings,
+                &mut BTreeSet::new(),
+                &endpoint,
+                &mut BTreeMap::new(),
+            )
             .await;
 
         worker.join().unwrap();
@@ -2158,6 +2257,7 @@ mod tests {
             .collect_packages(
                 &full_config(),
                 &mut warnings,
+                &mut BTreeSet::new(),
                 &endpoint,
                 &mut BTreeMap::new(),
             )
@@ -2637,7 +2737,7 @@ mod tests {
     async fn scoped_nuget_discovery_failure_keeps_service_and_authored_package_causes() {
         let (endpoint, _, worker) = fixture(vec![
             (200, organization_account()),
-            (404, "SECRET registry failure".into()),
+            (429, "SECRET registry failure".into()),
         ]);
         let mut collector = Collector::new(None).unwrap();
         collector.github_api = endpoint.clone();

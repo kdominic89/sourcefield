@@ -1,0 +1,509 @@
+//! Public-shaped responses, always served by the bounded transport fixture.
+
+use super::{DistributionMember, Failure, Provider, Selection, Transport, Value, fetch};
+use Provider::*;
+use serde_json::json;
+
+const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+async fn run(
+    provider: Provider,
+    name: &str,
+    selector: &str,
+    target: Option<&str>,
+    bodies: Vec<String>,
+) -> (Result<Selection, Failure>, Vec<String>) {
+    let member = DistributionMember {
+        name: name.into(),
+        target: target.map(str::to_owned),
+        ..Default::default()
+    };
+    let responses = bodies
+        .into_iter()
+        .map(|body| {
+            if body.is_empty() {
+                (404, Default::default(), vec![])
+            } else {
+                (200, Default::default(), body.into_bytes())
+            }
+        })
+        .collect();
+    let ctx = Transport::fixture(provider, responses);
+    let result = fetch(&ctx, provider, &member, selector).await;
+
+    (result, ctx.requests())
+}
+
+fn cargo_index(name: &str, yank: bool) -> String {
+    [("2.0.0-rc.1", yank), ("1.1.0", true), ("1.0.0", yank)]
+        .map(|(version, yanked)| {
+            json!({
+                "name": name, "vers": version, "cksum": SHA, "yanked": yanked
+            })
+            .to_string()
+        })
+        .join("\n")
+}
+
+fn cargo_release(version: &str, digest: &str) -> String {
+    json!({"version":{"crate":"kit", "num": version, "checksum": digest, "yanked":false}})
+        .to_string()
+}
+
+#[tokio::test]
+async fn cargo_reads_sparse_path_and_excludes_yanked_stable() {
+    let docs = vec![cargo_index("kit", false), cargo_release("1.0.0", SHA)];
+
+    let (release, urls) = run(CratesIo, "kit", "latest", None, docs).await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "1.0.0");
+    assert_eq!(release.facts.digest, Some(format!("sha256:{SHA}")));
+    assert_eq!(urls[0], "https://index.crates.io/3/k/kit");
+}
+
+#[tokio::test]
+async fn cargo_prerelease_requires_opt_in() {
+    let docs = vec![cargo_index("kit", false), cargo_release("2.0.0-rc.1", SHA)];
+
+    let (release, _) = run(CratesIo, "kit", "prerelease", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "2.0.0-rc.1");
+}
+
+#[tokio::test]
+async fn cargo_uses_conclusive_failure_for_yanks_or_conflicting_evidence() {
+    for (docs, expected) in [
+        (vec![cargo_index("kit", true)], Failure::Withdrawn),
+        (vec![cargo_index("other", false)], Failure::Invalid),
+        (
+            vec![
+                cargo_index("kit", false),
+                cargo_release("1.0.0", &"f".repeat(64)),
+            ],
+            Failure::Invalid,
+        ),
+    ] {
+        let (release, _) = run(CratesIo, "kit", "latest", None, docs).await;
+
+        assert_eq!(release.unwrap_err(), expected);
+    }
+}
+
+fn python_index(project: &str, yanked: bool) -> String {
+    let file = |suffix: &str, yank: bool| {
+        json!({
+            "filename": format!("{project}-{suffix}"),"hashes":{"sha256":SHA},
+            "yanked": yank, "requires-python":">=3.10,!=3.12.*"
+        })
+    };
+    json!({"name":"example.kit","files":[
+        file("1.0.tar.gz", false), file("2.0rc1.tar.gz", false),
+        file("1.0.post1-py3-none-any.whl", yanked), file("1.0.post1.tar.gz", true),
+        file("1.0.post1-py3-none-any.whl", yanked)
+    ]})
+    .to_string()
+}
+
+#[tokio::test]
+async fn python_keeps_one_compatible_wheel_and_normalizes_project_aliases() {
+    let docs = vec![python_index("example_kit", false)];
+
+    let (release, urls) = run(PyPi, "Example_Kit", "latest", Some("3.11"), docs).await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "1.0.post1");
+    assert_eq!(
+        release.facts.artifacts,
+        ["example_kit-1.0.post1-py3-none-any.whl"]
+    );
+    assert_eq!(urls, ["https://pypi.org/simple/example-kit/"]);
+}
+
+#[tokio::test]
+async fn python_applies_yanks_before_pep440_ordering() {
+    let docs = vec![python_index("example_kit", true)];
+
+    let (release, _) = run(PyPi, "example-kit", "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "1.0");
+}
+
+#[tokio::test]
+async fn python_explicit_prerelease_accepts_rc() {
+    let docs = vec![python_index("example_kit", false)];
+
+    let (release, _) = run(PyPi, "example-kit", "prerelease", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "2.0rc1");
+}
+
+#[tokio::test]
+async fn python_rejects_foreign_or_incompatible_distribution_files() {
+    for (name, target, failure) in [
+        ("other", "3.11", Failure::Invalid),
+        ("example_kit", "3.12", Failure::Missing),
+    ] {
+        let docs = vec![python_index(name, false)];
+
+        let (release, _) = run(PyPi, "example-kit", "latest", Some(target), docs).await;
+
+        assert_eq!(release.unwrap_err(), failure);
+    }
+}
+
+const MODULE: &str = "example.com/Kit/v2";
+
+#[tokio::test]
+async fn go_applies_head_retractions_before_selecting_and_checks_the_winner() {
+    let docs = vec![
+        "v2.0.0\nv2.1.0\nv2.2.0".into(),
+        format!("module {MODULE}\nretract (\n [v2.1.0, v2.2.0] // bad\n)"),
+        format!("module {MODULE}"),
+        json!({"Version":"v2.0.0"}).to_string(),
+    ];
+
+    let (release, urls) = run(GoModules, MODULE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v2.0.0");
+    assert_eq!(
+        urls[0],
+        "https://proxy.golang.org/example.com/!kit/v2/@v/list"
+    );
+    assert!(urls[1].ends_with("/v2.2.0.mod"));
+    assert!(urls[2].ends_with("/v2.0.0.mod"));
+}
+
+#[tokio::test]
+async fn go_keeps_a_pinned_pseudo_version_on_the_base_module() {
+    let pin = "v0.0.0-20240101010203-0123456789ab";
+    let module = "module example.com/Kit";
+    let docs = vec![
+        "v1.0.0".into(),
+        module.into(),
+        module.into(),
+        json!({"Version":pin}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, "example.com/Kit", pin, None, docs).await;
+
+    assert_eq!(release.unwrap().version, pin);
+}
+
+#[tokio::test]
+async fn go_rejects_wrong_module_major_and_info_version() {
+    for docs in [
+        vec!["v1.0.0".into()],
+        vec!["v2.0.0".into(), "module example.com/kit/v2".into()],
+        vec![
+            "v2.0.0".into(),
+            format!("module {MODULE}"),
+            json!({"Version":"v2.1.0"}).to_string(),
+        ],
+    ] {
+        let (release, _) = run(GoModules, MODULE, "latest", None, docs).await;
+
+        assert_eq!(release.unwrap_err(), Failure::Invalid);
+    }
+}
+
+fn composer(delta: Value) -> String {
+    json!({"minified":"composer/2.0","packages":{"kit/log":[
+        {"name":"kit/log","version":"dev-main","version_normalized":"dev-main"},
+        {"version":"v2.0.0-beta","version_normalized":"2.0.0.0-beta","abandoned":"kit/next"},
+        delta,
+        {"version":"v1.2","version_normalized":"1.2.0.0","abandoned":"__unset"}
+    ]}})
+    .to_string()
+}
+
+#[tokio::test]
+async fn composer_expands_deltas_before_ranking_stable_tags() {
+    let docs = vec![composer(
+        json!({"version":"v1.10","version_normalized":"1.10.0.0"}),
+    )];
+
+    let (release, _) = run(Packagist, "kit/log", "latest", None, docs).await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "v1.10");
+    assert!(release.facts.deprecated);
+}
+
+#[tokio::test]
+async fn composer_rejects_conflicting_or_removed_identity_and_malformed_deltas() {
+    for delta in [
+        json!({"name":"bad/log"}),
+        json!({"name":"__unset"}),
+        json!({"version_normalized":"__unset"}),
+        json!({"unknown":"__unset"}),
+    ] {
+        let docs = vec![composer(delta)];
+
+        let (release, _) = run(Packagist, "kit/log", "latest", None, docs).await;
+
+        assert_eq!(release.unwrap_err(), Failure::Invalid);
+    }
+}
+
+fn hex_index(repo: &str) -> String {
+    let entries = ["2.0.0-alpha", "1.2.0", "1.1.0"].map(|v| json!({
+        "version": v, "url": format!("https://hex.pm/api/packages/kit/releases/{v}"), "checksum":SHA
+    }));
+    json!({"name":"kit","url":"https://hex.pm/api/packages/kit","repository":repo,
+        "retirements":{"1.2.0":{"reason":"invalid"}},"releases":entries})
+    .to_string()
+}
+
+fn hex_release(digest: &str) -> String {
+    json!({"version":"1.1.0","url":"https://hex.pm/api/packages/kit/releases/1.1.0",
+        "package_url":"https://hex.pm/api/packages/kit","retirement":null,"checksum":digest})
+    .to_string()
+}
+
+#[tokio::test]
+async fn hex_excludes_retired_versions_and_keeps_retirement_fact() {
+    let docs = vec![hex_index("hexpm"), hex_release(SHA)];
+
+    let (release, _) = run(Hex, "kit", "latest", None, docs).await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "1.1.0");
+    assert_eq!(release.facts.evidence, ["has-retired-releases"]);
+    assert_eq!(release.facts.digest, Some(format!("sha256:{SHA}")));
+}
+
+#[tokio::test]
+async fn hex_rejects_repository_checksum_or_release_mismatch() {
+    for (docs, failure) in [
+        (vec![hex_index("other")], Failure::Invalid),
+        (
+            vec![hex_index("hexpm"), hex_release(&"e".repeat(64))],
+            Failure::Invalid,
+        ),
+        (vec![hex_index("hexpm"), String::new()], Failure::Missing),
+    ] {
+        let (release, _) = run(Hex, "kit", "latest", None, docs).await;
+
+        assert_eq!(release.unwrap_err(), failure);
+    }
+}
+
+fn opam_docs(directory: &str, hash: &str) -> Vec<String> {
+    let entries = ["kit.1.0", "kit.1.0~beta"].map(|v| {
+        json!({
+            "name":v, "path":format!("packages/{directory}/{v}"), "type":"dir"
+        })
+    });
+    vec![
+        json!({"sha":COMMIT}).to_string(),
+        json!(entries).to_string(),
+        format!(
+            "opam-version: \"2.0\"\nurl {{ src: \"https://x.test\" checksum: [\"sha256={hash}\"] }}"
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn opam_uses_a_single_revision_for_directory_and_selected_metadata() {
+    let docs = opam_docs("kit", SHA);
+
+    let (release, urls) = run(Opam, "kit", "latest", None, docs).await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "1.0");
+    assert_eq!(release.facts.revision.as_deref(), Some(COMMIT));
+    assert_eq!(release.facts.digest, Some(format!("sha256:{SHA}")));
+    assert!(urls[1].ends_with(&format!("?ref={COMMIT}")));
+    assert!(urls[2].ends_with(&format!("{COMMIT}/packages/kit/kit.1.0/opam")));
+}
+
+#[tokio::test]
+async fn opam_rejects_directory_or_checksum_conflicts() {
+    for docs in [opam_docs("other", SHA), opam_docs("kit", "1234")] {
+        let (release, _) = run(Opam, "kit", "latest", None, docs).await;
+
+        assert_eq!(release.unwrap_err(), Failure::Invalid);
+    }
+}
+
+fn rocks() -> String {
+    json!({"repository":{"kit":{
+        "dev-1":[{"arch":"rockspec"}],
+        "1.0-2":[{"arch":"rockspec"}],
+        "1.0-10":[{"arch":"src"},{"arch":"rockspec"}]
+    }}})
+    .to_string()
+}
+
+#[tokio::test]
+async fn rocks_use_the_publishers_target_manifest_and_numeric_revision() {
+    let docs = vec![rocks()];
+
+    let (release, urls) = run(LuaRocks, "lab/kit", "latest", Some("5.4"), docs).await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "1.0");
+    assert_eq!(release.facts.revision.as_deref(), Some("10"));
+    assert_eq!(release.facts.artifacts, ["rockspec", "src"]);
+    assert_eq!(
+        urls,
+        ["https://luarocks.org/manifests/lab/manifest-5.4.json"]
+    );
+}
+
+#[tokio::test]
+async fn rocks_reject_wrong_root_target_or_executable_manifest() {
+    for (name, body, failure) in [
+        ("other/lab/kit", rocks(), Failure::Invalid),
+        (
+            "lab/kit",
+            json!({"repository":{}}).to_string(),
+            Failure::Missing,
+        ),
+        (
+            "lab/kit",
+            json!({"repository":{"kit":1}}).to_string(),
+            Failure::Invalid,
+        ),
+        (
+            "lab/kit",
+            "return { repository = {} }".into(),
+            Failure::Invalid,
+        ),
+    ] {
+        let (release, _) = run(LuaRocks, name, "latest", Some("5.1"), vec![body]).await;
+
+        assert_eq!(release.unwrap_err(), failure);
+    }
+}
+
+fn maven(group: &str, release: &str) -> String {
+    format!(
+        r#"<metadata><groupId>{group}</groupId><artifactId>kit</artifactId>
+        <versioning><latest>2.0</latest><release>{release}</release>
+        <versions><version>1.0</version><version>2.0</version></versions>
+        </versioning></metadata>"#
+    )
+}
+
+#[tokio::test]
+async fn maven_release_wins_over_latest_with_exact_classifier() {
+    let docs = vec![maven("org.example", "1.0"), COMMIT.into()];
+
+    let (release, urls) = run(
+        MavenCentral,
+        "org.example:kit",
+        "latest",
+        Some("jar:sources"),
+        docs,
+    )
+    .await;
+
+    let release = release.unwrap();
+    assert_eq!(release.version, "1.0");
+    assert_eq!(release.facts.artifacts, ["kit-1.0-sources.jar"]);
+    assert!(urls[1].ends_with("/org/example/kit/1.0/kit-1.0-sources.jar.sha1"));
+}
+
+#[tokio::test]
+async fn maven_rejects_foreign_group_unlisted_release_or_absent_variant() {
+    for (name, docs, failure) in [
+        (
+            "org.example:kit",
+            vec![maven("org.other", "1.0")],
+            Failure::Invalid,
+        ),
+        (
+            "org.example:kit",
+            vec![maven("org.example", "3.0")],
+            Failure::Invalid,
+        ),
+        (
+            "org.example:kit",
+            vec![maven("org.example", "1.0"), String::new()],
+            Failure::Missing,
+        ),
+        ("org.example:kit:bad", vec![], Failure::Invalid),
+    ] {
+        let (release, _) = run(MavenCentral, name, "latest", Some("jar:test"), docs).await;
+
+        assert_eq!(release.unwrap_err(), failure);
+    }
+}
+
+#[tokio::test]
+async fn opam_rejects_conflicting_hashes_and_mismatched_stanza_delimiters() {
+    for checks in [
+        format!(
+            "url {{ checksum: [\"sha256={SHA}\" \"sha256={}\"] }}",
+            "b".repeat(64)
+        ),
+        format!("url {{ checksum: \"sha256={SHA}\" ]"),
+    ] {
+        let mut docs = opam_docs("kit", SHA);
+        docs[2] = format!("opam-version: \"2.0\"\n{checks}");
+
+        let (release, _) = run(Opam, "kit", "latest", None, docs).await;
+
+        assert_eq!(release.unwrap_err(), Failure::Invalid);
+    }
+}
+
+#[tokio::test]
+async fn python_rejects_a_distribution_file_missing_from_advertised_versions() {
+    let mut index: Value = serde_json::from_str(&python_index("example_kit", false)).unwrap();
+    index["versions"] = json!(["1.0", "2.0rc1"]);
+
+    let (release, _) = run(PyPi, "example-kit", "latest", None, vec![index.to_string()]).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn maven_rejects_duplicate_coordinates_and_entity_declarations() {
+    let metadata = maven("org.example", "1.0");
+    let inputs = [
+        metadata.replace("<groupId>", "<groupId>org.other</groupId><groupId>"),
+        format!("<!DOCTYPE metadata>{metadata}"),
+    ];
+
+    for document in inputs {
+        let (release, _) = run(
+            MavenCentral,
+            "org.example:kit",
+            "latest",
+            None,
+            vec![document],
+        )
+        .await;
+
+        assert_eq!(release.unwrap_err(), Failure::Invalid);
+    }
+}
+
+#[tokio::test]
+async fn maven_accepts_comments_and_reordered_siblings_in_artifact_metadata() {
+    let xml = r#"<?xml version="1.0"?>
+    <metadata modelVersion="1.1.0">
+      <artifactId>kit</artifactId>
+      <!-- Coordinates are fields, not positions. -->
+      <groupId>org.example</groupId>
+      <versioning>
+        <versions><version>1.0</version></versions>
+        <release>1.0</release>
+      </versioning>
+    </metadata>"#;
+
+    let (release, _) = run(
+        MavenCentral,
+        "org.example:kit",
+        "latest",
+        None,
+        vec![xml.into()],
+    )
+    .await;
+
+    assert_eq!(release.unwrap().version, "1.0");
+}

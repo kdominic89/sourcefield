@@ -45,6 +45,12 @@ jobs:
         run: |
           cargo build --locked -p sourcefield-cli
           python3 scripts/verify_publication.py --binary target/debug/sourcefield
+          python3 -B tests/integration/provider_artifacts.py --binary target/debug/sourcefield \
+            --runtime runtime --output "$RUNNER_TEMP/provider-fixture"
+          node scripts/verify-browser.mjs --site "$RUNNER_TEMP/provider-fixture/docs" \
+            --output "$RUNNER_TEMP/provider-evidence" \
+            --playwright-module "$RUNNER_TEMP/browser-tools/node_modules/playwright/index.mjs" \
+            --browser "$SOURCEFIELD_BROWSER"
           python3 scripts/release_browser_fixtures.py --binary target/debug/sourcefield \
             --output "$RUNNER_TEMP/browser-fixtures" \
             --playwright-module "$RUNNER_TEMP/browser-tools/node_modules/playwright/index.mjs" \
@@ -54,7 +60,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sourcefield-browser-verification
-          path: ${{ runner.temp }}/browser-fixtures/evidence
+          path: |
+            ${{ runner.temp }}/browser-fixtures/evidence
+            ${{ runner.temp }}/provider-evidence
           if-no-files-found: warn
           retention-days: 14
 

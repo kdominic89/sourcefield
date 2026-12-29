@@ -429,7 +429,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
             executable = executable_file(root, "chrome with spaces")
             environment = self.workflow_environment(root, executable)
             environment["SOURCEFIELD_BROWSER"] = str(executable)
-            for name in ("cargo", "python3"):
+            for name in ("cargo", "python3", "node"):
                 command = root / "tools" / name
                 command.write_text(
                     f"#!{sys.executable}\n"
@@ -446,6 +446,22 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
             expected = [
                 {"tool": "cargo", "args": ["build", "--locked", "-p", "sourcefield-cli"]},
                 {"tool": "python3", "args": ["scripts/verify_publication.py", "--binary", "target/debug/sourcefield"]},
+                {
+                    "tool": "python3",
+                    "args": [
+                        "-B", "tests/integration/provider_artifacts.py", "--binary", "target/debug/sourcefield",
+                        "--runtime", "runtime", "--output", str(root / "provider-fixture"),
+                    ],
+                },
+                {
+                    "tool": "node",
+                    "args": [
+                        "scripts/verify-browser.mjs", "--site", str(root / "provider-fixture/docs"),
+                        "--output", str(root / "provider-evidence"),
+                        "--playwright-module", str(root / "browser-tools/node_modules/playwright/index.mjs"),
+                        "--browser", str(executable),
+                    ],
+                },
                 {
                     "tool": "python3",
                     "args": [

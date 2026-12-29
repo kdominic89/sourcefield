@@ -400,3 +400,19 @@ the npm integrity values. The workflow and caller template pins matched the rele
 
 The opt-in policy file, supported literal build-property subset and display limits are
 [Sourcefield conventions](docs/families.md#release-lines).
+
+## Distribution provider contracts
+
+The [provider table](docs/providers.md) links each lookup and selector to its upstream
+contract. The [evidence guide](docs/evidence.md) identifies issuer, subject, workflow and
+observation requirements. For the 0.3.0 implementation, the reviewed parser dependencies are
+[semver](https://crates.io/crates/semver/1.0.28),
+[pep440_rs](https://crates.io/crates/pep440_rs/0.7.3) and
+[quick-xml](https://crates.io/crates/quick-xml/0.43.0). Cargo.lock records the resolved graph.
+
+The [optional verifier lock](tools/publication-proof/package-lock.json) is part of native
+generator identity. Review the [Sigstore JS advisories](https://github.com/sigstore/sigstore-js/security/advisories),
+[npm provenance checks](https://docs.npmjs.com/viewing-package-provenance/) and
+[GitHub CLI attestation options](https://cli.github.com/manual/gh_attestation_verify)
+before updating it. A registry response or package signature alone cannot establish
+the authorized repository, workflow and build commit.

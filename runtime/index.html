@@ -19,6 +19,9 @@
   <link rel="stylesheet" href="./app.css">
 </head>
 <body>
+  <noscript>
+    <a href="./sourcefield.static.svg">Open the static profile and publication links</a>
+  </noscript>
   <main class="shell" aria-label="Interactive SOURCEFIELD profile">
     <header class="topbar" inert>
       <a class="identity" href="#" rel="noreferrer">
@@ -81,7 +84,9 @@
         <p id="detail-summary"></p>
         <div class="detail-tags" id="detail-tags"></div>
         <ul id="detail-list"></ul>
-        <a id="detail-link" class="detail-link" href="#" rel="noreferrer">Open public source <span>&#8599;</span></a>
+        <a id="detail-link" class="detail-link" rel="noreferrer">
+          <span id="detail-link-label">Open public source</span> <span aria-hidden="true">&#8599;</span>
+        </a>
       </aside>
     </section>
 
@@ -93,6 +98,7 @@
         <ul id="node-list"></ul>
         <div id="profile-context"></div>
       </details>
+      <div id="publication-sections"></div>
     </section>
 
     <footer class="footer mono">
@@ -101,7 +107,6 @@
     </footer>
   </main>
 
-  <noscript>This interactive topology requires JavaScript. The profile README contains a fully static SVG fallback.</noscript>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

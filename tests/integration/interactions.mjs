@@ -92,17 +92,23 @@ export async function runInteractionChecks({ browser, base, output, results = []
         await checkKeyboardDetails(page, true);
         await checkKeyboardDismissal(page);
 
-        const packageLinks = await page.locator('#profile-view a[href*="nuget.org"]')
-            .evaluateAll(elements => elements.map(element => element.getAttribute('href')));
-        const firstPackage = page.locator('#profile-view a[href*="nuget.org"]').first();
-
         const packageState = await (await context.request.get(new URL('profile-state.json', base).href)).json();
-        const expectedPackages = packageState.nodes.filter(node => node.kind === 'package' && node.show_in_readme);
-        assert.ok(expectedPackages.length > 0);
-        assert.deepEqual([...packageLinks].sort(), expectedPackageLinks(packageState).sort());
-        await firstPackage.focus();
+        const expected = expectedPackageLinks(packageState);
+        const memberLinks = (packageState.sections ?? []).flatMap(section => section.rows.map(row => row.url));
+        const origins = [...new Set(expected.map(url => new URL(url).origin))];
+        const publications = page.locator('#profile-view a[href]');
+        const packageLinks = await publications.evaluateAll((links, origins) => links.filter(link =>
+            link.closest('[data-module="distribution"]') || origins.includes(new URL(link.getAttribute('href')).origin))
+            .map(link => link.getAttribute('href')), origins);
 
-        assert.equal(await firstPackage.evaluate(element => document.activeElement === element), true);
+        assert.deepEqual([...packageLinks].sort(), [...expected, ...memberLinks.filter(Boolean)].sort());
+
+        if (packageLinks.length) {
+            const first = page.locator(`#profile-view a[href="${packageLinks[0]}"]`).first();
+            await first.focus();
+            assert.equal(await first.evaluate(element => document.activeElement === element), true);
+        }
+
         results.push({
             check: 'keyboard details and focus return with closed/open navigation, package links',
             packageLinks,
@@ -268,7 +274,9 @@ export async function runInteractionChecks({ browser, base, output, results = []
         const filename = `${hash.toLowerCase()}.json`;
         const generatedAt = '2026-09-01T00:00:00Z';
         await history.route('**/history/index.json', route => route.fulfill({
-            json: { schema_version:3, states: [{ hash, generated_at: generatedAt, file: filename }] },
+            json: { schema_version: 4, states: [
+                { hash, generated_at: generatedAt, file: filename, state_schema: archived.schema_version },
+            ] },
         }));
         await history.route(`**/history/${filename}`, route => route.fulfill({
             json: { ...archived, semantic_hash: hash, generated_at: generatedAt },

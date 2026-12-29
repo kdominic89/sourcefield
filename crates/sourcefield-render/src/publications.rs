@@ -13,6 +13,12 @@ use super::{Palette, PreparedPresentation, icons, open_link, path, xml};
 mod compact;
 mod detailed;
 mod releases;
+mod sections;
+
+pub(super) use sections::{Section, render_sections, sections};
+
+#[cfg(test)]
+mod section_tests;
 
 #[cfg(test)]
 mod tests;
@@ -348,6 +354,7 @@ enum LabelKind {
     Mono,
     Summary,
     Badge { right: f32 },
+    SectionTitle,
     ReleaseTitle,
     ReleaseCount,
     ReleaseVersion,
@@ -386,7 +393,7 @@ impl LabelKind {
             Self::Badge { right } => {
                 let _ = write!(output, r#" data-badge-end="{right}""#);
             }
-            Self::Mono | Self::Title => {}
+            Self::Mono | Self::Title | Self::SectionTitle => {}
         }
     }
 }
@@ -468,7 +475,9 @@ impl<'a> Label<'a> {
         // A fallback allowance is a layout budget. Using it as textLength would
         // stretch a shorter line to fill the spare space.
         let required = match self.kind {
-            LabelKind::ReleaseTitle => advance * RELEASE_TITLE_FONT_FACTOR,
+            LabelKind::ReleaseTitle | LabelKind::SectionTitle => {
+                advance * RELEASE_TITLE_FONT_FACTOR
+            }
             LabelKind::Summary | LabelKind::Badge { .. } | LabelKind::ReleaseFramework => {
                 advance * PUBLICATION_FONT_FACTOR
             }

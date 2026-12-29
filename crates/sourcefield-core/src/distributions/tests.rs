@@ -1,0 +1,272 @@
+//! Round-trip checks across configuration, captured evidence and the public projection.
+
+use super::*;
+use crate::{Config, Snapshot, build_state, validate_config, validate_state};
+
+const DATE: &str = "2026-10-01T00:00:00Z";
+
+fn fixture() -> (Config, Snapshot) {
+    let source = include_str!("../../../../config/profile.toml").replacen(
+        "schema_version = 1",
+        "schema_version = 2",
+        1,
+    );
+    let config: Config = toml::from_str(&format!(
+        r#"{source}
+
+[[distributions]]
+id = "test-js"
+domain = "personal"
+family = "ui"
+label = "UI"
+provider = "npm"
+members = [{{ name = "@sample/button", selectors = ["latest", "next"] }}]
+"#
+    ))
+    .unwrap();
+
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../config/offline-snapshot.json")).unwrap();
+    snapshot.schema_version = 2;
+    snapshot.fetched_at = DATE.into();
+    snapshot.observations = vec![
+        observation(&config.distributions[0], "latest"),
+        observation(&config.distributions[0], "next"),
+    ];
+
+    (config, snapshot)
+}
+
+fn observation(binding: &Distribution, selector: &str) -> Observation {
+    Observation {
+        distribution: binding.id.clone(),
+        name: binding.members[0].name.clone(),
+        selector: selector.into(),
+        version: "1.0.0".into(),
+        status: "live".into(),
+        observed_at: DATE.into(),
+        revalidated_at: None,
+        fallback_until: None,
+        authority: distribution_authority(binding),
+        facts: ReleaseFacts::default(),
+        verified: false,
+    }
+}
+
+#[test]
+fn same_member_across_channels_counts_once() {
+    // Arrange
+    let (config, snapshot) = fixture();
+    let legacy = config
+        .publications
+        .iter()
+        .map(|p| p.packages.len())
+        .sum::<usize>();
+
+    // Act
+    let state = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_eq!(state.schema, 4);
+    assert_eq!(state.stats.package_count as usize, legacy + 1);
+    assert_eq!(state.sections[0].rows.len(), 2);
+    assert_eq!(state.stats.package_downloads, None);
+    assert!(validate_state(&state).is_ok());
+}
+
+#[test]
+fn order_and_clock_do_not_change_release_identity() {
+    // Arrange
+    let (config, mut snapshot) = fixture();
+    let baseline = build_state(&config, &snapshot, DATE).unwrap();
+    snapshot.observations.reverse();
+    snapshot.observations[0].observed_at = "2026-09-30T00:00:00Z".into();
+
+    // Act
+    let next = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_eq!(baseline.semantic_hash, next.semantic_hash);
+    assert_eq!(baseline.sections, next.sections);
+}
+
+#[test]
+fn changed_content_behind_a_tag_changes_history_identity() {
+    // Arrange
+    let (config, mut snapshot) = fixture();
+    let baseline = build_state(&config, &snapshot, DATE).unwrap();
+    snapshot.observations[0].facts.digest = Some("sha256:0123".into());
+
+    // Act
+    let next = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_ne!(baseline.semantic_hash, next.semantic_hash);
+}
+
+#[test]
+fn changed_policy_never_inherits_a_live_release() {
+    // Arrange
+    let (mut config, snapshot) = fixture();
+    config.distributions[0].members[0].selectors = vec!["next".into()];
+
+    // Act
+    let state = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_eq!(state.sections[0].count, 0);
+    assert_eq!(state.sections[0].rows[0].status, "missing");
+}
+
+#[test]
+fn aliases_collide_only_within_the_same_provider() {
+    // Arrange
+    let (mut config, _) = fixture();
+    let d = &mut config.distributions[0];
+    d.provider = Provider::PyPi;
+    d.members = ["Example.Tools", "example_tools"]
+        .map(|s| DistributionMember {
+            name: s.into(),
+            ..Default::default()
+        })
+        .to_vec();
+
+    // Act
+    let result = validate_config(&config);
+
+    // Assert
+    assert!(result.unwrap_err().to_string().contains("duplicate"));
+}
+
+#[test]
+fn verified_flag_alone_never_proves_ownership() {
+    // Arrange
+    let (config, mut snapshot) = fixture();
+    snapshot.observations[0].verified = true;
+
+    // Act
+    let result = build_state(&config, &snapshot, DATE);
+
+    // Assert
+    assert!(result.unwrap_err().to_string().contains("observation"));
+}
+
+#[test]
+fn closed_chain_reaches_the_only_active_identity() {
+    // Arrange
+    let (mut config, _) = fixture();
+    config.distributions[0].transitions = serde_json::from_str(
+        r#"[
+        {"kind":"rename","from":["a"],"to":["b"]},
+        {"kind":"split","from":["b"],"to":["c","d"]},
+        {"kind":"merge","from":["c","d"],"to":["@sample/button"]}
+    ]"#,
+    )
+    .unwrap();
+
+    // Act
+    let result = validate_config(&config);
+
+    // Assert
+    assert!(result.is_ok());
+}
+
+#[test]
+fn disconnected_cycles_and_unknown_successors_fail() {
+    // Arrange
+    let (mut config, _) = fixture();
+    let candidates = [
+        r#"[{"kind":"rename","from":["a"],"to":["a"]}]"#,
+        r#"[{"kind":"rename","from":["a"],"to":["b"]},{"kind":"rename","from":["b"],"to":["a"]}]"#,
+        r#"[{"kind":"rename","from":["a"],"to":["b"]}]"#,
+    ];
+
+    // Act
+    let errors = candidates.map(|s| {
+        config.distributions[0].transitions = serde_json::from_str(s).unwrap();
+
+        validate_config(&config).unwrap_err().to_string()
+    });
+
+    // Assert
+    assert!(errors.iter().all(|s| s.contains("successor")));
+}
+
+#[test]
+fn fallback_expires_at_exactly_thirty_six_hours() {
+    // Arrange
+    let (_, mut snapshot) = fixture();
+    let item = &mut snapshot.observations[0];
+    item.status = "fallback".into();
+    let times = [
+        "2026-10-02T11:59:59Z",
+        "2026-10-02T12:00:00Z",
+        "2026-10-02T12:00:01Z",
+    ];
+
+    // Act
+    let eligibility = times.map(|at| evidence::chronology(item, at));
+
+    // Assert
+    assert_eq!(eligibility, [true, false, false]);
+}
+
+#[test]
+fn registry_references_cannot_override_the_bound_version_or_create_cycles() {
+    // Arrange
+    let (mut config, mut snapshot) = fixture();
+    let mut registry = config.distributions[0].clone();
+    registry.provider = Provider::McpRegistry;
+    registry.id = "directory".into();
+    registry.members[0].name = "io.example/tool".into();
+    registry.members[0].selectors.clear();
+    let mut entry = observation(&registry, "latest");
+    entry.facts.evidence = vec!["status:active".into(), String::new()];
+    config.distributions.push(registry);
+    snapshot.observations.push(entry);
+    let references = [
+        "npm|@sample/button|1.0.0|",
+        "npm|@sample/button|2.0.0|",
+        "npm|absent|2.0.0|",
+        "mcp-registry|io.example/tool|1.0.0|",
+    ];
+
+    // Act
+    let outcomes = references.map(|reference| {
+        snapshot.observations[2].facts.evidence[1] = format!("ref|{reference}");
+
+        evidence::references(&config, &snapshot)
+    });
+
+    // Assert
+    assert_eq!(outcomes, [true, false, true, false]);
+}
+
+#[test]
+fn documentation_binds_the_two_sections_to_one_organization_project() {
+    // Arrange
+    let example = include_str!("../../../../docs/families.md")
+        .split_once("```toml\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let base = include_str!("../../../../examples/organization.toml").replacen(
+        "schema_version = 1",
+        "schema_version = 2",
+        1,
+    );
+
+    // Act
+    let manifest = crate::parse_organization(&format!("{base}\n{example}")).unwrap();
+
+    // Assert
+    assert_eq!(manifest.distributions.len(), 2);
+    assert!(
+        manifest
+            .distributions
+            .iter()
+            .all(|d| d.project.as_deref() == Some("database"))
+    );
+}

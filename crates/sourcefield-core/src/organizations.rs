@@ -25,6 +25,9 @@ pub type LayoutAssignments = BTreeMap<String, [f32; 2]>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizationManifest {
+    /// Organization-owned source bindings with local project references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distributions: Vec<crate::Distribution>,
     /// Optional complete orbital motif, including its own rings and satellites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -169,7 +172,9 @@ pub struct OrganizationPackage {
 pub fn parse_organization(text: &str) -> Result<OrganizationManifest, crate::ConfigError> {
     let manifest: OrganizationManifest = toml::from_str(text)?;
 
-    if manifest.schema_version != CONFIG_SCHEMA_VERSION {
+    if !matches!(manifest.schema_version, 1 | 2)
+        || (manifest.schema_version == 1 && !manifest.distributions.is_empty())
+    {
         return Err(crate::ConfigError::Validation(
             ValidationError::UnsupportedVersion,
         ));
@@ -263,11 +268,37 @@ pub fn compose_organizations(
         .fold(0.0_f32, f32::max);
 
     for organization in organizations {
-        if organization.schema_version != CONFIG_SCHEMA_VERSION {
+        if !matches!(organization.schema_version, 1 | 2)
+            || (organization.schema_version == 1 && !organization.distributions.is_empty())
+        {
             return Err(ValidationError::UnsupportedVersion);
         }
 
         validate_local_id(&organization.id)?;
+
+        for binding in &organization.distributions {
+            validate_local_id(&binding.id)?;
+            validate_local_id(&binding.family)?;
+
+            if !binding.domain.is_empty() && binding.domain != organization.id {
+                return Err(ValidationError::InvalidValue(
+                    "foreign distribution domain".into(),
+                ));
+            }
+
+            let mut selected = binding.clone();
+            selected.domain.clone_from(&organization.id);
+            selected.id = scoped(&organization.id, &binding.id);
+            selected.family = scoped(&organization.id, &binding.family);
+
+            if let Some(project) = &binding.project {
+                validate_local_id(project)?;
+                selected.project = Some(scoped(&organization.id, project));
+            }
+
+            config.version = 2;
+            config.distributions.push(selected);
+        }
 
         if let Some(maintainer) = &organization.maintainer {
             crate::validate::validate_maintainer(maintainer)?;

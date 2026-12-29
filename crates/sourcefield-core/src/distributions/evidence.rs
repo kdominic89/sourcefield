@@ -1,0 +1,265 @@
+//! Recheck retained attribution without contacting an issuer during historical replay.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+use super::{Distribution, Observation, Provider, identity::version_token};
+
+fn hexadecimal(text: &str, width: usize) -> bool {
+    text.len() == width
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// A second matching field makes a proof ambiguous even if the first value looks correct.
+fn single<'a>(item: &'a Observation, prefix: &str) -> Option<&'a str> {
+    let mut values = item
+        .facts
+        .evidence
+        .iter()
+        .filter_map(|s| s.strip_prefix(prefix));
+    let value = values.next()?;
+
+    values.next().is_none().then_some(value)
+}
+
+/// Require the exact tag set. A duplicate or contradictory field cannot authorize reuse.
+fn tags(item: &Observation, prefix: &str, expected: Option<&str>) -> bool {
+    item.facts
+        .evidence
+        .iter()
+        .filter_map(|s| s.strip_prefix(prefix))
+        .eq(expected)
+}
+
+fn revision(item: &Observation, key: &str) -> bool {
+    single(item, key).is_some_and(|s| hexadecimal(s, 40))
+}
+
+/// The captured refresh, never today's wall clock, is the reference for historical fallback.
+pub(super) fn chronology(item: &Observation, fetched_at: &str) -> bool {
+    let parse = |s: &str| OffsetDateTime::parse(s, &Rfc3339).ok();
+    let Some(mut time) = parse(&item.observed_at) else {
+        return false;
+    };
+
+    if let Some(checked) = item.revalidated_at.as_deref() {
+        let Some(checked) = parse(checked).filter(|at| *at >= time) else {
+            return false;
+        };
+
+        time = checked;
+    }
+
+    let until = item.fallback_until.as_deref().map(parse);
+    if until == Some(None) {
+        return false;
+    }
+
+    item.status != "fallback"
+        || parse(fetched_at).is_some_and(|at| {
+            at >= time
+                && at - time < Duration::hours(36)
+                && until.flatten().is_none_or(|limit| at < limit)
+        })
+}
+
+/// Both checks refer to the same SHA-512 artifact and authorized public workflow.
+pub(super) fn npm(item: &Observation, d: &Distribution) -> bool {
+    let Some(source) = &d.manifest else {
+        return false;
+    };
+
+    item.verified
+        && d.provider == Provider::Npm
+        && tags(item, "npm-sigstore:", Some("v1"))
+        && single(item, "repository:").is_some_and(|s| s == source.repository_id.to_string())
+        && single(item, "manifest:").is_some_and(|s| hexadecimal(s, 64))
+        && single(item, "proof:").is_some_and(version_token)
+        && revision(item, "source:")
+        && revision(item, "build:")
+        && tags(
+            item,
+            "carried:",
+            (single(item, "build:") != single(item, "source:")).then_some("v1"),
+        )
+        && item
+            .facts
+            .revision
+            .as_deref()
+            .is_some_and(|s| hexadecimal(s, 40))
+        && item
+            .facts
+            .digest
+            .as_deref()
+            .and_then(|d| d.strip_prefix("sha512-"))
+            .and_then(|d| d.strip_suffix("=="))
+            .is_some_and(|s| {
+                s.len() == 86
+                    && s.ends_with(['A', 'Q', 'g', 'w'])
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'+'))
+            })
+}
+
+/// Catalog attestation confirms the check only, never authorship of the package.
+pub(super) fn report(item: &Observation, d: &Distribution) -> bool {
+    let Some(source) = d
+        .members
+        .iter()
+        .find(|m| m.name == item.name)
+        .and_then(|m| m.report.as_ref())
+    else {
+        return false;
+    };
+
+    let facts = &item.facts;
+    let missing = item.status == "missing";
+    if item.verified
+        || facts.deprecated
+        || !facts.metrics.is_empty()
+        || !tags(item, "listing:", missing.then_some("absent"))
+        || !tags(item, "github-attestation:", Some("v1"))
+        || !revision(item, "producer:")
+        || !revision(item, "report:")
+        || !facts.digest.as_deref().is_some_and(|v| hexadecimal(v, 64))
+        || single(item, "repository:").is_none_or(|s| s != source.repository_id.to_string())
+    {
+        return false;
+    }
+
+    if d.provider == Provider::VsCodeMarketplace {
+        return tags(item, "winget:", None)
+            && (!missing || facts.artifacts.is_empty())
+            && facts.revision.as_deref() == single(item, "report:");
+    }
+
+    if missing && tags(item, "winget:", None) {
+        return facts.revision.is_none() && facts.artifacts.is_empty();
+    }
+
+    let installer = if missing {
+        "manifest-only"
+    } else {
+        "installer-manifest"
+    };
+
+    tags(item, "winget:", Some(installer))
+        && (!missing || !matches!(item.selector.as_str(), "latest" | "prerelease"))
+        && facts
+            .revision
+            .as_deref()
+            .is_some_and(|s| hexadecimal(s, 40))
+        && !facts.artifacts.is_empty()
+        && facts.artifacts.iter().all(|v| {
+            v.split_once(':').is_some_and(|(cpu, hash)| {
+                matches!(cpu, "x86" | "x64" | "arm" | "arm64" | "neutral") && hexadecimal(hash, 64)
+            })
+        })
+}
+
+/// Match metadata against existing admissions. Directory-to-directory edges are never
+/// valid package references, which excludes self-references and cycles by construction.
+pub(super) fn references(config: &crate::Config, snapshot: &crate::Snapshot) -> bool {
+    use Provider::*;
+
+    if !config
+        .distributions
+        .iter()
+        .any(|d| d.provider == McpRegistry && d.enabled)
+    {
+        return true;
+    }
+
+    let providers = config
+        .distributions
+        .iter()
+        .map(|d| (&d.id, d.provider))
+        .collect::<BTreeMap<_, _>>();
+    let mut targets = BTreeMap::<_, Vec<_>>::new();
+    let mut servers = Vec::new();
+    for item in &snapshot.observations {
+        if !matches!(item.status.as_str(), "live" | "fallback") {
+            continue;
+        }
+
+        let Some(&kind) = providers.get(&item.distribution) else {
+            return false;
+        };
+
+        if kind == McpRegistry {
+            servers.push(item);
+        } else if let Some(name) = kind.canonical(&item.name) {
+            targets.entry((kind, name)).or_default().push(item);
+        }
+    }
+
+    for item in servers {
+        if single(item, "status:")
+            != Some(if item.facts.deprecated {
+                "deprecated"
+            } else {
+                "active"
+            })
+        {
+            return false;
+        }
+
+        let mut seen = BTreeSet::new();
+        for entry in item
+            .facts
+            .evidence
+            .iter()
+            .filter_map(|s| s.strip_prefix("ref|"))
+        {
+            let mut fields = entry.split('|');
+            let (Some(kind), Some(name), Some(version), Some(digest), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return false;
+            };
+
+            let Some(provider) = [
+                Npm,
+                PyPi,
+                CratesIo,
+                NuGet,
+                GitHubContainerRegistry,
+                DockerHub,
+            ]
+            .into_iter()
+            .find(|p| p.as_str() == kind) else {
+                return false;
+            };
+
+            if provider.canonical(name).as_deref() != Some(name)
+                || !version_token(version)
+                || !seen.insert((kind, name))
+                || !(digest.is_empty()
+                    || digest
+                        .strip_prefix("sha256:")
+                        .is_some_and(|s| hexadecimal(s, 64)))
+            {
+                return false;
+            }
+
+            // Unknown references remain inert. A contradiction must not create an edge.
+            if let Some(matches) = targets.get(&(provider, name.to_owned()))
+                && !matches.iter().any(|target| {
+                    target.version == version
+                        && (digest.is_empty() || target.facts.digest.as_deref() == Some(digest))
+                })
+            {
+                return false;
+            }
+        }
+    }
+
+    true
+}

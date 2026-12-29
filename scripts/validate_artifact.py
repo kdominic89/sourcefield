@@ -7,7 +7,6 @@ Why Python: Publication needs an independent check of the native generator outpu
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import re
@@ -20,10 +19,18 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sourcefield_tools.artifacts import digest_file
+from sourcefield_tools.artifacts import digest_file, load_json, require_file
+from sourcefield_tools.captures import validate_generation, validate_history
+from sourcefield_tools.distributions import (
+    validate_distributions,
+    validate_package_totals,
+    validate_section_readme,
+    validate_sections,
+)
 from sourcefield_tools.presentation import validate_projection
 from sourcefield_tools.release_lines import release_families
 from sourcefield_tools.runtime import MAX_FILE_BYTES, RUNTIME_FILES
+from sourcefield_tools.section_art import validate_section_art
 from sourcefield_tools.workflow_policy import validate_workflows
 
 SVG_FILES = ("sourcefield.dark.svg", "sourcefield.light.svg", "sourcefield.static.svg")
@@ -54,26 +61,9 @@ def fail(message: str) -> None:
     raise AssertionError(message)
 
 
-def load_json(path: Path) -> Any:
-    """Read JSON and preserve useful file context on malformed input."""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        fail(f"invalid JSON {path}: {error}")
-
-
 def local_name(tag: str) -> str:
     """Return an XML name without its namespace prefix."""
     return tag.rsplit("}", 1)[-1]
-
-
-def require_file(path: Path) -> None:
-    """Check each path component before reading any generated artifact."""
-    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
-        fail(f"required file must not traverse a symlink: {path}")
-
-    if not path.is_file():
-        fail(f"missing required artifact file: {path}")
 
 
 def require_files(root: Path, assets: Path | None = None, docs: Path | None = None,
@@ -99,10 +89,9 @@ def validate_config(root: Path, config_path: Path | None = None) -> dict[str, An
     with (config_path or root / "config/profile.toml").open("rb") as handle:
         config = tomllib.load(handle)
 
-    if config.get("schema_version") != 1:
-        fail("config schema_version must be 1")
+    validate_distributions(config)
 
-    for section in ("domains", "technologies", "projects", "publications"):
+    for section in ("domains", "technologies", "projects", "publications", "distributions"):
         identifiers = [item["id"] for item in config.get(section, [])]
         if len(identifiers) != len(set(identifiers)):
             fail(f"duplicate IDs in {section}")
@@ -128,7 +117,8 @@ def effective_config(authored: dict[str, Any], assets: Path) -> dict[str, Any]:
         return authored
 
     config = load_json(path)
-    if config.get("schema_version") != 1 or any(config.get("profile", {}).get(key) != value
+    validate_distributions(config)
+    if any(config.get("profile", {}).get(key) != value
             for key, value in authored.get("profile", {}).items()):
         fail("resolved configuration does not match the authored profile")
 
@@ -137,7 +127,7 @@ def effective_config(authored: dict[str, Any], assets: Path) -> dict[str, Any]:
 
 def validate_approved_profile(config: dict[str, Any], contract: dict[str, Any]) -> None:
     """Enforce independently supplied editorial facts instead of embedding consumer identities."""
-    allowed = {"fields", "domains", "technologies", "projects", "publications", "packages"}
+    allowed = {"fields", "domains", "technologies", "projects", "publications", "distributions", "packages"}
     if not isinstance(contract, dict) or not contract or set(contract) - allowed:
         fail("editorial contract must contain recognized independent expectations")
 
@@ -146,7 +136,7 @@ def validate_approved_profile(config: dict[str, Any], contract: dict[str, Any]) 
             if config.get(section, {}).get(key) != expected:
                 fail(f"editorial contract mismatch: {section}.{key}")
 
-    for section in ("domains", "technologies", "projects", "publications"):
+    for section in ("domains", "technologies", "projects", "publications", "distributions"):
         actual = {item["id"]: item for item in config.get(section, [])}
         if section not in contract:
             continue
@@ -277,9 +267,7 @@ def validate_package_inventory(config: dict[str, Any], state: dict[str, Any]) ->
     if package_nodes != {f"package:{name}" for name in published.values()}:
         fail("state package list/package nodes differ from the approved package set")
 
-    if state.get("stats", {}).get("package_count") != len(published):
-        fail("state package_count is incorrect")
-
+    validate_package_totals(state)
     validate_release_owners(config, state)
 
 
@@ -293,8 +281,7 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
 
     state = load_json(assets_path)
 
-    if state.get("schema_version") != 3:
-        fail("state schema_version must be 3")
+    validate_sections(state)
 
     if not re.fullmatch(r"[A-F0-9]{16}", state.get("semantic_hash", "")):
         fail("semantic_hash must be 16 uppercase hexadecimal characters")
@@ -517,6 +504,8 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
         _validate_svg_tree(tree)
         if orbital:
             validate_projection(tree, state, motion=not name.endswith("static.svg"))
+        else:
+            validate_section_art(tree, state)
 
         motion = "<animate" in raw or "@keyframes" in raw
         if name.endswith("static.svg") and motion:
@@ -533,6 +522,8 @@ def validate_readme_and_site(root: Path, config: dict[str, Any], assets: Path | 
     assets = assets or root / "assets"
     readme_path = readme_path or root / "README.md"
     readme = readme_path.read_text(encoding="utf-8")
+    if config.get("distributions"):
+        validate_section_readme(readme, load_json(assets / "profile-state.json"))
     references = [Path(os.path.relpath(assets / name, readme_path.parent)).as_posix() for name in SVG_FILES]
     references.append(config["profile"]["pages_url"])
     for reference in references:
@@ -658,7 +649,7 @@ def write_report(
         "",
         f"- Nodes: {nodes}",
         f"- Edges: {edges}",
-        f"- NuGet packages: {packages}",
+        f"- Packages and modules: {packages}",
         "",
         "## Passed",
         "",
@@ -682,7 +673,7 @@ def write_report(
             "",
             (
                 "This command checks artifact structure and selected source policies only. "
-                "It does not execute JavaScript, compile Rust, validate archive integrity, or prove "
+                "It does not execute JavaScript, compile Rust, authenticate producers, or prove "
                 "browser behavior. scripts/verify.sh enforces native checks. "
                 "scripts/build-wasm.sh builds the release WebAssembly module."
             ),
@@ -730,7 +721,8 @@ def main() -> int:
         require_files(root, assets, docs, config_path, readme)
         passed.append("required generated artifact files exist and do not traverse symlinks")
 
-        config = effective_config(validate_config(root, config_path), assets)
+        authored = validate_config(root, config_path)
+        config = effective_config(authored, assets)
         if args.approved_profile:
             validate_approved_profile(config, load_json(args.approved_profile))
 
@@ -739,12 +731,16 @@ def main() -> int:
             passed.append("consumer facts match the supplied independent editorial contract")
 
         state = validate_state(root, config, assets, docs)
+        validate_generation(config_path, authored, config, state, assets, docs)
+        validate_history(docs / "history")
+        if state.get("sections"):
+            passed.append("provider selections match the six captured roles and resolved membership policy")
         passed.extend(
             [
                 "README and Pages use a byte-identical semantic state",
                 f"all {len(state['nodes'])} node identifiers are unique and all {len(state['edges'])} edges resolve",
                 "private abstract nodes expose no repository URL; manually approved descriptions remain public",
-                f"the configured set of {state['stats']['package_count']} package nodes is present",
+                f"the inventory includes {state['stats']['package_count']} packages and modules",
             ]
         )
 
@@ -767,7 +763,7 @@ def main() -> int:
             validate_workflows(args.workflow_root.resolve())
             passed.append("workflow source actions use immutable pins and the committed lockfile")
 
-    except (AssertionError, KeyError, TypeError, ValueError, OSError, tomllib.TOMLDecodeError) as error:
+    except (AssertionError, AttributeError, KeyError, TypeError, ValueError, OSError, OverflowError) as error:
         failure = str(error)
         if report is not None:
             write_report(report, root, state, passed, warnings, failure)

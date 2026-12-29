@@ -538,13 +538,37 @@ fn split_with_lookup(
             .flatten()
     });
 
+    let mut distributions = Vec::new();
+    consumer.distributions.retain(|source| {
+        if source.domain != scope {
+            return true;
+        }
+
+        let mut local = source.clone();
+        local.domain.clear();
+        local.id = local_id(scope, &source.id).into();
+        local.family = local_id(scope, &source.family).into();
+        local.project = source
+            .project
+            .as_deref()
+            .map(|id| local_id(scope, id).into());
+        distributions.push(local);
+
+        false
+    });
+
     let manifest = OrganizationManifest {
         icon: domain
             .icon
             .as_ref()
             .map(|icon| icon_references.get(icon).unwrap_or(icon).clone()),
         icons,
-        schema_version: sourcefield_core::CONFIG_SCHEMA_VERSION,
+        schema_version: if distributions.is_empty() {
+            sourcefield_core::CONFIG_SCHEMA_VERSION
+        } else {
+            2
+        },
+        distributions,
         id: domain.id.clone(),
         owner: domain.owner.clone(),
         label: domain.label.clone(),

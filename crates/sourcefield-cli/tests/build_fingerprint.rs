@@ -42,6 +42,7 @@ impl Fixture {
             "scripts/sourcefield_tools/binaryen.py",
             "scripts/sourcefield_tools/runtime.py",
             "tools/binaryen.json",
+            "tools/publication-proof/package-lock.json",
             "tools/sourcefield-wasm/Cargo.toml",
             "tools/sourcefield-wasm/src/main.rs",
             "crates/sourcefield-cli/build.rs",
@@ -331,4 +332,23 @@ fn added_binding_build_script_changes_runtime_and_generator_identity() {
     // Assert
     assert_ne!(generator_before, generator_after);
     assert_ne!(runtime_before, runtime_after);
+}
+
+#[test]
+fn verifier_lock_invalidates_native_generator_only() {
+    // Arrange
+    let fixture = Fixture::new();
+    let before = build_script::generator_fingerprint(&fixture.0);
+    let runtime = build_script::runtime_fingerprint(&fixture.0);
+
+    // Act
+    fs::write(
+        fixture.0.join("tools/publication-proof/package-lock.json"),
+        "new verifier",
+    )
+    .unwrap();
+
+    // Assert
+    assert_ne!(before, build_script::generator_fingerprint(&fixture.0));
+    assert_eq!(runtime, build_script::runtime_fingerprint(&fixture.0));
 }

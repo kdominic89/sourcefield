@@ -5,24 +5,20 @@ Why Python: Check the producer's public SVG against the graph without using its 
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from sourcefield_tools.artifacts import load_json, require
+from sourcefield_tools.distributions import validate_sections
 from sourcefield_tools.release_lines import ReleaseLine, release_families, validate_release_section
+from sourcefield_tools.section_art import validate_section_art
 
 
 def numbers(value: str) -> list[float]:
     """Read the renderer's numeric path notation without interpreting arbitrary SVG."""
     return [float(part) for part in re.findall(r'-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?', value)]
-
-
-def require(condition: bool, message: str) -> None:
-    """Reject an invariant violation with context suitable for a candidate-build report."""
-    if not condition:
-        raise AssertionError(message)
 
 
 def _connection_points(group: ET.Element, controls: list) -> list[tuple[float, float]]:
@@ -448,6 +444,7 @@ def validate_publications(svg: ET.Element, state: dict, *, motion: bool = True) 
 
 def validate_projection(svg: ET.Element, state: dict, *, motion: bool) -> None:
     """Apply identical checks to a release fixture or one already parsed consumer SVG."""
+    validate_section_art(svg, state)
     validate_geometry(svg, state)
     validate_ornaments(svg, state, motion=motion)
     validate_publications(svg, state, motion=motion)
@@ -455,8 +452,8 @@ def validate_projection(svg: ET.Element, state: dict, *, motion: bool) -> None:
 
 def validate_presentation(assets: Path) -> None:
     """Check all three actual generated flavors at an explicit asset directory."""
-    state = json.loads((assets / 'profile-state.json').read_text(encoding='utf-8'))
-    require(state.get('schema_version') == 3, 'presentation state requires schema_version 3')
+    state = load_json(assets / 'profile-state.json')
+    validate_sections(state)
 
     for flavor in ('dark', 'light', 'static'):
         svg = ET.parse(assets / f'sourcefield.{flavor}.svg').getroot()

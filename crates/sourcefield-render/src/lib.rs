@@ -99,6 +99,7 @@ pub struct PreparedPresentation<'a> {
     nodes: BTreeMap<&'a str, &'a Node>,
     packages: PackageIndex<'a>,
     families: Vec<publications::Family<'a>>,
+    sections: Vec<publications::Section<'a>>,
     domains: Vec<&'a Node>,
     ownership: Vec<&'a sourcefield_core::Edge>,
     ports: BTreeMap<(&'a str, &'a str), f64>,
@@ -139,6 +140,7 @@ impl<'a> PreparedPresentation<'a> {
             headings: presentation::headings(state, &domains),
             domains,
             families: publications::inventory(state, &nodes),
+            sections: publications::sections(&state.sections),
             nodes,
             packages: PackageIndex::new(&state.packages),
             policy: Presentation::new(state),
@@ -161,10 +163,17 @@ fn render_prepared(prepared: &PreparedPresentation<'_>, theme: Theme, motion: bo
     let height = state.canvas.height;
     let scale = policy.scale;
 
+    // WHY: Image semantics hide nested link names from some accessibility trees.
+    let role = if prepared.sections.is_empty() {
+        "img"
+    } else {
+        "group"
+    };
+
     let _ = write!(
         output,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" \
-         height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\" \
+         height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"{role}\" \
          aria-labelledby=\"title description\"><title id=\"title\">{} - \
          SOURCEFIELD</title><desc id=\"description\">{}. Project connections \
          group ownership, not implementation dependencies.</desc>",
@@ -201,6 +210,8 @@ fn render_prepared(prepared: &PreparedPresentation<'_>, theme: Theme, motion: bo
     } else {
         publications::render(&mut output, prepared, palette, motion);
     }
+
+    publications::render_sections(&mut output, prepared, palette);
 
     let footer_offset = policy.footer_offset;
     let _ = write!(output, r#"<g transform="translate(0 {footer_offset})">"#);
@@ -927,6 +938,10 @@ fn publications(output: &mut String, prepared: &PreparedPresentation<'_>, p: Pal
         .filter(|node| node.kind == NodeKind::Publication && node.show_in_readme)
         .collect::<Vec<_>>();
 
+    if groups.is_empty() && !prepared.sections.is_empty() {
+        return;
+    }
+
     groups.sort_by(|a, b| {
         a.y.total_cmp(&b.y)
             .then(a.x.total_cmp(&b.x))
@@ -1373,11 +1388,14 @@ fn open_link(output: &mut String, url: Option<&str>) -> bool {
     open_named_link(output, url, None)
 }
 
+/// Only an emitted native link can replace a card's keyboard target.
+fn safe_link(url: Option<&str>) -> Option<&str> {
+    url.filter(|url| url.starts_with("https://") && !url.chars().any(char::is_control))
+}
+
 /// Version links need the package and target frameworks in their accessible name.
 fn open_named_link(output: &mut String, url: Option<&str>, label: Option<&str>) -> bool {
-    let Some(url) =
-        url.filter(|url| url.starts_with("https://") && !url.chars().any(char::is_control))
-    else {
+    let Some(url) = safe_link(url) else {
         return false;
     };
 

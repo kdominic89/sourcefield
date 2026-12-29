@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use crate::registry::CacheWindow;
 use crate::{
     Config, DataStatus, Node, NodeKind, PackageIndex, ProfileState, PublicationConfig, Snapshot,
     SnapshotMode, ValidationError, publication_owner, publication_repository,
@@ -273,12 +274,14 @@ pub fn restore_release_policies(config: &Config, snapshot: &mut Snapshot, cache:
         || !snapshot.sources.iter().any(|entry| {
             entry.status == DataStatus::Missing && entry.source.starts_with(RELEASE_POLICY_SOURCE)
         })
-        || cache.schema_version != 1
-        || !crate::usable_observation(cache)
         || validate_lines(&cache.release_lines).is_err()
     {
         return;
     }
+
+    let Some(window) = CacheWindow::for_refresh(cache, snapshot) else {
+        return;
+    };
 
     // Before registry pagination no package index or cached version strings are needed.
     let old = (!snapshot.packages.is_empty()).then(|| PackageIndex::new(&cache.packages));
@@ -305,6 +308,10 @@ pub fn restore_release_policies(config: &Config, snapshot: &mut Snapshot, cache:
             continue;
         };
 
+        let Some(date) = window.source_date(&key) else {
+            continue;
+        };
+
         let mut targets = lines
             .iter()
             .map(|line| ReleaseLine {
@@ -322,10 +329,11 @@ pub fn restore_release_policies(config: &Config, snapshot: &mut Snapshot, cache:
                 .iter()
                 .filter(|item| eligible_member(config, group, item));
 
-            reconcile_heads(&mut targets, lines, members, old, owner);
+            reconcile_heads(&mut targets, lines, members, old, owner, &window);
         }
 
         snapshot.release_lines.insert(repo.to_owned(), targets);
+        snapshot.legacy_observed_at.insert(key, date.to_owned());
         source.status = DataStatus::Fallback;
         snapshot.mode = SnapshotMode::Partial;
     }
@@ -355,11 +363,13 @@ fn reconcile_heads<'a>(
     members: impl Iterator<Item = &'a crate::PackageSnapshot>,
     old: &PackageIndex<'_>,
     owner: &str,
+    window: &CacheWindow<'_>,
 ) {
     for package in members {
         let fresh = package.version.as_deref().and_then(ReleaseVersion::parse);
         let id = package.id.to_ascii_lowercase();
-        let same_owner = owner_matches(old, &id, owner);
+        let same_owner =
+            owner_matches(old, &id, owner) && window.source_date(&format!("nuget:{id}")).is_some();
 
         for (line, previous) in active.iter_mut().zip(cached) {
             let prior = previous.versions.get(&id).filter(|_| same_owner);
@@ -389,9 +399,13 @@ fn owner_matches(index: &PackageIndex<'_>, id: &str, owner: &str) -> bool {
 /// A registry failure only permits restoring versions on a still-active line with
 /// unchanged framework targets, including when both sources failed independently.
 pub(crate) fn restore_lines(config: &Config, snapshot: &mut Snapshot, cache: &Snapshot) {
-    if cache.release_lines.is_empty() || cache.schema_version != 1 {
+    if cache.release_lines.is_empty() {
         return;
     }
+
+    let Some(window) = CacheWindow::for_refresh(cache, snapshot) else {
+        return;
+    };
 
     let restored = snapshot
         .sources
@@ -415,6 +429,10 @@ pub(crate) fn restore_lines(config: &Config, snapshot: &mut Snapshot, cache: &Sn
         let Some(lines) = cached_lines(cache, repo, &key) else {
             continue;
         };
+
+        if window.source_date(&key).is_none() {
+            continue;
+        }
 
         let Some(active) = snapshot.release_lines.get_mut(repo) else {
             continue;

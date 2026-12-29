@@ -28,6 +28,9 @@ fn default_detail_level() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Public source bindings in authored order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distributions: Vec<crate::Distribution>,
     /// Shared authored icon definitions, referenced by project icon keys.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub icons: crate::IconCatalog,
@@ -407,6 +410,12 @@ pub enum Visibility {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
+    /// Original successful times for recovered legacy package and policy source keys.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub legacy_observed_at: std::collections::BTreeMap<String, String>,
+    /// Scoped, dated observations with provider-specific selection evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<crate::Observation>,
     /// Explicit collected-input schema, distinct from generated graph schema.
     pub schema_version: u32,
     /// Per-source completeness and provenance; missing sources must not imply fresh metadata.
@@ -594,6 +603,9 @@ pub struct PackageSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileState {
+    /// Resolved presentation shared by static and interactive views.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<crate::PublicationSection>,
     /// Shared authored icon definitions, stored once for all project nodes.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub icons: crate::IconCatalog,
@@ -1005,6 +1017,8 @@ pub struct OrganizationIdentity {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
+            legacy_observed_at: Default::default(),
+            observations: Vec::new(),
             schema_version: 1,
             sources: Vec::new(),
             mode: SnapshotMode::default(),

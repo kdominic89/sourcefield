@@ -31,17 +31,16 @@ impl ser::Serializer for TextValidator {
     type SerializeStructVariant = Self;
 
     fn serialize_str(self, value: &str) -> Result<(), ValidationError> {
-        // XML 1.0 Fifth Edition Char allows tab/LF/CR but excludes other C0 controls and
-        // U+FFFE/U+FFFF. Rust strings already exclude surrogate code points.
-        // UTF-8 continuation bytes cannot encode C0 controls. Scan ASCII bytes directly,
-        // then search the only forbidden scalar values above that range without decoding
-        // every valid Unicode scalar in every repeatedly validated model field.
-        if value
-            .bytes()
-            .any(|byte| byte < 0x20 && !matches!(byte, 9 | 10 | 13))
-            || value.contains('\u{fffe}')
-            || value.contains('\u{ffff}')
-        {
+        // WHY: Scan once. In valid UTF-8 only EF BF BE and EF BF BF can encode
+        // XML 1.0's forbidden non-ASCII scalars. Continuations cannot encode C0.
+        let bytes = value.as_bytes();
+        let forbidden = bytes.iter().enumerate().any(|(index, &byte)| match byte {
+            9 | 10 | 13 => false,
+            0xef => matches!(bytes.get(index + 1..index + 3), Some([0xbf, 0xbe | 0xbf])),
+            _ => byte < 0x20,
+        });
+
+        if forbidden {
             return Err(ValidationError::InvalidValue(
                 "XML 1.0 text character".into(),
             ));
@@ -254,6 +253,26 @@ impl SerializeStructVariant for TextValidator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedded_controls_and_noncharacters_are_checked_across_text_boundaries() {
+        // Arrange
+        let examples = [
+            ("text\t\n\r\u{fffd}\u{10000}", true),
+            ("a\u{f000}\u{fffd}b", true),
+            ("a\u{fffd}\u{fffe}b", false),
+            ("a\u{ffff}\u{fffd}b", false),
+            ("a\u{fffff}\u{10ffff}b", true),
+            ("\u{e000}\u{1f}", false),
+            ("abc\u{0}def", false),
+        ];
+
+        // Act
+        let results = examples.map(|(text, _)| super::validate(&text).is_ok());
+
+        // Assert
+        assert_eq!(results, examples.map(|(_, accepted)| accepted));
+    }
+
     #[test]
     fn utf8_scan_matches_xml_10_char_production_for_every_unicode_scalar() {
         // Arrange

@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
+import { checkDistributionSections } from './sections.mjs';
 
 /** Exercise canonical publication layouts and their native keyboard links without navigating away. */
 export async function runPublicationChecks({ browser, base }) {
-    const page = await browser.newPage({ viewport: { width: 1500, height: 1100 }, reducedMotion: 'reduce' });
+    const page = await browser.newPage({
+        viewport: { width: 1500, height: 1100 }, reducedMotion: 'reduce', colorScheme: 'dark',
+    });
 
     try {
         await page.goto(base);
         await page.waitForSelector('#profile-view svg');
         const state = await (await page.request.get(new URL('profile-state.json', base).href)).json();
         const panel = page.locator('#profile-view [data-module="publications"]');
+        const distributions = await checkDistributionSections(browser, page, base, state.sections);
 
-        if (await panel.count() === 0) return { present: false };
+        if (await panel.count() === 0) return { present: Boolean(state.sections?.length), distributions };
 
         const layout = await panel.getAttribute('data-layout');
         const expected = state.presentation?.publication_layout ?? 'compact';
@@ -68,7 +72,7 @@ export async function runPublicationChecks({ browser, base }) {
         }
 
         return { present: true, layout: layout ?? 'legacy', families, packages: packages.length,
-            planned: planned.length, keyboardLinks: count, releaseLines, ...text, ...bounds };
+            planned: planned.length, keyboardLinks: count, releaseLines, distributions, ...text, ...bounds };
     } finally {
         await page.close();
     }

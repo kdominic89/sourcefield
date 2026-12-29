@@ -125,7 +125,12 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
         .iter()
         .any(|group| group.registry == "nuget");
 
+    crate::scope_observations(config, &mut scoped);
     scoped.sources.retain(|source| {
+        if let Some(id) = source.source.strip_prefix("distribution:") {
+            return config.distributions.iter().any(|d| d.enabled && d.id == id);
+        }
+
         if let Some(repo) = source.source.strip_prefix(crate::RELEASE_POLICY_SOURCE) {
             return config
                 .publications
@@ -168,6 +173,13 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
             "github:contributions" => personal && config.collection.collect_contributions,
             _ => package_sources.contains(&source.source.to_ascii_lowercase()),
         }
+    });
+
+    scoped.legacy_observed_at.retain(|key, _| {
+        scoped
+            .sources
+            .iter()
+            .any(|entry| entry.source == *key && entry.status == DataStatus::Fallback)
     });
 
     // Never promote Partial to Live merely because its original reasons were filtered out.

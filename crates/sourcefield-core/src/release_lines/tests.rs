@@ -692,3 +692,160 @@ fn seeded_targets_do_not_revive_a_delisted_stable_version() {
     assert_eq!(snapshot.sources[0].status, DataStatus::Fallback);
     assert!(line(&mut snapshot).versions.is_empty());
 }
+
+#[test]
+fn a_new_partial_refresh_cannot_renew_old_package_or_policy_evidence() {
+    // Arrange
+    let cache = observed();
+    let mut partial = failed_registry();
+    partial.release_lines.clear();
+    partial.sources[0] = status(DataStatus::Missing);
+    partial.fetched_at = "2026-10-02T10:00:00Z".into();
+    let mut after = partial.clone();
+    after.fetched_at = "2026-10-02T22:00:00Z".into();
+    let config = config();
+
+    // Act
+    restore_package_cache(&mut partial, &cache, &config);
+    restore_package_cache(&mut after, &partial, &config);
+
+    // Assert
+    assert_eq!(partial.release_lines, cache.release_lines);
+    assert!(!partial.packages.is_empty());
+    assert!(after.release_lines.is_empty());
+    assert!(after.packages.is_empty());
+    assert!(
+        after
+            .sources
+            .iter()
+            .all(|source| source.status == DataStatus::Missing)
+    );
+}
+
+#[test]
+fn a_failed_policy_check_cannot_admit_future_observations() {
+    // Arrange
+    let cache = observed();
+    let mut snapshot = missing_policy_with_head("1.2.3");
+    snapshot.fetched_at = "2026-10-01T09:59:59.999999999Z".into();
+
+    // Act
+    restore_release_policies(&config(), &mut snapshot, &cache);
+
+    // Assert
+    assert!(snapshot.release_lines.is_empty());
+    assert_eq!(snapshot.sources[0].status, DataStatus::Missing);
+}
+
+#[test]
+fn legacy_live_capture_without_recovery_keeps_its_serialized_bytes() {
+    // Arrange
+    let mut snapshot = observed();
+    let cache = snapshot.clone();
+    let before = serde_json::to_vec(&snapshot).unwrap();
+
+    // Act
+    restore_package_cache(&mut snapshot, &cache, &config());
+    let after = serde_json::to_vec(&snapshot).unwrap();
+
+    // Assert
+    assert_eq!(before, after);
+    assert!(
+        !String::from_utf8(after)
+            .unwrap()
+            .contains("legacy_observed_at")
+    );
+}
+
+#[test]
+fn whole_capture_expiry_uses_the_oldest_recovered_source() {
+    // Arrange
+    let cache = observed();
+    let mut partial = failed_registry();
+    partial.fetched_at = "2026-10-02T10:00:00Z".into();
+    restore_package_cache(&mut partial, &cache, &config());
+    let boundary = time::OffsetDateTime::parse(
+        "2026-10-02T22:00:00Z",
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+
+    // Act
+    let before =
+        crate::registry::fallback_eligible(&partial, boundary - time::Duration::nanoseconds(1));
+    let exact = crate::registry::fallback_eligible(&partial, boundary);
+    let after = crate::registry::fallback_eligible(&partial, boundary + time::Duration::seconds(1));
+
+    // Assert
+    assert!(before);
+    assert!(!exact);
+    assert!(!after);
+}
+
+#[test]
+fn stale_package_does_not_invalidate_recent_policy_targets() {
+    // Arrange
+    let cache = observed();
+    let mut partial = failed_registry();
+    partial.fetched_at = "2026-10-02T10:00:00Z".into();
+    let config = config();
+    restore_package_cache(&mut partial, &cache, &config);
+    let mut next = failed_registry();
+    next.fetched_at = "2026-10-02T22:00:00Z".into();
+    next.release_lines.clear();
+    next.sources[0] = status(DataStatus::Missing);
+
+    // Act
+    restore_package_cache(&mut next, &partial, &config);
+
+    // Assert
+    assert_eq!(next.sources[0].status, DataStatus::Fallback);
+    assert_eq!(next.sources[1].status, DataStatus::Missing);
+    assert_eq!(next.repository_lines(REPO)[0].frameworks, [10, 11]);
+    assert!(next.repository_lines(REPO)[0].versions.is_empty());
+    assert!(next.packages.is_empty());
+}
+
+#[test]
+fn malformed_source_clock_cannot_authorize_whole_or_partial_fallback() {
+    // Arrange
+    let mut cache = observed();
+    cache
+        .legacy_observed_at
+        .insert(format!("nuget:{ID}"), "not-a-date".into());
+    let mut next = failed_registry();
+    let now = time::OffsetDateTime::parse(
+        &next.fetched_at,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+
+    // Act
+    let usable = crate::registry::fallback_eligible(&cache, now);
+    restore_package_cache(&mut next, &cache, &config());
+
+    // Assert
+    assert!(!usable);
+    assert!(next.packages.is_empty());
+    assert_eq!(next.sources[1].status, DataStatus::Missing);
+}
+
+#[test]
+fn current_schema_legacy_policy_keeps_original_clock_on_refresh() {
+    // Arrange
+    let mut cache = observed();
+    cache.schema_version = 2;
+    let mut current = missing_policy_with_head("1.2.3");
+    current.fetched_at = "2026-10-02T09:00:00Z".into();
+
+    // Act
+    restore_release_policies(&config(), &mut current, &cache);
+
+    // Assert
+    assert_eq!(current.sources[0].status, DataStatus::Fallback);
+    assert_eq!(
+        current.legacy_observed_at[&current.sources[0].source],
+        cache.fetched_at
+    );
+    assert_eq!(current.fetched_at, "2026-10-02T09:00:00Z");
+}

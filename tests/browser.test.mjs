@@ -3,6 +3,31 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import { Simulator } from '../runtime/simulation-fallback.js';
+import * as field from './integration/field.mjs';
+
+test('one project occupies a full turn between successive connection ports', () => {
+    const angles = [-123.5];
+
+    const gaps = field.measurePortGaps(angles);
+
+    assert.deepEqual(gaps, [360]);
+});
+
+test('multiple ports retain the closing gap across the angular seam', () => {
+    const angles = [-130, -40, 50, 140];
+
+    const gaps = field.measurePortGaps(angles);
+
+    assert.deepEqual(gaps, [90, 90, 90, 90]);
+});
+
+test('an overlapping port cannot masquerade as a complete turn', () => {
+    const angles = [20, 20];
+
+    const measure = () => field.measurePortGaps(angles);
+
+    assert.throws(measure, /Uneven private connection spacing/);
+});
 
 /** Load browser helpers in a minimal host without starting I/O or animation. */
 async function browserHarness({ reducedMotion = false } = {}) {
@@ -10,6 +35,8 @@ async function browserHarness({ reducedMotion = false } = {}) {
         children: [],
         textContent: '',
         dataset: {},
+        setAttribute(name, value) { this[name] = value; },
+        removeAttribute(name) { delete this[name]; },
         addEventListener() {},
         append(...children) { this.children.push(...children); },
         replaceChildren(...children) { this.children = children; },
@@ -46,7 +73,7 @@ async function browserHarness({ reducedMotion = false } = {}) {
             querySelector: element, querySelectorAll: () => [],
             createElement: makeElement, body: element('body'), documentElement: element('html'),
         }),
-        performance: { now: () => 0 }, URL,
+        performance: { now: () => 0 }, URL, TextEncoder,
     });
     vm.runInContext(source, context);
     vm.runInContext('bindEvents()', context);
@@ -897,7 +924,7 @@ for (const body of ['<stylesheet />', '<styleable />', '<s:stylesheet xmlns:s="h
 }
 
 /** Prepare an active, previously filtered graph with one selectable archive. */
-async function historyHarness(overrides) {
+async function historyHarness(overrides, indexSchema = 3, stateSchema) {
     const harness = await browserHarness();
     const hash = '0123456789abcdef';
     const state = {
@@ -907,7 +934,8 @@ async function historyHarness(overrides) {
     };
 
     harness.context.fetch = async path => ({ ok: true, json: async () => path.endsWith('index.json')
-        ? { schema_version: 3, states: [{ hash, file: `${hash}.json` }] } : state });
+        ? { schema_version: indexSchema, states: [{ hash, file: `${hash}.json`, state_schema: stateSchema }] }
+        : state });
     harness.context.document.querySelector('.identity').querySelector = () => ({});
     harness.context.document.querySelector('#node-list').append('previous');
     const dimmed = { dataset: { domain: 'other' }, classList: { toggle(_, active) { dimmed.active = active; } },
@@ -923,6 +951,38 @@ async function historyHarness(overrides) {
     select.value = hash;
 
     return { harness, select, dimmed, change: harness.handlers.get('#history-select:change') };
+}
+
+test('a mixed history index admits legacy state only under its declared schema', async () => {
+    const { harness, change } = await historyHarness({}, 4, 3);
+
+    await change();
+
+    assert.equal(harness.evaluate('app.state.schema_version'), 3);
+    assert.equal(harness.evaluate('released'), true);
+});
+
+for (const [schema, recorded] of [[4, 3], [3, 4], [5, 4]]) {
+    test(`history keeps the active inspector when schema ${schema} disagrees with ${recorded}`, async () => {
+        const { harness, change, select } = await historyHarness({ schema_version: schema }, 4, recorded);
+        harness.evaluate("app.selected = { id: 'keep' }; app.detailsOpen = true");
+
+        await change();
+
+        assert.equal(harness.evaluate('released'), false);
+        assert.equal(harness.evaluate('app.selected.id'), 'keep');
+        assert.equal(harness.evaluate('app.detailsOpen'), true);
+        assert.equal(select.value, '');
+    });
+}
+
+for (const schema of [undefined, '4', 2, 5]) {
+    test(`history index 4 rejects missing or unsupported entry schema ${schema}`, async () => {
+        const { select } = await historyHarness({}, 4, schema);
+
+        assert.equal(select.disabled, true);
+        assert.deepEqual(select.children, []);
+    });
 }
 
 for (const [field, overrides] of [
@@ -1214,4 +1274,238 @@ test('the package inspector preserves release lines as separate plain text detai
     const items = harness.elements.get('#detail-list').children;
     assert.deepEqual(items.map(item => item.textContent), details);
     assert.ok(items.every(item => item.children.length === 0));
+});
+
+/** One detached observation with the same spelling under two independent selectors. */
+function publicationState() {
+    const row = {
+        label: 'Toolkit', name: '@kit/core', group: 'Base', selector: 'latest', version: '2.0.0',
+        url: 'https://www.npmjs.com/package/@kit/core/v/2.0.0', status: 'live', verified: true, deprecated: false,
+    };
+
+    return {
+        schema_version: 4, profile: { variant: 'personal', username: 'owner' },
+        stats: { package_count: 1 }, mode: 'live',
+        semantic_hash: '0123456789abcdef', canvas: { width: 1800, height: 1680 }, edges: [],
+        nodes: [{ id: 'domain:one', domain: 'one', kind: 'domain', label: 'One', x: 10, y: 10 }],
+        sections: [{
+            id: 'kit', domain: 'one', label: 'Kit', provider: 'npm', layout: 'grouped', count: 1,
+            rows: [row, { ...row, selector: 'next', version: '3.0.0-rc.1', status: 'fallback',
+                url: 'https://www.npmjs.com/package/@kit/core/v/3.0.0-rc.1', deprecated: true }],
+        }],
+    };
+}
+
+test('published selections bind to the exact public URL for all providers', async () => {
+    const harness = await browserHarness();
+    const cases = JSON.parse(await readFile(new URL('./support/provider-links.json', import.meta.url), 'utf8'));
+    const matches = harness.evaluate('validDestination');
+
+    for (const { provider, name, version, url } of cases) {
+        const accepted = matches(provider, name, version, url);
+
+        assert.equal(accepted, url !== null, provider);
+        if (!url) continue;
+
+        for (const invalid of [url + '#', url + '?x', url.replace('https://', 'https://x@'),
+            url.replace('https://', 'https://other.invalid/'), url + '/..', url.replace('https:', 'http:')]) {
+            assert.equal(matches(provider, name, version, invalid), false, invalid);
+        }
+    }
+
+    assert.equal(new Set(cases.filter(row => row.url).map(row => row.provider)).size, 18);
+});
+
+test('grouped publication counts separate members from selectors in history', async () => {
+    const { harness, change } = await historyHarness(publicationState(), 4, 4);
+
+    await change();
+
+    assert.equal(harness.evaluate('app.state.sections[0].count'), 1);
+    assert.equal(harness.evaluate('app.state.sections[0].rows.length'), 2);
+    assert.equal(harness.elements.get('#publication-sections').children.length, 1);
+});
+
+for (const [field, tamper] of [
+    ['legacy schema', state => { state.schema_version = 3; }],
+    ['unresolved layout', (_, section) => { section.layout = 'auto'; }],
+    ['duplicate section', (state, section) => { state.sections.push(section); }],
+    ['inflated count', (_, section) => { section.count = 2; }],
+    ['counted selectors', state => { state.stats.package_count = 2; }],
+    ['omitted linked package', state => { state.stats.package_count = 0; }],
+    ['a partial download total', state => { state.stats.package_downloads = 0; }],
+    ['duplicate ownership', (state, section) => { state.sections.push({ ...section, id: 'alias' }); }],
+    ['empty heading', (_, section) => { section.rows = []; section.count = 0; }],
+    ['unknown owner', (_, section) => { section.domain = 'outsider'; }],
+    ['insufficient panel space', state => { state.canvas.height = 640; }],
+    ['invalid label', (_, section) => { section.label = '\nKit'; }],
+    ['excessive row count', (_, section) => { section.rows = Array(4097).fill(section.rows[0]); }],
+    ['duplicate selector', (_, section) => { section.rows[1].selector = 'latest'; }],
+    ['inconsistent group', (_, section) => { section.rows[1].group = 'Other'; }],
+    ['unknown status', (_, section, row) => { row.status = 'other'; }],
+    ['public URL on a plan', (_, section, row) => { row.status = 'planned'; }],
+    ['version swap', (_, section, row) => { row.url = section.rows[1].url; }],
+    ['credentials', (_, section, row) => { row.url = row.url.replace('https://', 'https://user@'); }],
+    ['missing flag', (_, section, row) => { delete row.verified; }],
+    ['encoded identity', (_, section, row) => { row.name = '@kit%2Fcore'; }],
+]) {
+    test(`detached publication state rejects ${field} before replacing navigation`, async () => {
+        const harness = await browserHarness();
+        const state = publicationState();
+        tamper(state, state.sections[0], state.sections[0].rows[0]);
+
+        const validate = () => harness.evaluate('validateState')(state);
+
+        assert.throws(validate, /publication/);
+        assert.equal(harness.evaluate('app.state'), null);
+    });
+}
+
+/** One detached row with independently mutable markup and link attributes. */
+function publicationCard() {
+    const [section] = publicationState().sections;
+    const [row] = section.rows;
+    const text = ['Toolkit', '@kit/core', 'latest / 2.0.0', 'live / verified'];
+    const lines = text.map(textContent => ({ textContent }));
+    const name = ['npm', ...text].join(' / ');
+    const anchor = {
+        href: row.url,
+        label: name,
+        getAttribute(field) { return field === 'href' ? this.href : this.label; },
+        querySelector: field => field === 'rect',
+        contains: element => lines.includes(element),
+    };
+    const card = {
+        dataset: { member: row.name, selector: row.selector, status: row.status },
+        getAttribute: () => name,
+        querySelectorAll: selector => selector === 'a' ? [anchor] : lines,
+    };
+
+    return { card, section, row, anchor, lines };
+}
+
+test('published SVG text, selector, accessible name and URL must share an anchor', async () => {
+    const harness = await browserHarness();
+    const { card, section, row } = publicationCard();
+
+    const check = () => harness.evaluate('bindPublicationCard')(card, section, row);
+
+    assert.doesNotThrow(check);
+});
+
+for (const [field, tamper] of [
+    ['swapped URL', ({ anchor, section }) => { anchor.href = section.rows[1].url; }],
+    ['wrong selector', ({ card }) => { card.dataset.selector = 'next'; }],
+    ['wrong accessible name', ({ anchor }) => { anchor.label = 'other'; }],
+    ['inconsistent visible version', ({ lines }) => { lines[2].textContent = 'latest / 3.0.0'; }],
+    ['detached text', ({ anchor }) => { anchor.contains = () => false; }],
+]) {
+    test(`SVG publication admission rejects ${field}`, async () => {
+        const harness = await browserHarness();
+        const fixture = publicationCard();
+        tamper(fixture);
+
+        const check = () => harness.evaluate('bindPublicationCard')(fixture.card, fixture.section, fixture.row);
+
+        assert.throws(check, /publication card/);
+    });
+}
+
+test('closing a publication inspector drops its stale link and member callbacks', async () => {
+    const harness = await browserHarness();
+    const [section] = publicationState().sections;
+    harness.evaluate('inspectPublication')(section, section.rows[0]);
+
+    harness.evaluate('closeDetails()');
+
+    assert.equal(harness.elements.get('#detail-link').href, undefined);
+    assert.deepEqual(harness.elements.get('#detail-list').children, []);
+});
+
+test('GitHub release counts deduplicate matching tags across channels within a repository', async () => {
+    const harness = await browserHarness();
+    const state = publicationState();
+    const [section] = state.sections;
+    section.provider = 'github-releases';
+    section.count = 2;
+    state.stats.package_count = 0;
+    section.rows = ['latest', 'v2', 'v1'].map(selector => {
+        const version = selector === 'latest' ? 'v2' : selector;
+
+        return {
+            ...section.rows[0], selector, version, name: 'team/core', verified: false,
+            url: 'https://github.com/team/core/releases/tag/' + version,
+        };
+    });
+
+    const admitted = harness.evaluate('validateState')(state);
+
+    assert.equal(admitted.sections[0].count, 2);
+    assert.equal(harness.evaluate('groupCaption')(section.provider, 'Base', section.rows), 'Base / 2');
+});
+
+test('organization displays the package union and omits partial downloads', async () => {
+    const harness = await browserHarness();
+    const state = publicationState();
+    state.profile = { variant: 'organization', organization: 'owner' };
+    state.nodes[0].scope = 'organization';
+    state.nodes.push({ id: 'package:Core', kind: 'package', label: 'Core', x: 15, y: 20 });
+    state.stats = { package_count: 2, package_downloads: null };
+    harness.context.state = state;
+
+    harness.evaluate('app.state = validateState(state); renderMetrics()');
+
+    const signals = harness.elements.get('#metrics').children;
+    assert.equal(signals.find(item => item.children[0] === 'PACKAGES ').children[1].textContent, '2');
+    assert.ok(signals.every(item => item.children[0] !== 'DOWNLOADS '));
+});
+
+test('legacy NuGet ownership rejects a differently cased member in a second section', async () => {
+    const harness = await browserHarness();
+    const state = publicationState();
+    state.nodes.push({ id: 'package:Core', kind: 'package', label: 'Core', x: 15, y: 20 });
+    const section = state.sections[0];
+    section.provider = 'nuget';
+    section.rows = [{
+        ...section.rows[0], name: 'core', verified: false, url: 'https://www.nuget.org/packages/core/2.0.0',
+    }];
+    state.stats.package_count = 2;
+
+    const validate = () => harness.evaluate('validateState')(state);
+
+    assert.throws(validate, /Ambiguous publication member/);
+});
+
+test('the browser admits 512 sections and rejects a 513th on the same canvas', async () => {
+    const harness = await browserHarness();
+    const state = publicationState();
+    const [section] = state.sections;
+    state.sections = Array.from({ length: 513 }, (_, i) => {
+        const name = 'component-' + i;
+        const row = { ...section.rows[0], name, url: 'https://www.npmjs.com/package/' + name + '/v/2.0.0' };
+
+        return { ...section, id: name, layout: 'compact', rows: [row] };
+    });
+    state.canvas.height = 100000;
+    state.stats.package_count = 513;
+    const valid = { ...state, sections: state.sections.slice(0, 512), stats: { package_count: 512 } };
+
+    const admitted = harness.evaluate('validateState')(valid);
+
+    assert.equal(admitted.sections.length, 512);
+    assert.throws(() => harness.evaluate('validateState')(state), /Invalid publication sections/);
+});
+
+test('a public NuGet link alone cannot claim verified npm provenance', async () => {
+    const harness = await browserHarness();
+    const state = publicationState();
+    const section = state.sections[0];
+    section.provider = 'nuget';
+    section.rows = [{
+        ...section.rows[0], name: 'Core', verified: true, url: 'https://www.nuget.org/packages/Core/2.0.0',
+    }];
+
+    const validate = () => harness.evaluate('validateState')(state);
+
+    assert.throws(validate, /Invalid publication row/);
 });

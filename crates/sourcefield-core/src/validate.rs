@@ -8,7 +8,7 @@ use crate::{Config, NodeKind, ProfileState, Visibility};
 #[derive(Debug, Error)]
 pub enum ValidationError {
     /// Only the currently supported configuration schema can be interpreted.
-    #[error("configuration version must be 1")]
+    #[error("configuration version must be 1 or 2")]
     UnsupportedVersion,
     /// Identifiers must be unique within their graph namespace.
     #[error("duplicate identifier: {0}")]
@@ -192,9 +192,12 @@ fn validate_configuration(
         ));
     }
 
-    if config.version != 1 {
+    if !matches!(config.version, 1 | 2) || (config.version == 1 && !config.distributions.is_empty())
+    {
         return Err(ValidationError::UnsupportedVersion);
     }
+
+    crate::validate_distributions(config)?;
 
     if config.profile.variant == crate::ProfileVariant::Organization
         && (config
@@ -636,9 +639,11 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
         ));
     }
 
-    if state.schema != crate::STATE_SCHEMA_VERSION {
+    if !matches!(state.schema, 3 | 4) || (state.schema == 3) != state.sections.is_empty() {
         return Err(ValidationError::UnsupportedVersion);
     }
+
+    crate::validate_sections(state)?;
 
     if let Some(maintainer) = &state.profile.maintainer {
         validate_maintainer(maintainer)?;

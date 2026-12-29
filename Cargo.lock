@@ -867,6 +867,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
+name = "pep440_rs"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31095ca1f396e3de32745f42b20deef7bc09077f918b085307e8eab6ddd8fb9c"
+dependencies = [
+ "once_cell",
+ "serde",
+ "unicode-width",
+ "unscanny",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -906,6 +918,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -1354,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1375,11 +1396,14 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-collector"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
+ "hex",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "sourcefield-core",
  "thiserror",
  "time",
@@ -1388,9 +1412,11 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hex",
+ "pep440_rs",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -1401,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-io"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1412,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-render"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "sourcefield-core",
@@ -1420,14 +1446,14 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-wasm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "sourcefield-wasm-build"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "wasm-bindgen-cli-support",
@@ -1435,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "sourcefield-workspace"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1727,6 +1753,18 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unscanny"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9df2af067a7953e9c3831320f35c1cc0600c30d44d9f7a12b01db1cd88d6b47"
 
 [[package]]
 name = "untrusted"

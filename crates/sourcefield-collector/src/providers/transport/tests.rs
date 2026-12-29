@@ -1,5 +1,7 @@
 //! Deterministic work counters, cancellation and hostile response probes.
 
+mod policy;
+
 use super::*;
 use std::task::{Context, Waker};
 
@@ -315,7 +317,9 @@ async fn chunked_limit_is_checked_without_trusting_a_declared_length() {
     let length = response.content_length();
 
     // Act
-    let result = ctx.decode(Reply::Http(response), false).await;
+    let result = ctx
+        .decode(Reply::Http(response), false, EvidenceScope::Standard)
+        .await;
 
     // Assert
     server.join().unwrap();
@@ -395,7 +399,7 @@ fn http_freshness_never_overrides_revalidation_or_storage_restrictions() {
     let limits = controls.map(|value| {
         let mut fields = HeaderMap::new();
         fields.insert(CACHE_CONTROL, HeaderValue::from_static(value));
-        expiry(&fields)
+        EvidenceScope::Standard.expiry(&fields)
     });
 
     // Assert

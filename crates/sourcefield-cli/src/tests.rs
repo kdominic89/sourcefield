@@ -4,6 +4,7 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod history_policy;
+mod polling;
 
 mod release_diagnostics {
     use super::{Snapshot, SnapshotMode, fixture_config, require_live};
@@ -1023,6 +1024,7 @@ async fn access_fixture(
     fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
     let observed_request = std::cell::Cell::new(false);
     let access = CollectionAccess {
+        poll_directory: None,
         refresh_at: fixture_access().refresh_at,
         public_token: None,
         profile_token: credential.then(|| "test-only-token".into()),

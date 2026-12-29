@@ -6,6 +6,7 @@ mod extract;
 mod imports;
 mod modes;
 mod observations;
+mod polling;
 mod runtime;
 
 use std::{
@@ -228,6 +229,8 @@ async fn generate(options: GenerateOptions<'_>) -> Result<()> {
 /// Explicit collection access separates environment lookup from orchestration and test fixtures.
 #[derive(Default)]
 struct CollectionAccess {
+    /// Local polling metadata is independent of the consumer artifact tree.
+    poll_directory: Option<PathBuf>,
     /// Inject a fixed refresh boundary for deterministic outage tests.
     refresh_at: Option<OffsetDateTime>,
     /// Credential used only at fixed public GitHub origins.
@@ -242,6 +245,7 @@ impl CollectionAccess {
     /// Read credentials once; never serialize or log this resource bundle.
     fn from_environment() -> Self {
         Self {
+            poll_directory: polling::PollCache::directory(),
             refresh_at: None,
             public_token: first_non_empty_env(&["GH_TOKEN", "GITHUB_TOKEN"]),
             profile_token: first_non_empty_env(&["PROFILE_TOKEN"]),
@@ -350,8 +354,23 @@ where
 
     validate_config(&config).context("validate profile configuration")?;
     let source_path = assets_dir.join("source-snapshot.json");
-    let published_capture = read_observation_capture(&source_path, mode.is_offline())
+    let mut published_capture = read_observation_capture(&source_path, mode.is_offline())
         .context("read last published observation capture")?;
+
+    let poll_cache = access
+        .poll_directory
+        .filter(|_| !mode.is_offline())
+        .map(|dir| polling::PollCache::for_source(dir, &source_path));
+
+    if mode.permits_fallback()
+        && let (Some(cache), Some(previous)) = (&poll_cache, &mut published_capture)
+    {
+        cache.restore(
+            &source_path,
+            &mut previous.snapshot,
+            access.refresh_at.unwrap_or_else(OffsetDateTime::now_utc),
+        );
+    }
 
     let captured = if let Some(name) = replay_snapshot {
         std::borrow::Cow::Owned(
@@ -434,6 +453,13 @@ where
         Ok::<_, anyhow::Error>(current)
     })
     .await??;
+
+    // Release the online input before preparing the independent publication candidate.
+    drop(captured);
+
+    if !mode.is_offline() {
+        drop(published_capture.take());
+    }
 
     // Replay consumes an already published, approved snapshot. Credentials only authorize
     // new collection; requiring them again would make offline reproduction nondeterministic.
@@ -669,6 +695,13 @@ where
     // Commit checks all staged and original digests immediately before preparing backups.
     let report = transaction.commit()?;
 
+    // Only a committed, unchanged live poll may refresh local fallback eligibility.
+    if matches!(snapshot, std::borrow::Cow::Owned(_))
+        && let Some(cache) = poll_cache
+    {
+        cache.record(&record.inputs["source-snapshot.json"], prepared.snapshot());
+    }
+
     println!(
         "Published {} files; removed {} previously owned files.",
         report.written, report.removed
@@ -829,9 +862,7 @@ fn preserve_observation_time<'a>(
         return Ok(std::borrow::Cow::Borrowed(snapshot));
     }
 
-    let mut comparable = serde_json::to_value(snapshot)?;
-    comparable["fetched_at"] = serde_json::Value::String(previous.fetched_at.clone());
-    if comparable == serde_json::to_value(&previous)? {
+    if polling::unchanged(snapshot, &previous) {
         return Ok(std::borrow::Cow::Owned(previous));
     }
 

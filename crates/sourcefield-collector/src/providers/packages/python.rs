@@ -3,39 +3,74 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use sourcefield_core::package_policies::{
     Candidate, python_compatible, python_post_release, select, valid_selector,
 };
 
-use super::{Failure, Provider, Selection, Transport, Value, array, digest, string};
+use super::{DistributionMember, Failure, Provider, Selection, Transport, Value, digest, string};
+
+pub(super) type Selections = BTreeMap<String, Result<Selection, Failure>>;
+
+/// Borrow records from the single reserved body. A project can contain thousands
+/// of files with URLs and extra metadata that no selection needs to keep.
+#[derive(Deserialize)]
+struct Page<'a> {
+    name: String,
+    #[serde(default, deserialize_with = "listed_versions")]
+    versions: Option<Vec<String>>,
+    #[serde(borrow)]
+    files: Vec<&'a RawValue>,
+}
+
+/// Older indexes omit versions. An explicit null is not an authoritative list.
+fn listed_versions<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(input).map(Some)
+}
 
 pub(super) async fn fetch(
     ctx: &Transport,
     name: &str,
-    selector: &str,
-    target: Option<&str>,
-) -> Result<Selection, Failure> {
+    member: &DistributionMember,
+) -> Result<Selections, Failure> {
+    let target = member.target.as_deref();
     let mut headers = HeaderMap::new();
     headers.insert(
         ACCEPT,
-        HeaderValue::from_static("application/vnd.pypi.simple.v1+json"),
+        HeaderValue::from_static(super::super::transport::SIMPLE),
     );
 
     let url = format!("https://pypi.org/simple/{name}/");
-    let page: Value = serde_json::from_slice(&ctx.get_with(&url, headers).await?)
-        .map_err(|_| Failure::Invalid)?;
+    let body = ctx.get_with(&url, headers).await?;
 
-    if Provider::PyPi.canonical(string(&page, "name")?).as_deref() != Some(name) {
+    // Derived struct deserializers also accept positional tuples. The Simple
+    // API requires named fields and never defines an array representation.
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Failure::Invalid);
     }
 
-    let advertised = IndexVersions::read(&page)?;
+    let page: Page<'_> = serde_json::from_slice(&body).map_err(|_| Failure::Invalid)?;
 
-    let mut releases = BTreeMap::<&str, Vec<&str>>::new();
+    if Provider::PyPi.canonical(&page.name).as_deref() != Some(name) {
+        return Err(Failure::Invalid);
+    }
+
+    let advertised = page
+        .versions
+        .as_deref()
+        .map(IndexVersions::read)
+        .transpose()?;
+
+    let mut releases = BTreeMap::<String, Vec<String>>::new();
     let mut seen = BTreeMap::new();
 
-    for file in array(&page, "files")? {
-        let filename = string(file, "filename")?;
+    for record in page.files {
+        let file: Value = serde_json::from_str(record.get()).map_err(|_| Failure::Invalid)?;
+        let filename = string(&file, "filename")?;
+
         if filename.len() > 255 {
             return Err(Failure::Invalid);
         }
@@ -77,8 +112,12 @@ pub(super) async fn fetch(
         let hash = string(&file["hashes"], "sha256")?;
         digest(hash, 64)?;
 
-        if let Some(previous) = seen.insert(filename, file) {
-            if previous != file {
+        if let Some(previous) = seen.insert(filename.to_owned(), record) {
+            // Compare all metadata only on collision, including fields we never render.
+            let prior: Value =
+                serde_json::from_str(previous.get()).map_err(|_| Failure::Invalid)?;
+
+            if prior != file {
                 return Err(Failure::Invalid);
             }
 
@@ -95,14 +134,32 @@ pub(super) async fn fetch(
             continue;
         }
 
-        let files = releases.entry(version).or_default();
+        let files = releases.entry(version.to_owned()).or_default();
         match file.get("yanked") {
-            None | Some(Value::Bool(false)) => files.push(filename),
+            None | Some(Value::Bool(false)) => files.push(filename.to_owned()),
             Some(Value::Bool(true) | Value::String(_)) => (),
             _ => return Err(Failure::Invalid),
         }
     }
 
+    let mut results = Selections::new();
+
+    for selector in member.channels() {
+        results
+            .entry(selector.to_owned())
+            .or_insert_with(|| choose(name, selector, advertised.as_ref(), &releases));
+    }
+
+    Ok(results)
+}
+
+/// A missing or withdrawn pin must not affect a different selector.
+fn choose(
+    name: &str,
+    selector: &str,
+    advertised: Option<&IndexVersions<'_>>,
+    releases: &BTreeMap<String, Vec<String>>,
+) -> Result<Selection, Failure> {
     let candidates = releases
         .iter()
         .map(|(v, files)| Candidate::new(v, files.is_empty()));
@@ -123,10 +180,7 @@ pub(super) async fn fetch(
     }
 
     let mut result = Selection::new(version);
-    result.facts.artifacts = releases[version]
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
+    result.facts.artifacts = releases[version].clone();
     result.facts.artifacts.sort_unstable();
 
     Ok(result)
@@ -140,17 +194,11 @@ struct IndexVersions<'a> {
 }
 
 impl<'a> IndexVersions<'a> {
-    fn read(page: &'a Value) -> Result<Option<Self>, Failure> {
-        if page.get("versions").is_none() {
-            return Ok(None);
-        }
-
+    fn read(versions: &'a [String]) -> Result<Self, Failure> {
         let mut listed = BTreeSet::new();
         let mut posts = BTreeMap::new();
 
-        for value in array(page, "versions")? {
-            let version = value.as_str().ok_or(Failure::Invalid)?;
-
+        for version in versions.iter().map(String::as_str) {
             if !listed.insert(version) {
                 continue;
             }
@@ -163,7 +211,7 @@ impl<'a> IndexVersions<'a> {
             }
         }
 
-        Ok(Some(Self { listed, posts }))
+        Ok(Self { listed, posts })
     }
 
     fn resolve(&self, version: &str) -> Option<&'a str> {

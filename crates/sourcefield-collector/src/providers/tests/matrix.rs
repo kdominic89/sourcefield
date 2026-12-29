@@ -103,9 +103,15 @@ async fn fail_lookup(ctx: &Transport, job: &Job, selector: &str) -> Failure {
         let root = format!("https://api.github.com/repos/{}", report.repository);
         ctx.json(&root).await.unwrap_err()
     } else {
-        fetch(ctx, job.provider, &job.member, selector)
-            .await
-            .unwrap_err()
+        fetch(
+            ctx,
+            job.provider,
+            &job.member,
+            selector,
+            &mut Default::default(),
+        )
+        .await
+        .unwrap_err()
     }
 }
 

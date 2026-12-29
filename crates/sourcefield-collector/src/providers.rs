@@ -112,6 +112,7 @@ async fn fetch(
     provider: Provider,
     member: &DistributionMember,
     selector: &str,
+    batch: &mut packages::Batch,
 ) -> Result<Selection, Failure> {
     use Provider::*;
 
@@ -119,7 +120,7 @@ async fn fetch(
         NuGet => nuget::fetch(ctx, provider, member, selector).await,
         Npm | VsCodeMarketplace | WinGet => trust::fetch(ctx, provider, member, selector).await,
         CratesIo | PyPi | GoModules | Packagist | Hex | Opam | LuaRocks | MavenCentral => {
-            packages::fetch(ctx, provider, member, selector).await
+            packages::fetch(ctx, provider, member, selector, batch).await
         }
         GitHubReleases | GitHubContainerRegistry | DockerHub | OpenVsx | Homebrew | McpRegistry => {
             channels::fetch(ctx, provider, member, selector).await
@@ -314,6 +315,11 @@ impl Job {
         let mut observations = Vec::new();
         let mut seen = BTreeSet::new();
 
+        // The entire PyPI project comes from one revision. Keep its evidence
+        // deadline and revalidation status with all selections, even on no-store.
+        let mut batch = packages::Batch::default();
+        let mut shared = None;
+
         for selector in self.member.channels() {
             if !seen.insert(selector) {
                 continue;
@@ -324,13 +330,18 @@ impl Job {
                 || self.authority.clone(),
                 |inventory| format!("{}:{}", self.authority, inventory.revision),
             );
-            let ctx = Transport::new(self.run.clone(), self.provider, policy);
+            let ctx = shared
+                .take()
+                .unwrap_or_else(|| Transport::new(self.run.clone(), self.provider, policy));
+
             let result = match (self.error, discovered) {
                 (Some(error), _) => Err(error),
                 (None, Some(inventory)) => {
                     trust::fetch_discovered(&ctx, inventory, &self.member, selector).await
                 }
-                (None, None) => fetch(&ctx, self.provider, &self.member, selector).await,
+                (None, None) => {
+                    fetch(&ctx, self.provider, &self.member, selector, &mut batch).await
+                }
             };
 
             let now = OffsetDateTime::now_utc();
@@ -367,6 +378,11 @@ impl Job {
             }
 
             ctx.finish(observation.status == "live");
+
+            if self.provider == Provider::PyPi {
+                shared = Some(ctx);
+            }
+
             observations.push(observation);
         }
 

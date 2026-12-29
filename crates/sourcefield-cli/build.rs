@@ -79,7 +79,9 @@ fn collect_generator_sources(root: &Path, directory: &Path, names: &mut BTreeSet
             if !matches!(entry.file_name().to_str(), Some("target" | ".git")) {
                 collect_generator_sources(root, &path, names);
             }
-        } else if path.extension().is_some_and(|extension| extension == "rs")
+        } else if path
+            .extension()
+            .is_some_and(|extension| matches!(extension.to_str(), Some("rs" | "cjs")))
             || entry.file_name() == "Cargo.toml"
         {
             assert!(
@@ -107,6 +109,8 @@ fn collect_generator_sources(root: &Path, directory: &Path, names: &mut BTreeSet
 pub fn generator_fingerprint(root: &Path) -> String {
     let mut names = runtime_inputs(root).into_iter().collect::<BTreeSet<_>>();
     collect_generator_sources(root, &root.join("crates"), &mut names);
+    // The native verifier checks this exact lock. A change must invalidate replay identity.
+    names.insert("tools/publication-proof/package-lock.json".into());
     // Watching the directory also detects newly added or removed Rust sources and manifests.
     println!("cargo:rerun-if-changed={}", root.join("crates").display());
     let mut digest = Sha256::new();

@@ -10,7 +10,10 @@ use sourcefield_core::{
     Snapshot, release_repository, validate_repository_name,
 };
 
-use super::{Collector, NugetPackage, bounded_body, record, release_policy, send_read_request};
+use super::{
+    Collector, CollectorError, NugetPackage, bounded_body, record, record_status, release_policy,
+    send_read_request,
+};
 
 /// Require both visibility fields so incomplete or inconsistent evidence cannot authorize reads.
 #[derive(Deserialize)]
@@ -32,21 +35,23 @@ impl Collector {
             .collect::<BTreeSet<_>>();
 
         for repository in repositories {
-            let lines = self.fetch_release_lines(repository).await;
-            record(
-                snapshot,
-                &format!("{RELEASE_POLICY_SOURCE}{repository}"),
-                lines.is_some(),
-            );
+            let source = format!("{RELEASE_POLICY_SOURCE}{repository}");
 
-            if let Some(lines) = lines {
-                snapshot.release_lines.insert(repository.into(), lines);
+            match self.fetch_release_lines(repository).await {
+                Ok(lines) => {
+                    record(snapshot, &source, true);
+                    snapshot.release_lines.insert(repository.into(), lines);
+                }
+                Err(error) => record_status(snapshot, &source, error.source_status()),
             }
         }
     }
 
     /// Keep a repository atomic. A missing branch cannot stand in for a retired line.
-    async fn fetch_release_lines(&self, repository: &str) -> Option<Vec<ReleaseLine>> {
+    async fn fetch_release_lines(
+        &self,
+        repository: &str,
+    ) -> Result<Vec<ReleaseLine>, CollectorError> {
         // An anonymous read is already limited to public content by GitHub. A token
         // may see more, so require evidence of public visibility before using it.
         let identity = if self.token.is_some() {
@@ -56,7 +61,8 @@ impl Collector {
         };
 
         let policy = self.public_document(repository, None).await?;
-        let active = release_policy::active_lines(&policy, repository)?;
+        let active =
+            release_policy::active_lines(&policy, repository).ok_or_else(invalid_policy)?;
         let mut lines = Vec::with_capacity(active.len());
 
         // The parser bounds the active line count and rejects duplicate branches.
@@ -65,7 +71,7 @@ impl Collector {
 
             lines.push(ReleaseLine {
                 major,
-                frameworks: release_policy::frameworks(&props)?,
+                frameworks: release_policy::frameworks(&props).ok_or_else(invalid_policy)?,
                 versions: BTreeMap::new(),
             });
         }
@@ -75,26 +81,32 @@ impl Collector {
         if let Some(id) = identity
             && self.public_repository_id(repository).await? != id
         {
-            return None;
+            return Err(invalid_policy());
         }
 
-        Some(lines)
+        Ok(lines)
     }
 
     /// Check the exact GitHub repository, regardless of inventory filters or pagination.
-    async fn public_repository_id(&self, repository: &str) -> Option<NonZeroU64> {
+    async fn public_repository_id(&self, repository: &str) -> Result<NonZeroU64, CollectorError> {
         let url = format!("{}/repos/{repository}", self.github_api);
         let bytes = self.repository_response(self.client.get(url)).await?;
-        let access: RepositoryAccess<'_> = serde_json::from_slice(&bytes).ok()?;
+        let access: RepositoryAccess<'_> =
+            serde_json::from_slice(&bytes).map_err(|_| invalid_policy())?;
 
         (access.full_name.eq_ignore_ascii_case(repository)
             && !access.private
             && access.visibility == "public")
             .then_some(access.id)
+            .ok_or_else(invalid_policy)
     }
 
     /// Only the two fixed document paths can be requested. A branch is always a query value.
-    async fn public_document(&self, repository: &str, branch: Option<&str>) -> Option<Vec<u8>> {
+    async fn public_document(
+        &self,
+        repository: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<u8>, CollectorError> {
         let path = if branch.is_some() {
             "Directory.Build.props"
         } else {
@@ -116,17 +128,24 @@ impl Collector {
 
     /// Share the no-redirect client and public token. Partial content cannot establish
     /// either repository identity or a complete release policy.
-    async fn repository_response(&self, request: RequestBuilder) -> Option<Vec<u8>> {
-        let response = send_read_request(self.authorized(request)).await.ok()?;
+    async fn repository_response(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<Vec<u8>, CollectorError> {
+        let response = send_read_request(self.authorized(request)).await?;
 
         if response.status() != StatusCode::OK {
-            return None;
+            return Err(CollectorError::Http {
+                status: response.status(),
+            });
         }
 
-        bounded_body(response, release_policy::MAX_DOCUMENT_BYTES)
-            .await
-            .ok()
+        bounded_body(response, release_policy::MAX_DOCUMENT_BYTES).await
     }
+}
+
+fn invalid_policy() -> CollectorError {
+    CollectorError::Response("invalid release policy evidence".into())
 }
 
 /// Buffer at most one candidate per active major and package until pagination is complete.

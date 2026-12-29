@@ -21,7 +21,7 @@ fn compare_ids(left: &str, right: &str) -> Ordering {
 }
 
 impl PackageSnapshot {
-    /// A complete package observation includes both a version and a download count, even zero.
+    /// Cached NuGet data requires both a version and a download count, including zero.
     pub fn is_complete(&self) -> bool {
         self.version.is_some() && self.total_downloads.is_some()
     }
@@ -334,11 +334,92 @@ pub fn usable_observation(snapshot: &Snapshot) -> bool {
         && OffsetDateTime::parse(&snapshot.fetched_at, &Rfc3339).is_ok()
 }
 
+/// Check the refresh clock independently of the timestamps of each restored source.
+/// A partial refresh cannot renew evidence that originated in an older generation.
+pub(crate) struct CacheWindow<'a> {
+    cache: &'a Snapshot,
+    captured: OffsetDateTime,
+    now: OffsetDateTime,
+}
+
+impl<'a> CacheWindow<'a> {
+    fn at(cache: &'a Snapshot, now: OffsetDateTime) -> Option<Self> {
+        let captured = OffsetDateTime::parse(&cache.fetched_at, &Rfc3339).ok()?;
+
+        if !matches!(cache.schema_version, 1 | 2)
+            || cache.mode == SnapshotMode::Preview
+            || captured > now
+            || now - captured >= time::Duration::hours(36)
+        {
+            return None;
+        }
+
+        Some(Self {
+            cache,
+            captured,
+            now,
+        })
+    }
+
+    pub(crate) fn for_refresh(cache: &'a Snapshot, snapshot: &Snapshot) -> Option<Self> {
+        let now = if snapshot.fetched_at.is_empty() {
+            OffsetDateTime::now_utc()
+        } else {
+            OffsetDateTime::parse(&snapshot.fetched_at, &Rfc3339).ok()?
+        };
+
+        Self::at(cache, now)
+    }
+
+    pub(crate) fn source_date(&self, key: &str) -> Option<&'a str> {
+        if let Some(date) = self.cache.legacy_observed_at.get(key) {
+            let at = OffsetDateTime::parse(date, &Rfc3339).ok()?;
+
+            return (at <= self.captured && self.now - at < time::Duration::hours(36))
+                .then_some(date.as_str());
+        }
+
+        // WHY: Older partial captures can contain a fallback without its own date.
+        // The enclosing refresh time only dates successful reads in that generation.
+        if self.cache.mode == SnapshotMode::Partial
+            && self.cache.sources.iter().any(|source| {
+                source.source.eq_ignore_ascii_case(key) && source.status == DataStatus::Fallback
+            })
+        {
+            return None;
+        }
+
+        Some(&self.cache.fetched_at)
+    }
+}
+
+/// Check the exclusive 36-hour age limit before substituting an entire legacy capture.
+/// Typed distribution evidence is rechecked separately by the online collector.
+pub fn fallback_eligible(cache: &Snapshot, now: OffsetDateTime) -> bool {
+    let Some(window) = CacheWindow::at(cache, now) else {
+        return false;
+    };
+
+    cache
+        .legacy_observed_at
+        .keys()
+        .all(|key| window.source_date(key).is_some())
+        && cache
+            .sources
+            .iter()
+            .filter(|source| {
+                source.status == DataStatus::Fallback
+                    && (source.source.starts_with("nuget:")
+                        || source.source.starts_with(crate::RELEASE_POLICY_SOURCE))
+            })
+            .all(|source| window.source_date(&source.source).is_some())
+}
+
 /// Restore complete NuGet observations only when their source failed. Keep cached provenance.
 pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: &Config) {
-    if !usable_observation(cache) {
+    let Some(window) = CacheWindow::for_refresh(cache, snapshot) else {
         return;
-    }
+    };
 
     crate::restore_release_policies(config, snapshot, cache);
 
@@ -359,18 +440,33 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
                 || (package_matches(group, &cached.id) && owner_matches)
         });
 
-        let owner_failed = selected
+        let owner_key = selected
             .and_then(|group| publication_owner(config, group))
-            .is_some_and(|owner| {
-                snapshot.sources.iter().any(|source| {
-                    source
-                        .source
-                        .eq_ignore_ascii_case(&format!("nuget:owner:{owner}"))
-                        && source.status == DataStatus::Missing
-                })
-            });
+            .map(|owner| format!("nuget:owner:{owner}"));
+        let owner_status = owner_key.as_ref().and_then(|key| {
+            snapshot
+                .sources
+                .iter()
+                .find(|source| source.source.eq_ignore_ascii_case(key))
+                .map(|source| source.status)
+        });
+        let owner_failed = owner_status == Some(DataStatus::Missing);
 
         let source_key = format!("nuget:{}", cached.id.to_ascii_lowercase());
+        let Some(date) = window.source_date(&source_key) else {
+            continue;
+        };
+
+        // An authoritative rejection vetoes recovery through the other query.
+        if owner_status == Some(DataStatus::Partial)
+            || snapshot
+                .sources
+                .iter()
+                .any(|source| source.source == source_key && source.status == DataStatus::Partial)
+        {
+            continue;
+        }
+
         // A usable capture can still contain an unusable individual package observation.
         if cache.sources.iter().any(|source| {
             source.source.eq_ignore_ascii_case(&source_key)
@@ -385,7 +481,7 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
             .any(|source| source.source == source_key && source.status == DataStatus::Missing);
 
         // WHY: Older captures may label a version-only result as fallback. Test the
-        // actual payload against the same completeness rule as a live observation.
+        // actual payload before using it as a complete substitute for a failed read.
         if selected.is_none() || !cached.is_complete() || !(failed || owner_failed) {
             continue;
         }
@@ -405,6 +501,9 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
         snapshot
             .sources
             .retain(|source| source.source != source_key);
+        snapshot
+            .legacy_observed_at
+            .insert(source_key.clone(), date.to_owned());
         snapshot.sources.push(SourceStatus {
             source: source_key,
             status: DataStatus::Fallback,
@@ -567,7 +666,7 @@ pub fn render_project_readme(config: &Config) -> String {
 }
 
 /// Escape authored prose so approved text cannot inject HTML or Markdown links.
-fn markdown_text(value: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn markdown_text(value: &str) -> std::borrow::Cow<'_, str> {
     if !value.bytes().any(|byte| b"&<>\\[]*_`|\n\r".contains(&byte)) {
         return std::borrow::Cow::Borrowed(value);
     }
@@ -756,6 +855,7 @@ mod tests {
         };
 
         let mut snapshot = Snapshot {
+            fetched_at: "2026-10-01T01:00:00Z".into(),
             sources: vec![SourceStatus {
                 source: "nuget:owner:sample-labs".into(),
                 status: DataStatus::Missing,

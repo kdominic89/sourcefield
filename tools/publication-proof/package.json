@@ -1,0 +1,10 @@
+{
+  "name": "sourcefield-publication-proof",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned Sigstore verifier for authorized public npm discovery.",
+  "dependencies": {
+    "@sigstore/tuf": "5.0.2",
+    "sigstore": "5.0.3"
+  }
+}

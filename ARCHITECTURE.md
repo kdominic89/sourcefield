@@ -3,7 +3,7 @@
 ## Data flow
 
 Authored TOML and explicit organization imports are validated into one shared configuration.
-A refresh resolves each remote import once to a commit, collects allowed GitHub/NuGet observations
+A refresh resolves each remote import once to a commit, collects approved account and publication observations
 and records their provenance. A replay reads captured inputs without refreshing them. Stable layout
 assignments and authored overrides feed the graph, SVG, README and browser projections.
 
@@ -22,7 +22,7 @@ push or deploy. Consumer automation publishes an already validated candidate.
   The orbital module validates authored curve handles and derives radial endpoints. Family
   discovery happens before publication layout so new releases and retained plans share one
   measured canvas. The renderer reuses a borrowed family index across all three SVG variants.
-- `sourcefield-collector`: scoped public GitHub/NuGet collection and bounded discovery.
+- `sourcefield-collector`: scoped public collection and bounded discovery.
   Its release policy reader admits literal branch targets without evaluating build logic.
   Authenticated reads check public visibility and repository identity on both sides of
   each policy collection. A permissive refresh can recover dated targets before NuGet
@@ -106,9 +106,24 @@ replay have distinct provenance. Tokens are process inputs and never persisted w
 ## Version boundaries
 
 CLI release versions, configuration schema versions and generated state schema versions serve
-different contracts. The one-time migration converts known historic inputs into the current state
-schema; normal readers reject old and unknown formats. Migration code remains independently testable.
+different contracts. Configuration and snapshot readers support schemas 1 and 2. State and history
+readers support 3 and 4. A mixed history index names the schema of each immutable archive. Earlier
+formats require the migration tool. Unknown schemas fail before promotion.
 The release lock binds CLI, browser runtime, workflow source and artifact digests to one source commit.
+
+## Distribution boundaries
+
+The [decision records](docs/decisions/README.md) describe the boundaries. The native core owns
+provider keys, selector admission, member lineage, authority fingerprints and the resolved section
+order. It does not own HTTP clients. The collector dispatches by provider and reduces the results
+in configured order. It retains selected facts and dated statuses, never raw registry responses.
+The CLI checks replay inputs under the workspace lock before preparing projections.
+
+The shared section model contains exact links, availability, channel and grouping. SVG and Markdown
+consume those rows. The browser and Python reader independently check destinations, counts and
+schema boundaries. New channels never add graph nodes or infer repository visibility. Only linked
+package or module identities contribute to the combined package count. An image or an extension has
+its own unit. Missing observations cannot turn into zero downloads.
 
 ## Performance and memory
 

@@ -13,7 +13,7 @@ use crate::{
 #[derive(Debug, Error)]
 pub enum GraphError {
     /// Observation snapshot uses an unsupported schema; carries the rejected version.
-    #[error("unsupported observation snapshot schema: {0}; expected 1")]
+    #[error("unsupported observation snapshot schema: {0}; expected 1 or 2")]
     UnsupportedSnapshotVersion(u32),
     /// Configuration or generated graph exceeds the supported contract.
     #[error(transparent)]
@@ -63,7 +63,9 @@ pub fn prepare_profile(
     config: &Config,
     snapshot: &Snapshot,
 ) -> Result<PreparedProfile, GraphError> {
-    if snapshot.schema_version != 1 {
+    if !matches!(snapshot.schema_version, 1 | 2)
+        || (snapshot.schema_version == 1 && !snapshot.observations.is_empty())
+    {
         return Err(GraphError::UnsupportedSnapshotVersion(
             snapshot.schema_version,
         ));
@@ -101,7 +103,9 @@ pub fn build_prepared_state(
     let config = prepared.config();
     let snapshot = prepared.snapshot();
     let generated_at = generated_at.into();
-    let semantic_hash = semantic_hash(config, snapshot)?;
+    let sections = crate::project_sections(config, snapshot)?;
+    let additional_packages = crate::section_packages(&sections);
+    let semantic_hash = semantic_hash(config, snapshot, &sections)?;
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
 
@@ -505,7 +509,7 @@ pub fn build_prepared_state(
                 .map(|account| account.public_repositories)
         })
         .try_fold(0u32, |total, count| {
-            count.map(|count| total.saturating_add(count))
+            count.and_then(|count| total.checked_add(count))
         });
 
     // A partial subtotal must never look like the download total for all published packages.
@@ -519,13 +523,14 @@ pub fn build_prepared_state(
                 .and_then(|item| item.total_downloads)
         })
         .try_fold(0u64, |total, count| {
-            count.map(|count| total.saturating_add(count))
+            count.and_then(|count| total.checked_add(count))
         })
         .filter(|_| {
-            config
-                .publications
-                .iter()
-                .any(|group| !group.packages.is_empty())
+            additional_packages == 0
+                && config
+                    .publications
+                    .iter()
+                    .any(|group| !group.packages.is_empty())
         });
 
     for node in &mut nodes {
@@ -541,6 +546,7 @@ pub fn build_prepared_state(
         node.y = node.y.clamp(padding, config.render.height as f32 - padding);
     }
 
+    let extra = crate::section_height(&sections, config.render.width);
     let state = ProfileState {
         icons: config.icons.clone(),
         organizations: config
@@ -554,7 +560,12 @@ pub fn build_prepared_state(
                 maintainer: domain.maintainer.clone(),
             })
             .collect(),
-        schema: crate::STATE_SCHEMA_VERSION,
+        schema: if sections.is_empty() {
+            crate::STATE_SCHEMA_VERSION
+        } else {
+            4
+        },
+        sections,
         presentation: config.presentation.clone(),
         interests: config.interests.clone(),
         learning: config.learning.clone(),
@@ -569,7 +580,7 @@ pub fn build_prepared_state(
             show_technology_labels: config.render.show_technology_labels,
             show_details: config.render.detail_level == "detailed",
             width: config.render.width,
-            height: config.render.height,
+            height: config.render.height.saturating_add(extra),
             motion_seconds: config.render.motion_seconds,
         },
         profile: StateProfile {
@@ -591,11 +602,12 @@ pub fn build_prepared_state(
             followers: (!snapshot.user.login.is_empty()
                 && source_available(snapshot, "github:user"))
             .then_some(snapshot.user.followers),
-            package_count: config
-                .publications
-                .iter()
-                .map(|publication| publication.packages.len() as u32)
-                .sum(),
+            package_count: additional_packages as u32
+                + config
+                    .publications
+                    .iter()
+                    .map(|publication| publication.packages.len() as u32)
+                    .sum::<u32>(),
             package_downloads,
             contribution_total: snapshot.contributions.as_ref().map(|value| value.total),
             // The pipeline resolves CLI, environment, and config opt-in before handing off data.
@@ -695,7 +707,11 @@ fn add_discovered_repositories(
 }
 
 /// Hash semantic input after canonical ordering, excluding volatile observation metadata.
-fn semantic_hash(config: &Config, snapshot: &Snapshot) -> Result<String, serde_json::Error> {
+fn semantic_hash(
+    config: &Config,
+    snapshot: &Snapshot,
+    sections: &[crate::PublicationSection],
+) -> Result<String, serde_json::Error> {
     #[derive(Serialize)]
     struct SemanticSnapshot<'a> {
         schema_version: u32,
@@ -717,6 +733,12 @@ fn semantic_hash(config: &Config, snapshot: &Snapshot) -> Result<String, serde_j
     struct Payload<'a> {
         config: &'a Config,
         snapshot: SemanticSnapshot<'a>,
+        // A tag may point to different content without changing the displayed version.
+        // Borrow the underlying facts and sort by identity to exclude timing and arrival order.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        facts: Vec<(&'a str, &'a str, &'a str, &'a crate::ReleaseFacts)>,
+        #[serde(skip_serializing_if = "slice_empty")]
+        sections: &'a [crate::PublicationSection],
     }
 
     struct HashWriter(Sha256);
@@ -733,7 +755,28 @@ fn semantic_hash(config: &Config, snapshot: &Snapshot) -> Result<String, serde_j
         }
     }
 
+    fn slice_empty<T>(s: &[T]) -> bool {
+        s.is_empty()
+    }
+
+    let mut facts = snapshot
+        .observations
+        .iter()
+        .map(|o| {
+            (
+                o.distribution.as_str(),
+                o.name.as_str(),
+                o.selector.as_str(),
+                &o.facts,
+            )
+        })
+        .collect::<Vec<_>>();
+
+    facts.sort_unstable_by_key(|&(d, n, s, _)| (d, n, s));
+
     let payload = Payload {
+        facts,
+        sections,
         config,
         snapshot: SemanticSnapshot {
             schema_version: snapshot.schema_version,

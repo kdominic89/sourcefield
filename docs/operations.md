@@ -44,6 +44,26 @@ For imported projects, check the project ID in the placement error. A radius mus
 between 1 and 200 inclusive. If a label cannot fit even in the middle column, shorten its surface
 label or prefix. If the grid has no free slot, check the occupied positions and radii instead.
 
+## Upgrade to distribution sections
+
+1. Save a complete consumer revision including its lock, workflow, manifests, configuration,
+   assets, history and browser runtime. Pin any moving import to a compatible source for rollback.
+2. Upgrade the generator and runtime together. Upgrade readers before a shared manifest starts
+   emitting schema 2. Profiles on 0.2.0 can upgrade directly or via 0.2.1 using compatible inputs.
+   Refresh online for missing prerelease evidence. Existing schema 1 configuration remains valid.
+3. Add [sections](providers.md) with schema 2. A capture with distribution observations uses
+   snapshot 2. A projected state with sections uses schema 4. On live append the index records
+   the schema of every entry and preserves the bytes of older archives. Verify the current view,
+   navigate both kinds of archive and run validation and locked replay before publishing.
+4. On rollback restore the complete previous revision and its import bindings. A 0.2.x generator
+   cannot replay a schema 2 distribution configuration or open a mixed history index.
+
+Permissive online recovery requires a matching observation younger than 36 hours at the time
+of refresh. A shorter provider expiry wins. A failed retry cannot renew that age. Denial,
+withdrawal, conflicting authority and invalid evidence cannot revive an earlier verified link.
+A missing source timestamp is insufficient when the retained partial capture contains a
+previous fallback. Historical replay validates dates relative to the recorded capture.
+
 ## Explicit destinations
 
 `sourcefield generate --root PATH` resolves consumer input/output paths below that root. Select asset
@@ -72,11 +92,11 @@ stale authored facts fail closed. Diagnostics distinguish unsupported record sch
 generator build, changed authored input and damaged captured bytes. After a generator upgrade,
 regenerate with the matching CLI/runtime before validating or replaying that generation.
 
-Generation records use envelope schema 2 and bind six inputs: resolved configuration, retained source
-snapshot, effective render snapshot, import capture, layout and current profile state. This generator
-accepts only envelope schema 2. Records from older generators fail the exact generator identity check;
-regenerate with a matching CLI/runtime pair after upgrading. Profile configuration schema 1 and
-profile state schema 3 remain unchanged. Direct-authored assets created before capture support remain valid
+A generation record binds the resolved configuration, retained source snapshot, effective render
+snapshot, import capture, layout and current state. Envelope 3 is required when the resolved
+configuration or effective snapshot uses schema 2. Otherwise the generator writes envelope 2.
+The six input roles do not change. A different generator identity requires regeneration with
+the matching CLI and runtime. Direct-authored assets created before capture support remain valid
 only when they contain no imports, resolved configuration, generation record or capture/layout metadata.
 
 Offline previews, locked replay and `--no-history` retain the existing history index and every indexed
@@ -177,8 +197,8 @@ converted inputs must remain identifiable; unknown formats are errors, not guess
 
 Keep the original data and matching runtime, including uncommitted files. Before promoting a migrated
 consumer, verify current and historical browser views, generation after migration, retention and a
-complete rollback. Normal CLI/browser readers use the current schema only; legacy conversion remains
-in the migration tool. Do not substitute today's metrics for absent historical facts.
+complete rollback. The current CLI and browser read state schemas 3 and 4. Use the migration tool
+for earlier formats. Do not substitute today's metrics for absent historical facts.
 
 For the existing README format, migration wraps the exact legacy Projects table in managed
 project markers while preserving its original text. Duplicate headings, partial markers and

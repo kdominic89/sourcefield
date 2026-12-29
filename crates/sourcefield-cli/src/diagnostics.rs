@@ -60,6 +60,10 @@ pub(crate) fn require_live(config: &Config, snapshot: &Snapshot, strict: bool) -
         approved.insert(format!("github:repositories:{owner}"));
     }
 
+    for binding in config.distributions.iter().filter(|d| d.enabled) {
+        approved.insert(format!("distribution:{}", binding.id));
+    }
+
     for group in &config.publications {
         if let Some(repo) = release_repository(config, group) {
             approved.insert(format!("{RELEASE_POLICY_SOURCE}{repo}"));

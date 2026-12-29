@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+pep440_rs.workspace = true
+semver.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

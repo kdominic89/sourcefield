@@ -3,6 +3,11 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod distributions;
+pub mod package_policies;
+mod section_layout;
+pub use distributions::*;
+pub use section_layout::*;
 mod constants;
 mod icons;
 mod presentation_layout;
@@ -36,9 +41,9 @@ pub use model::*;
 pub use organizations::*;
 pub use privacy::scope_snapshot;
 pub use registry::{
-    PackageIndex, expanded_config, package_label, package_matches, publication_owner,
-    publication_repository, render_package_readme_prepared, render_project_readme,
-    restore_package_cache, usable_observation, valid_package_id,
+    PackageIndex, expanded_config, fallback_eligible, package_label, package_matches,
+    publication_owner, publication_repository, render_package_readme_prepared,
+    render_project_readme, restore_package_cache, usable_observation, valid_package_id,
 };
 pub use repository_captions::{RepositoryCaptionConfig, RepositoryCaptionSource};
 pub use validate::{

@@ -1,7 +1,9 @@
 # Configuration and content lifecycle
 
-`config/profile.toml` is consumer-owned TOML with `schema_version = 1`. The Rust `Config` and
-`OrganizationManifest` types document every supported field. Unknown fields, unsupported versions,
+`config/profile.toml` is consumer-owned TOML. Use `schema_version = 2` for a profile or
+organization manifest that declares distributions. Version 1 remains readable for files
+without distributions. The Rust `Config` and `OrganizationManifest` types document every
+supported field. Unknown fields, unsupported versions,
 duplicate identities, invalid references and stale explicit layout overrides are errors.
 `examples/organization.toml` is synthetic canonical organization content.
 Projects can select a built-in or consumer-owned `icon` independently of their existing `visual`.
@@ -57,11 +59,85 @@ Package versions are observed data. Approved owner/family discovery can include 
 packages automatically. Repository discovery does not automatically approve a new prominent project,
 its description or access to private implementation details.
 
+## Add a distribution section
+
+For a first preview, use a copy of the [sample profile](../config/profile.toml). Change its
+first line to `schema_version = 2`, then append this section. The sample already has a
+`personal` domain. Replace the illustrative names with public packages you intend to list.
+
+```toml
+[[distributions]]
+id = "toolkit-js"
+domain = "personal"
+family = "toolkit"
+label = "JavaScript toolkit"
+provider = "npm"
+source = "public"
+layout = "grouped"
+enabled = true
+members = [
+  { name = "@example-kit/core", group = "Libraries", selectors = ["latest", "next"] },
+  { name = "@example-kit/cli", group = "Tools" },
+  { name = "@example-kit/inspect", group = "Tools", planned = true }
+]
+```
+
+The first package has two independent tag lookups. The CLI uses the default `latest`
+tag. The last member reserves a place without making a request. Without eligible
+observations, an offline preview can show the names and plans but cannot establish a
+publication. See [provider examples](providers.md) for all 18 identifiers and the
+live qualification command.
+
+### Choose the owner and identity
+
+- Give each section a unique `id`, a stable `family` key, a nonempty `label` and one
+  `provider`. Inline sections must name an existing `domain`. Set `project` only to an
+  existing public project ID in that domain. A shared family name alone does not establish
+  a repository relationship.
+- In an organization manifest, omit `domain` or use the manifest's own ID. Keep `id`,
+  `family` and `project` local. Composition qualifies all three and sets the resolved
+  configuration version to 2. Package names and selectors keep their provider spelling.
+  See [one project with two sections](families.md#one-project-with-two-sections).
+- The only supported `source` is `"public"`, also the default. Choose a provider and
+  native `name` instead of supplying a registry URL. A canonical name may occur once per
+  provider across the composed distributions. Put multiple selectors on one member.
+- NuGet, crates.io, GitHub Releases and Marketplace compare canonical IDs in lowercase.
+  PyPI also collapses runs of `.`, `-` and `_` to a single dash. Use the native spelling
+  for other providers. For npm, an allowed name or scope cannot overlap a different
+  inventory's claim or an explicit member in another section.
+- A member accepts optional `label`, `group`, `selectors`, `target`, `planned` and
+  `report`. The label is display text. A group controls presentation. A single target
+  constrains the member's lookups. Provider-specific syntax and identity rules apply.
+  Configure an explicit tag or digest for each image, including a literal `latest` tag.
+- Every section needs members or an authorized npm `manifest`. Marketplace and
+  WinGet require a `report` for every non-planned member, even while disabled.
+  Other providers and planned members cannot carry reports. See
+  [publication evidence](evidence.md) before enabling discovery or a report producer.
+- `enabled` defaults to true. A disabled section still needs valid configuration.
+  It contributes no requests or displayed rows. Changing the binding, including its
+  layout or labels, changes the policy fingerprint and can make old observations ineligible.
+
+### Limits and updates
+
+Configuration accepts up to 128 sections, 32 distinct selectors per member and 4,096
+selector slots across sections. Omitted selectors consume one slot. Collection limits the
+combined enabled roster to 512 members. Names are ASCII and at most 214 bytes. Selectors
+and targets are at most 128 bytes and cannot have empty, `.` or `..` path components.
+Provider grammars can be narrower. Unknown fields and duplicate identities are errors.
+
+The [offline walkthrough](../README.md) shows how to generate and validate a disposable
+preview. For real data, run an authorized live refresh and inspect each source status.
+Keep the matched generator, configuration, captured inputs and output together. A capture
+with observations needs snapshot schema 2. A state with distribution sections needs
+state schema 4. Older readers cannot be assumed to accept these fields. Restore a complete
+compatible generation for rollback.
+
 ## Input consistency
 
 A profile must produce at least one node. List each GitHub organization once, ignoring case.
 Each technology affinity and each technology within a publication must also be unique in its
-list. Package IDs are global. An explicit package ID must not fall under a different group's
+list. In the legacy NuGet `[[publications]]` model, package IDs are global. An explicit
+package ID must not fall under a different group's
 discovery prefix, even for a different owner. A package group without a matching project links to its owning domain.
 Package version labels use registry observations, independently of descriptive text.
 
@@ -220,6 +296,7 @@ preserves approved project coordinates, radii and weights in consumer-owned layo
 `collection.history_limit` must be in `1..=256`. Retention, the archive writer and the reader share
 that bound; rollover removes the oldest retained entry instead of constructing an unreadable archive.
 
-Authored NuGet links use `https://www.nuget.org/packages/{id}` with an optional trailing slash.
+Authored links in legacy NuGet publications use `https://www.nuget.org/packages/{id}`
+with an optional trailing slash.
 The path ID must match the package ID case-insensitively. Credentials, extra path segments, query
 strings, fragments and alternative hosts are rejected rather than copied into managed Markdown.

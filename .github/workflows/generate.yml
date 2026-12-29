@@ -18,6 +18,14 @@ on:
       locked:
         type: boolean
         default: false
+      verify_npm_provenance:
+        description: Provision the pinned verifier for approved npm discovery
+        type: boolean
+        default: false
+      publication_refresh_id:
+        description: Expected single-use identifier for the signed catalog checks
+        type: string
+        default: ''
       include_private_count:
         description: Include only the aggregate number of owned private repositories when PROFILE_TOKEN is available
         type: boolean
@@ -66,10 +74,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 generator/scripts/bootstrap_release.py --lock consumer/sourcefield.lock.json --destination "$RUNNER_TEMP/sourcefield-install"
+      - name: Provision the locked npm provenance verifier
+        if: inputs.verify_npm_provenance && !inputs.offline && !inputs.locked
+        run: |
+          verifier="$RUNNER_TEMP/publication-proof"
+          mkdir -p "$verifier"
+          cp generator/tools/publication-proof/package{,-lock}.json "$verifier/"
+          npm ci --prefix "$verifier" --ignore-scripts --no-audit --no-fund
+          printf 'SOURCEFIELD_NPM_PROOF_ROOT=%s\n' "$verifier" >> "$GITHUB_ENV"
       - name: Generate and validate in a separate candidate tree
         env:
           PROFILE_TOKEN: ${{ secrets.PROFILE_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
+          SOURCEFIELD_REFRESH_ID: ${{ inputs.publication_refresh_id }}
           CONSUMER_CONFIG: ${{ inputs.config }}
           CONSUMER_READMES: ${{ inputs.readmes }}
           OFFLINE: ${{ inputs.offline }}

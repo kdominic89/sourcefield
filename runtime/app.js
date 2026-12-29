@@ -68,7 +68,7 @@ const app = {
 
 /** Load canonical state, initialize the selected engine, and start the visual loop. */
 async function boot() {
-    const response = await fetch('./profile-state.json', { cache: 'no-store' });
+    const response = await fetch('./profile-state.json', { cache: 'no-store', redirect: 'error' });
     if (!response.ok) throw new Error(`State ${response.status}`);
     app.state = validateState(await response.json());
     LOGICAL_WIDTH = app.state.canvas.width;
@@ -386,10 +386,11 @@ function renderMetrics() {
         ...(app.state.profile?.variant === 'organization' ? [] : [['PERSONAL', stats.personal_public_repositories]]),
         ['ORG', stats.organization_public_repositories],
         ['PACKAGES', stats.package_count],
-        ...(app.state.profile?.variant === 'organization'
-            ? [['DOWNLOADS', stats.package_downloads], ...(stats.followers == null ? [] : [['FOLLOWERS', stats.followers]])]
-            : [['FOLLOWERS', stats.followers]]),
     ];
+
+    const organization = app.state.profile?.variant === 'organization';
+    if (organization && !sectionPackageCount(app.state.sections)) signals.push(['DOWNLOADS', stats.package_downloads]);
+    if (!organization || stats.followers != null) signals.push(['FOLLOWERS', stats.followers]);
 
     // Absence means collection was disabled or unavailable; a known zero is still an observation.
     if (app.state.profile?.variant !== 'organization' && stats.private_repository_count != null) {
@@ -716,7 +717,7 @@ function detailItem(node, value) {
 /** Present approved node content using text nodes and safe public links. */
 function openDetails(node) {
     app.dirty = true;
-    app.selected = node;
+    app.selected = node.id ? node : null;
     detailKind.textContent = `${node.kind}${node.scope ? ` / ${node.scope}` : ''}`;
     detailTitle.textContent = node.label;
     detailSummary.textContent = node.summary;
@@ -741,6 +742,9 @@ function openDetails(node) {
     }
 
     detailLink.hidden = !node.url;
+    document.querySelector('#detail-link-label').textContent = 'Open public source';
+    detailLink.removeAttribute('aria-label');
+    detailLink.removeAttribute('href');
     if (node.url && safePublicUrl(node.url)) detailLink.href = node.url;
     else detailLink.hidden = true;
     detailPanel.classList.add('is-open');
@@ -763,6 +767,10 @@ function closeDetails() {
     detailPanel.classList.remove('is-open');
     detailPanel.setAttribute('aria-hidden', 'true');
     detailPanel.inert = true;
+    detailList.replaceChildren();
+    detailLink.removeAttribute('href');
+    detailLink.removeAttribute('aria-label');
+    detailLink.hidden = true;
     const wasOpen = app.detailsOpen;
     const initiator = app.returnFocus;
     app.detailsOpen = false;
@@ -1121,8 +1129,187 @@ function cancelPointer() {
     stage.classList.remove('is-dragging');
 }
 
+/** Keep selector and status visible even when the member has no public destination. */
+function publicationText(row) {
+    return [
+        row.label !== row.name && row.label, row.name, [row.selector, row.version].filter(Boolean).join(' / '),
+        [row.status, row.verified && 'verified', row.deprecated && 'deprecated'].filter(Boolean).join(' / '),
+    ].filter(Boolean);
+}
+
+/** Match the accessible name of the independently generated SVG. */
+function publicationName(section, row) {
+    return [section.provider, ...publicationText(row)].join(' / ');
+}
+
+/** Keep section totals in provider-native units, separate from the legacy graph counters. */
+function sectionCaption(section) {
+    const labels = {
+        nuget: 'NuGet', npm: 'npm', 'crates-io': 'crates.io', pypi: 'PyPI', 'go-modules': 'Go modules',
+        packagist: 'Packagist', hex: 'Hex', opam: 'opam', luarocks: 'LuaRocks', 'maven-central': 'Maven Central',
+        'github-releases': 'GitHub Releases', ghcr: 'GitHub Container Registry', 'docker-hub': 'Docker Hub',
+        'vscode-marketplace': 'VS Code Marketplace', 'open-vsx': 'Open VSX', homebrew: 'Homebrew',
+        winget: 'WinGet', 'mcp-registry': 'MCP Registry',
+    };
+    const { provider, count } = section;
+    const one = count === 1;
+    let unit = one ? 'PACKAGE' : 'PACKAGES';
+
+    if (provider === 'go-modules') unit = one ? 'MODULE' : 'MODULES';
+    if (provider === 'github-releases') unit = one ? 'RELEASE' : 'RELEASES';
+    if (['ghcr', 'docker-hub'].includes(provider)) unit = one ? 'IMAGE REPOSITORY' : 'IMAGE REPOSITORIES';
+    if (['vscode-marketplace', 'open-vsx'].includes(provider)) unit = one ? 'LISTING' : 'LISTINGS';
+    if (['homebrew', 'winget'].includes(provider)) unit = one ? 'INSTALL RECORD' : 'INSTALL RECORDS';
+    if (provider === 'mcp-registry') unit = one ? 'DIRECTORY ENTRY' : 'DIRECTORY ENTRIES';
+
+    return `${labels[provider].toUpperCase()} / ${count} ${unit}${plannedCaption(section.rows)}`;
+}
+
+/** Planned identities contribute to their own subtotal once, regardless of selectors. */
+function plannedCaption(rows) {
+    const plans = new Set(rows.filter(row => row.status === 'planned').map(row => row.name));
+
+    return plans.size ? ` / ${plans.size} PLANNED` : '';
+}
+
+/** Release sections count published tags. Other providers count each member once across channels. */
+function publishedCount(provider, rows) {
+    const keys = new Set();
+
+    for (const row of rows) {
+        if (!row.url) continue;
+
+        keys.add(provider === 'github-releases' ? JSON.stringify([row.name, row.version]) : row.name);
+    }
+
+    return keys.size;
+}
+
+/** Use the same subgroup caption for direct navigation and SVG validation. */
+function groupCaption(provider, label, rows) {
+    const count = publishedCount(provider, rows);
+
+    return `${label || 'Other'} / ${count}${plannedCaption(rows)}`;
+}
+
+/** A registry listing may move as new releases arrive. Identify it separately from a version link. */
+function publicationLinkLabel(provider) {
+    if (['packagist', 'luarocks', 'ghcr', 'docker-hub', 'vscode-marketplace', 'homebrew'].includes(provider)) {
+        return 'Open current listing';
+    }
+
+    if (provider === 'winget') return 'Open manifest';
+    if (provider === 'mcp-registry') return 'Open registry record';
+
+    return 'Open release';
+}
+
+/** Keep registry rows independent of graph node identifiers and simulation coordinates. */
+function inspectPublication(section, row) {
+    openDetails({
+        kind: section.provider,
+        label: row.label || row.name,
+        summary: publicationName(section, row),
+        tags: [section.label, row.group].filter(Boolean),
+        url: row.url,
+    });
+
+    if (row.url) {
+        const label = publicationLinkLabel(section.provider);
+        document.querySelector('#detail-link-label').textContent = label;
+        detailLink.setAttribute('aria-label', `${label}: ${publicationName(section, row)}`);
+    }
+}
+
+/** Expose the same member through the inspector and an independent native link. */
+function publicationItem(section, row) {
+    const item = document.createElement('li');
+    item.dataset.member = row.name;
+    item.dataset.selector = row.selector;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = publicationName(section, row);
+    button.addEventListener('click', () => inspectPublication(section, row));
+    item.append(button);
+
+    if (row.url) {
+        const link = document.createElement('a');
+        link.href = row.url;
+        link.rel = 'noreferrer';
+        link.textContent = publicationLinkLabel(section.provider);
+        link.setAttribute('aria-label', `${link.textContent}: ${button.textContent}`);
+        item.append(link);
+    }
+
+    return item;
+}
+
+/** Subgroups are contiguous in the projection, so headings and member order remain stable. */
+function sectionBlocks(section) {
+    return section.layout === 'grouped' ? Map.groupBy(section.rows, row => row.group) : new Map([['', section.rows]]);
+}
+
+/** Check the design-plane height contract without resolving auto again or sampling viewport fonts. */
+function sectionHeight(section) {
+    const detailed = section.layout === 'detailed';
+    const columns = detailed ? 1 : 3;
+    let height = 72 + 24;
+
+    for (const rows of sectionBlocks(section).values()) {
+        if (section.layout === 'grouped') height += 44;
+
+        for (let start = 0; start < rows.length; start += columns) {
+            let wraps = 0;
+
+            for (const row of rows.slice(start, start + columns)) {
+                const name = Math.ceil(row.name.length / (detailed ? 92 : 52)) - 1;
+                const text = row.selector.length + (row.version ? row.version.length + 3 : 0);
+                const release = Math.ceil(text / (detailed ? 58 : 52)) - 1;
+                wraps = Math.max(wraps, detailed ? Math.max(name, release) : name + release);
+            }
+
+            height += 82 + 21 * wraps;
+        }
+    }
+
+    return height;
+}
+
+/** Preserve the producer's resolved layout and reading order at every viewport size. */
+function renderSections() {
+    const host = document.querySelector('#publication-sections');
+    host.replaceChildren();
+
+    for (const section of app.state.sections ?? []) {
+        if (app.domain !== null && app.domain !== section.domain) continue;
+
+        const panel = document.createElement('section');
+        panel.dataset.sectionId = section.id;
+        panel.dataset.layout = section.layout;
+        const heading = document.createElement('h2');
+        heading.textContent = `${section.label} / ${sectionCaption(section)}`;
+        panel.append(heading);
+
+        for (const [label, rows] of sectionBlocks(section)) {
+            if (section.layout === 'grouped') {
+                const title = document.createElement('h3');
+                title.textContent = groupCaption(section.provider, label, rows);
+                panel.append(title);
+            }
+
+            const list = document.createElement('ul');
+            for (const row of rows) list.append(publicationItem(section, row));
+
+            panel.append(list);
+        }
+
+        host.append(panel);
+    }
+}
+
 /** Render a keyboard and narrow-screen alternative to the spatial graph. */
 function renderNavigation() {
+    renderSections();
     const list = document.querySelector('#node-list');
     list.replaceChildren();
     const nodes = app.nodes.filter(node => node.kind !== 'domain' &&
@@ -1265,6 +1452,84 @@ function parseProfileSvg(source) {
     return document.importNode(svg, true);
 }
 
+/** Validate visible text inside the same anchor that supplies the click and keyboard target. */
+function bindPublicationCard(card, section, row) {
+    const name = publicationName(section, row);
+    const links = card.querySelectorAll('a');
+    const target = row.url ? links[0] : card;
+    const text = publicationText(row);
+    const lines = [...card.querySelectorAll('text')];
+
+    if (card.dataset.member !== row.name || card.dataset.selector !== row.selector ||
+        card.dataset.status !== row.status || card.getAttribute('aria-label') !== name ||
+        links.length !== Number(Boolean(row.url)) || !target || target.getAttribute('aria-label') !== name ||
+        target.getAttribute('href') !== row.url || !target.querySelector('rect') ||
+        lines.length !== text.length ||
+        lines.some((line, i) => line.textContent !== text[i] || !target.contains(line))) {
+        throw new Error('Invalid publication card');
+    }
+
+    if (row.url) return;
+
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.addEventListener('click', () => inspectPublication(section, row));
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            inspectPublication(section, row);
+        }
+    });
+}
+
+/** Check the detached SVG against the admitted state before making any destination interactive. */
+function bindPublicationSections(svg, sections) {
+    const panels = svg.querySelectorAll('[data-module="distribution"]');
+
+    if (panels.length !== sections.length) throw new Error('Invalid publication panel count');
+
+    sections.forEach((section, index) => {
+        const panel = panels[index];
+        const cards = panel.querySelectorAll('[data-member]');
+        const groups = panel.querySelectorAll('[data-group]');
+        const expected = section.layout === 'grouped' ? sectionBlocks(section) : new Map();
+        const links = panel.querySelectorAll('a');
+        const caption = sectionCaption(section);
+        const headings = panel.querySelectorAll(':scope > text');
+
+        if (panel.dataset.sectionId !== section.id || panel.dataset.provider !== section.provider ||
+            panel.dataset.layout !== section.layout || panel.dataset.domain !== section.domain ||
+            headings.length !== 2 || headings[0].textContent !== section.label || headings[1].textContent !== caption ||
+            panel.getAttribute('aria-label') !== `${section.label} / ${caption}` || panel.closest('a') ||
+            cards.length !== section.rows.length || groups.length !== expected.size ||
+            links.length !== section.rows.filter(row => row.url).length) {
+            throw new Error('Invalid publication panel');
+        }
+
+        let groupIndex = 0;
+        for (const [label, rows] of expected) {
+            const group = groups[groupIndex++];
+            const heading = groupCaption(section.provider, label, rows);
+
+            if (group.dataset.group !== label || group.getAttribute('aria-label') !== heading ||
+                group.querySelector('text')?.textContent !== heading) {
+                throw new Error('Invalid publication group');
+            }
+        }
+
+        section.rows.forEach((row, i) => {
+            const card = cards[i];
+            const group = card.closest('[data-group]')?.dataset.group;
+
+            if (group !== (section.layout === 'grouped' ? row.group : undefined) || card.closest('a')) {
+                throw new Error('Invalid publication membership');
+            }
+
+            bindPublicationCard(card, section, row);
+        });
+    });
+}
+
 /** Restore timing whenever visibility or motion policy may have recreated CSS effects. */
 function syncProfileAnimations() {
     const svg = document.querySelector('#profile-view svg');
@@ -1350,7 +1615,8 @@ async function loadProfile() {
     const request = ++app.profileRequest;
 
     try {
-        const response = await fetch(`./sourcefield.${mediaLight.matches ? 'light' : 'dark'}.svg`);
+        const path = `./sourcefield.${mediaLight.matches ? 'light' : 'dark'}.svg`;
+        const response = await fetch(path, { redirect: 'error' });
 
         if (!response.ok) throw new Error('Profile unavailable');
 
@@ -1359,6 +1625,7 @@ async function loadProfile() {
         if (request !== app.profileRequest) return;
 
         const svg = parseProfileSvg(source);
+        if (app.state) bindPublicationSections(svg, app.state.sections ?? []);
         // The semantic list remains the complete accessible representation of the graphic.
         svg.setAttribute('role', 'group');
         svg.setAttribute('aria-label', 'Project field. Use the project list for details.');
@@ -1424,7 +1691,7 @@ function updateLayer() {
 
 /** Validate the complete producer protocol before publishing any selectable history entries. */
 function validatedHistoryEntries(index) {
-    if (index?.schema_version !== 3 || !Array.isArray(index.states) || index.states.length > 256) {
+    if (![3, 4].includes(index?.schema_version) || !Array.isArray(index.states) || index.states.length > 256) {
         throw new Error('Unsupported history format or capacity; run the explicit migration tool');
     }
 
@@ -1433,6 +1700,10 @@ function validatedHistoryEntries(index) {
     for (const entry of index.states) {
         if (typeof entry?.hash !== 'string' || !/^[a-f0-9]{16,64}$/i.test(entry.hash)) {
             throw new Error('Invalid history hash');
+        }
+
+        if (index.schema_version === 4 ? ![3, 4].includes(entry.state_schema) : entry.state_schema !== undefined) {
+            throw new Error('Invalid history entry schema');
         }
 
         // Native semantic identifiers are uppercase; archive filenames are canonical lowercase.
@@ -1454,7 +1725,7 @@ async function loadHistory() {
     const files = new Map();
 
     try {
-        const response = await fetch('./history/index.json');
+        const response = await fetch('./history/index.json', { redirect: 'error' });
 
         if (!response.ok) return;
 
@@ -1462,7 +1733,7 @@ async function loadHistory() {
 
         for (const entry of entries) {
             const hash = entry.hash.toLowerCase();
-            files.set(hash, entry.file);
+            files.set(hash, entry);
 
             const option = document.createElement('option');
             option.value = hash.toLowerCase();
@@ -1486,13 +1757,17 @@ async function loadHistory() {
         try {
             if (selected && !files.has(selected)) throw new Error('Unknown history selection');
 
-            const path = selected ? `./history/${files.get(selected)}` : './profile-state.json';
-            const response = await fetch(path);
+            const entry = files.get(selected);
+            const path = entry ? `./history/${entry.file}` : './profile-state.json';
+            const response = await fetch(path, { redirect: 'error' });
 
             if (!response.ok) throw new Error('Snapshot unavailable');
 
             const state = validateState(await response.json());
-            if (selected && state.semantic_hash.toLowerCase() !== selected) throw new Error('Snapshot identity mismatch');
+            if (entry && (state.schema_version !== (entry.state_schema ?? 3) ||
+                state.semantic_hash.toLowerCase() !== selected)) {
+                throw new Error('Snapshot identity mismatch');
+            }
 
             const simulator = await createSimulator(state, state.nodes, state.edges);
 
@@ -1574,9 +1849,218 @@ function validatePresentation(state) {
     }
 }
 
+/** Public identifiers retain their display spelling, even if lookup folds a provider-local alias. */
+function publicationIdentity(provider, name) {
+    if (!isText(name) || !/^[a-zA-Z0-9_@.:\-+/]{1,214}$/.test(name) ||
+        name.split('/').some(part => !part || part === '.' || part === '..')) return null;
+
+    const lower = name.toLowerCase();
+    const pair = /^[\w.-]+\/[\w.-]+$/.test(name);
+
+    switch (provider) {
+        case 'nuget': return name.length <= 100 && /^\w+(?:[.-]\w+)*$/.test(name) ? lower : null;
+        case 'npm':
+            return !['node_modules', 'favicon.ico'].includes(name) &&
+                /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/.test(name) ? name : null;
+        case 'crates-io': return /^[a-z][\w-]{0,63}$/i.test(name) ? lower : null;
+        case 'pypi': return /^[\da-z](?:[\w.-]*[\da-z])?$/i.test(name) ? lower.replace(/[._-]+/g, '-') : null;
+        case 'go-modules':
+        case 'mcp-registry': return /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:\/[\w.-]+)+$/.test(name) ? name : null;
+        case 'packagist': return pair && name === lower ? name : null;
+        case 'hex': return /^[a-z0-9_]+$/.test(name) ? name : null;
+        case 'opam': return /^[\w+-]+$/.test(name) && /[a-z]/i.test(name) ? name : null;
+        case 'luarocks': return pair ? name : null;
+        case 'maven-central': return /^[\w-]+(?:\.[\w-]+)*:(?!\.{1,2}$)[\w.-]+$/.test(name) ? name : null;
+        case 'github-releases': return pair ? lower : null;
+        case 'ghcr':
+        case 'docker-hub':
+            return name.includes('/') && name.split('/').every(part =>
+                /^[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?$/.test(part)) ? name : null;
+        case 'vscode-marketplace':
+        case 'open-vsx': return /^[\w-]+\.[\w-]+$/.test(name) ? provider === 'open-vsx' ? name : lower : null;
+        case 'homebrew': return /^(?:formula|cask)\/[\w.-]+$/.test(name) ? name : null;
+        case 'winget': return /^[\w-]+(?:\.[\w-]+)+$/.test(name) ? name : null;
+        default: return null;
+    }
+}
+
+/** Slashes in a release tag are data, never extra segments on a public destination. */
+function releaseSegment(value) {
+    return encodeURIComponent(value).replaceAll('!', '%21');
+}
+
+/** Reject traversal before encoding, including in tags that may contain several path components. */
+function releaseToken(value) {
+    return isText(value) && /^[a-zA-Z0-9._+~:/,@!\-]{1,128}$/.test(value) &&
+        value.split('/').every(part => part && part !== '.' && part !== '..');
+}
+
+/** Compare exact bytes so URL parsing cannot hide credentials, encoded aliases or extra path components. */
+function validDestination(provider, name, version, url) {
+    const identity = publicationIdentity(provider, name);
+    if (!identity || !releaseToken(version) || !isText(url)) return false;
+
+    const tag = releaseSegment(version);
+
+    switch (provider) {
+        case 'nuget': return url === `https://www.nuget.org/packages/${name}/${tag}`;
+        case 'npm': return url === `https://www.npmjs.com/package/${name}/v/${tag}`;
+        case 'crates-io': return url === `https://crates.io/crates/${name}/${tag}`;
+        case 'pypi': return url === `https://pypi.org/project/${identity}/${tag}/`;
+        case 'go-modules': return url === `https://pkg.go.dev/${name}@${tag}`;
+        case 'packagist': return url === `https://packagist.org/packages/${name}`;
+        case 'hex': return url === `https://hex.pm/packages/${name}/${tag}`;
+        case 'opam': return url === `https://opam.ocaml.org/packages/${name}/${name}.${tag}/`;
+        case 'luarocks': return url === `https://luarocks.org/modules/${name}`;
+        case 'maven-central': return url === `https://central.sonatype.com/artifact/${name.replace(':', '/')}/${tag}`;
+        case 'github-releases': return url === `https://github.com/${name}/releases/tag/${tag}`;
+        case 'ghcr': {
+            const [owner, ...parts] = name.split('/');
+            const path = `${owner}/packages/container/package/${releaseSegment(parts.join('/'))}`;
+
+            return url === `https://github.com/orgs/${path}` || url === `https://github.com/users/${path}`;
+        }
+        case 'docker-hub': return url === `https://hub.docker.com/r/${name}`;
+        case 'vscode-marketplace': return url === `https://marketplace.visualstudio.com/items?itemName=${name}`;
+        case 'open-vsx': return url === `https://open-vsx.org/extension/${name.replace('.', '/')}/${tag}`;
+        case 'homebrew': return url === `https://formulae.brew.sh/${name}`;
+        case 'winget': {
+            const revision = url.match(/\/tree\/([0-9a-fA-F]{40})\//)?.[1];
+            const path = `${name[0].toLowerCase()}/${name.replaceAll('.', '/')}/${tag}`;
+
+            return Boolean(revision) &&
+                url === `https://github.com/microsoft/winget-pkgs/tree/${revision}/manifests/${path}`;
+        }
+        case 'mcp-registry': {
+            const server = releaseSegment(name);
+
+            return url === `https://registry.modelcontextprotocol.io/v0.1/servers/${server}/versions/${tag}`;
+        }
+        default: return false;
+    }
+}
+
+/** Match the producer's UTF-8 byte budget without accepting invalid surrogate replacements. */
+function publicationLabel(value) {
+    return isText(value) && value.length <= 214 && value.isWellFormed() && value.trim() === value &&
+        !/\p{Cc}/u.test(value) && new TextEncoder().encode(value).length <= 214;
+}
+
+/** A plan or unsuccessful selection must never inherit an older version or destination. */
+function validPublicationRow(provider, row) {
+    if (!row || Object.keys(row).length !== 9 || !publicationLabel(row.label) || !row.label ||
+        !publicationLabel(row.group) || !releaseToken(row.selector) ||
+        (row.verified && provider !== 'npm') || typeof row.verified !== 'boolean' || typeof row.deprecated !== 'boolean') return false;
+
+    if (row.status === 'live' || row.status === 'fallback') {
+        return validDestination(provider, row.name, row.version, row.url);
+    }
+
+    return ['planned', 'missing', 'invalid', 'unavailable', 'withdrawn'].includes(row.status) &&
+        row.version === '' && row.url === null && !row.verified && !row.deprecated;
+}
+
+/** Only package and module providers contribute to the graph's package inventory. */
+function sectionPackageCount(sections = []) {
+    const providers = new Set([
+        'nuget', 'npm', 'crates-io', 'pypi', 'go-modules', 'packagist', 'hex', 'opam', 'luarocks', 'maven-central',
+    ]);
+
+    return sections.reduce((total, section) => total + (providers.has(section.provider) ? section.count : 0), 0);
+}
+
+/** Validate the resolved projection before history can detach the active inspector. */
+function validateSections(state) {
+    const { sections } = state;
+    const packages = state.nodes.filter(node => node?.kind === 'package');
+
+    if (state.schema_version === 3 && sections === undefined) {
+        if (state.stats.package_count !== undefined && state.stats.package_count !== packages.length) {
+            throw new Error('Invalid legacy publication package count');
+        }
+
+        return;
+    }
+
+    if (state.schema_version !== 4 || !Array.isArray(sections) || sections.length > 512 || !sections.length) {
+        throw new Error('Invalid publication sections');
+    }
+
+    const ids = new Set();
+    const members = new Map();
+    const domains = new Set(state.nodes.filter(node => node?.kind === 'domain').map(node => node.id));
+    for (const node of packages) {
+        const identity = publicationIdentity('nuget', node.label);
+        const key = JSON.stringify(['nuget', identity]);
+        if (!identity || members.has(key)) throw new Error('Invalid publication package identity');
+
+        members.set(key, { section: null });
+    }
+
+    let rows = 0;
+
+    for (const section of sections) {
+        if (!isText(section?.id) || section.id.length > 128 || !/^[\w-]+(?:\/[\w-]+)?$/.test(section.id) ||
+            Object.keys(section).length !== 7 || ids.has(section.id) || !publicationLabel(section.label) ||
+            !section.label || !isText(section.domain) || !domains.has('domain:' + section.domain) ||
+            !['grouped', 'compact', 'detailed'].includes(section.layout) ||
+            !Array.isArray(section.rows) || !section.rows.length) {
+            throw new Error('Invalid publication section');
+        }
+
+        rows += section.rows.length;
+        if (rows > 4096) throw new Error('Invalid publication capacity');
+
+        ids.add(section.id);
+        const groups = new Set();
+        let previous;
+
+        for (const row of section.rows) {
+            const identity = publicationIdentity(section.provider, row?.name);
+            if (!identity || !validPublicationRow(section.provider, row)) throw new Error('Invalid publication row');
+
+            const key = JSON.stringify([section.provider, identity]);
+            const member = members.get(key) ?? { section, row, selectors: new Set() };
+
+            if (member.section !== section || member.row.name !== row.name || member.row.label !== row.label ||
+                member.row.group !== row.group || member.selectors.has(row.selector) ||
+                (member.row.status === 'planned') !== (row.status === 'planned')) {
+                throw new Error('Ambiguous publication member');
+            }
+
+            members.set(key, member);
+            member.selectors.add(row.selector);
+
+            if (section.layout === 'grouped' && previous !== row.group) {
+                if (groups.has(row.group)) throw new Error('Invalid publication grouping');
+
+                groups.add(row.group);
+                previous = row.group;
+            }
+        }
+
+        if (section.count !== publishedCount(section.provider, section.rows)) {
+            throw new Error('Invalid publication count');
+        }
+    }
+
+    const additional = sectionPackageCount(sections);
+    if (state.stats.package_count !== packages.length + additional ||
+        (additional && state.stats.package_downloads != null)) {
+        throw new Error('Invalid publication package totals');
+    }
+
+    const height = sections.reduce((total, section) => total + sectionHeight(section), 0);
+
+    if (state.canvas.height < 640 + Math.ceil(height * state.canvas.width / 1800)) {
+        throw new Error('Invalid publication canvas height');
+    }
+}
+
 /** Reject invalid snapshot geometry before replacing the active engine or graph. */
 function validateState(state) {
-    if (!state || state.schema_version !== 3 || !Array.isArray(state.nodes) || !Array.isArray(state.edges) || !state.canvas ||
+    if (![3, 4].includes(state?.schema_version) || !Array.isArray(state.nodes) ||
+        !Array.isArray(state.edges) || !state.canvas ||
         !state.profile || !['personal', 'organization'].includes(state.profile.variant) ||
         !state.stats || typeof state.mode !== 'string' || state.nodes.length > 512 || state.edges.length > 8192 ||
         !isText(state.semantic_hash) || !/^[a-f0-9]{16,64}$/i.test(state.semantic_hash)) {
@@ -1593,6 +2077,7 @@ function validateState(state) {
     }
 
     validatePresentation(state);
+    validateSections(state);
     const { width, height } = state.canvas;
 
     if ((state.canvas.motion_seconds != null && !Number.isFinite(state.canvas.motion_seconds)) ||

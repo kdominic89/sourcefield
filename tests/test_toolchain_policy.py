@@ -169,10 +169,17 @@ class ToolAuthorityTests(unittest.TestCase):
         self.assertNotIn("pull-requests:", source)
         self.assertNotIn("GH_TOKEN", source)
 
-    def test_dependabot_covers_authored_browser_and_rust_toolchain(self):
-        source = (ROOT / ".github/dependabot.yml").read_text(encoding="ascii")
+    def test_dependabot_covers_authored_tools(self):
+        """Check each independent tool location in the repository maintenance configuration."""
+        # Arrange
+        path = ROOT / ".github/dependabot.yml"
 
+        # Act
+        source = path.read_text(encoding="ascii")
+
+        # Assert
         self.assertIn("package-ecosystem: npm\n    directory: /tools/browser", source)
+        self.assertIn("package-ecosystem: npm\n    directory: /tools/publication-proof", source)
         self.assertIn("package-ecosystem: rust-toolchain\n    directory: /", source)
 
 

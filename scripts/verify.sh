@@ -27,6 +27,7 @@ for directory in (Path("scripts"), Path("tests")):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 PY
 node --check runtime/app.js
+node --check crates/sourcefield-collector/src/providers/trust/npm-proof.cjs
 node --check runtime/simulation-fallback.js
 node --test tests/*.test.mjs
 

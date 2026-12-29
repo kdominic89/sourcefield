@@ -1,0 +1,788 @@
+"""Check public provider evidence against independently authored consumer artifacts."""
+
+import base64
+import hashlib
+import json
+import tomllib
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from support import ROOT, temporary_workspace
+
+import validate_artifact as validator
+from sourcefield_tools.distributions import validate_destination, validate_section_readme
+from sourcefield_tools.observations import validate_projection_inputs, validate_snapshot
+
+
+def section() -> dict:
+    """Two tag selections of the same scoped package count as one member."""
+    return {
+        "id": "demo", "label": "Tools", "provider": "npm", "layout": "compact",
+        "domain": "example", "count": 1,
+        "rows": [{
+            "name": "@example/lib", "label": "Lib", "group": "", "selector": selector, "version": version,
+            "url": f"https://www.npmjs.com/package/@example/lib/v/{version}", "status": "live",
+            "deprecated": False, "verified": False,
+        } for selector, version in (("latest", "1.0.0"), ("next", "2.0.0"))],
+    }
+
+
+def state_fixture() -> dict:
+    """A complete archive has graph metadata even when publication sections have no graph nodes."""
+    return {
+        "schema_version": 4, "sections": [section()], "stats": {"package_count": 1}, "semantic_hash": "A" * 16,
+        "generated_at": "2026-01-01T00:00:00Z",
+        "nodes": [{"id": "domain:example", "kind": "domain", "x": 20, "y": 20, "radius": 4}],
+        "edges": [{"from": "domain:example", "to": "domain:example"}],
+        "canvas": {"width": 1800, "height": 1200},
+    }
+
+
+def save_history(directory: Path, state: dict) -> dict:
+    """Index a legacy and a new archive side by side."""
+    previous = dict(state, schema_version=3, semantic_hash="B" * 16)
+    previous["stats"] = {"package_count": 0}
+    del previous["sections"]
+    index = {"schema_version": 4, "states": []}
+    for item in (previous, state):
+        name = f'{item["semantic_hash"].lower()}.json'
+        (directory / name).write_text(json.dumps(item))
+        index["states"].append({
+            "hash": item["semantic_hash"], "generated_at": item["generated_at"], "file": name,
+            "node_count": 1, "edge_count": 1, "state_schema": item["schema_version"],
+        })
+
+    (directory / "index.json").write_text(json.dumps(index))
+
+    return index
+
+
+class DistributionChecks(unittest.TestCase):
+    """Check policy before consuming state or rendering links."""
+
+    def test_explicit_config_version(self):
+        """Version two admits a new provider and still enforces the canvas minimum."""
+        # Arrange
+        with temporary_workspace() as root:
+            config = root / "profile.toml"
+            config.write_text(
+                'schema_version = 2\n[render]\nwidth = 1800\nheight = 1680\n'
+                '[[distributions]]\nid = "demo"\nprovider = "npm"\nlabel = "Tools"\n'
+                'domain = "example"\nfamily = "demo"\n[[distributions.members]]\nname = "demo"\n'
+            )
+
+            # Act
+            actual = validator.validate_config(root, config)
+
+            # Assert
+            self.assertEqual(actual["distributions"][0]["id"], "demo")
+
+    def test_reject_legacy_declaration(self):
+        """Schema one cannot silently interpret distributions as NuGet."""
+        # Arrange
+        with temporary_workspace() as root:
+            config = root / "profile.toml"
+            config.write_text(
+                'schema_version = 1\n[render]\nwidth = 1800\nheight = 1680\n'
+                '[[distributions]]\nid = "demo"\nprovider = "npm"\n'
+            )
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_config(root, config)
+
+            # Assert
+            self.assertIn("schema", str(caught.exception))
+
+    def test_canonical_examples(self):
+        """Share the exact expected browser destinations across independent readers."""
+        # Arrange
+        vectors = json.loads((ROOT / "tests/support/provider-links.json").read_bytes())
+
+        # Act
+        accepted = []
+        for vector in vectors:
+            try:
+                validate_destination(vector["provider"], vector["name"], vector["version"], vector["url"])
+            except AssertionError:
+                accepted.append(False)
+            else:
+                accepted.append(True)
+
+        # Assert
+        self.assertEqual(accepted, [vector["url"] is not None for vector in vectors])
+        self.assertEqual(len({vector["provider"] for vector in vectors if vector["url"]}), 18)
+
+    def test_foreign_destinations(self):
+        """Every independent provider reader must reject a valid-looking foreign host."""
+        # Arrange
+        vectors = json.loads((ROOT / "tests/support/provider-links.json").read_bytes())
+
+        # Act
+        accepted = []
+        for vector in vectors:
+            if vector["url"]:
+                foreign = vector["url"].replace("https://", "https://example.org/", 1)
+                try:
+                    validate_destination(vector["provider"], vector["name"], vector["version"], foreign)
+                except AssertionError:
+                    continue
+
+                accepted.append(vector["provider"])
+
+        # Assert
+        self.assertEqual(accepted, [])
+
+    def test_release_count(self):
+        """Two releases from one repository must not collapse into one package count."""
+        # Arrange
+        state = state_fixture()
+        group = state["sections"][0]
+        state["stats"]["package_count"] = 0
+        group.update(provider="github-releases", count=2)
+        for row in group["rows"]:
+            row.update(name="example/demo", url=f'https://github.com/example/demo/releases/tag/{row["version"]}')
+
+        # Act
+        validator.validate_sections(state)
+
+        # Assert
+        self.assertEqual(group["count"], 2)
+
+    def test_wrong_owner_type(self):
+        """The GHCR identity includes its captured ownership classification."""
+        # Arrange
+        target = "https://github.com/orgs/example/packages/container/package/demo"
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_destination("ghcr", "example/demo", "stable", target, {"evidence": ["ghcr:users"]})
+
+        # Assert
+        self.assertIn("destination", str(caught.exception))
+
+    def test_wrong_installer_commit(self):
+        """A syntactically valid WinGet revision can still contradict the collector."""
+        # Arrange
+        target = f'https://github.com/microsoft/winget-pkgs/tree/{"a" * 40}/manifests/e/Example/Demo/1.0.0'
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_destination("winget", "Example.Demo", "1.0.0", target, {"revision": "b" * 40})
+
+        # Assert
+        self.assertIn("destination", str(caught.exception))
+
+    def test_reject_link_swaps(self):
+        """A valid public HTTPS link on the correct host can still describe the wrong release."""
+        # Arrange
+        state = state_fixture()
+        first, second = state["sections"][0]["rows"]
+        first["url"], second["url"] = second["url"], first["url"]
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_sections(state)
+
+        # Assert
+        self.assertIn("destination", str(caught.exception))
+
+    def test_member_count(self):
+        """Converged channels cannot double count a member."""
+        # Arrange
+        state = state_fixture()
+        state["sections"][0]["count"] = 2
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_sections(state)
+
+        # Assert
+        self.assertIn("count", str(caught.exception))
+
+    def test_legacy_rejects_sections(self):
+        """Version drift cannot conceal provider semantics inside a legacy readers' graph."""
+        # Arrange
+        state = dict(state_fixture(), schema_version=3)
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_sections(state)
+
+        # Assert
+        self.assertIn("schema", str(caught.exception))
+
+    def test_duplicate_keys(self):
+        """Duplicate role names are ambiguous before digest or inventory comparison."""
+        # Arrange
+        with temporary_workspace() as root:
+            path = root / "record.json"
+            path.write_text('{"inputs":{"layout.json":1,"layout.json":2}}')
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.load_json(path)
+
+            # Assert
+            self.assertIn("duplicate", str(caught.exception))
+
+
+class HistoryChecks(unittest.TestCase):
+    """Archive selection is derived from the index's explicit path and schema contract."""
+
+    def test_mixed_history(self):
+        """Keep both immutable archive versions."""
+        # Arrange
+        with temporary_workspace() as directory:
+            save_history(directory, state_fixture())
+
+            # Act
+            validator.validate_history(directory)
+
+            # Assert
+            self.assertEqual(len(list(directory.glob("*.json"))), 3)
+
+    def test_archive_mismatch(self):
+        """Do not borrow a schema from the active view."""
+        # Arrange
+        with temporary_workspace() as directory:
+            index = save_history(directory, state_fixture())
+            index["states"][0]["state_schema"] = 4
+            (directory / "index.json").write_text(json.dumps(index))
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_history(directory)
+
+            # Assert
+            self.assertIn("archive", str(caught.exception))
+
+    def test_archive_path(self):
+        """A relative traversal is never a historical state filename."""
+        # Arrange
+        with temporary_workspace() as directory:
+            index = save_history(directory, state_fixture())
+            index["states"][0]["file"] = "../state.json"
+            (directory / "index.json").write_text(json.dumps(index))
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_history(directory)
+
+            # Assert
+            self.assertIn("archive identity", str(caught.exception))
+
+    def test_archive_destination(self):
+        """Reject a forged link even if entry metadata is intact."""
+        # Arrange
+        with temporary_workspace() as directory:
+            state = state_fixture()
+            state["sections"][0]["rows"][0]["url"] = "https://example.org"
+            save_history(directory, state)
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_history(directory)
+
+            # Assert
+            self.assertIn("destination", str(caught.exception))
+
+
+def snapshot_fixture(authority: str = "f" * 64) -> dict:
+    """Preserve historical observation time independently from the generated archive time."""
+    return {
+        "schema_version": 2, "fetched_at": "2026-01-02T11:59:59Z",
+        "observations": [{
+            "distribution": "demo", "name": "@example/lib", "selector": selector, "version": version,
+            "status": "live", "observed_at": "2026-01-01T00:00:00Z", "authority": authority,
+            "facts": {}, "verified": False,
+        } for selector, version in (("latest", "1.0.0"), ("next", "2.0.0"))],
+    }
+
+
+def generation(root: Path) -> tuple:
+    """Author a six-role fixture independently, including a distinct retained legacy capture."""
+    path = root / "profile.toml"
+    path.write_text(
+        'schema_version = 2\n[[distributions]]\nid = "demo"\nprovider = "npm"\nlabel = "Tools"\n'
+        'domain = "example"\nfamily = "demo"\n[[distributions.members]]\nname = "@example/lib"\n'
+        'label = "Lib"\nselectors = ["latest", "next"]\n'
+    )
+    authored = tomllib.loads(path.read_text())
+    binding = {
+        "id": "demo", "domain": "example", "project": None, "family": "demo", "label": "Tools",
+        "provider": "npm", "source": "public", "layout": "auto",
+        "members": [{
+            "name": "@example/lib", "label": "Lib", "selectors": ["latest", "next"], "group": "", "target": None,
+            "planned": False, "report": None,
+        }],
+        "manifest": None, "enabled": True,
+    }
+    authority = hashlib.sha256(json.dumps(binding, separators=(",", ":")).encode()).hexdigest()
+    config = {"schema_version": 2, "distributions": [binding]}
+    state = dict(state_fixture(), mode="preview")
+    roles = {
+        "profile-state.json": state, "resolved-config.json": config, "layout.json": {},
+        "import-capture.json": {"schema_version": 1, "imports": []},
+        "source-snapshot.json": {"schema_version": 1}, "render-snapshot.json": snapshot_fixture(authority),
+    }
+    producer = {"generator_version": "0.3.0", "source_revision": "unreleased", "generator_fingerprint": "a" * 64}
+    meta = dict(producer, mode="preview", semantic_hash=state["semantic_hash"], generated_at=state["generated_at"],
+                node_count=1, edge_count=1)
+    (root / "build-meta.json").write_text(json.dumps(meta))
+    inputs = {}
+    for name, value in roles.items():
+        data = json.dumps(value).encode()
+        (root / name).write_bytes(data)
+        inputs[name] = hashlib.sha256(data).hexdigest()
+
+    record = dict(producer, schema_version=3, inputs=inputs,
+                  authored_config_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    (root / "generation-record.json").write_text(json.dumps(record))
+
+    return path, authored, config, state, root, root
+
+
+class CaptureChecks(unittest.TestCase):
+    """Cover digest, authority and exclusivity independently of the capture timestamp."""
+
+    def test_replay_preserves_source(self):
+        """A retained legacy capture may differ from the effective input."""
+        # Arrange
+        with temporary_workspace() as root:
+            data = generation(root)
+            path = root / "source-snapshot.json"
+            original = path.read_bytes()
+
+            # Act
+            validator.validate_generation(*data)
+
+            # Assert
+            self.assertEqual(original, path.read_bytes())
+
+    def test_changing_authority_after_rehash(self):
+        """Passing digest checks cannot legitimize observation reuse after an authority change."""
+        # Arrange
+        with temporary_workspace() as root:
+            data = generation(root)
+            source = root / "render-snapshot.json"
+            source.write_text(json.dumps(snapshot_fixture()))
+            path = root / "generation-record.json"
+            record = json.loads(path.read_bytes())
+            record["inputs"][source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            path.write_text(json.dumps(record))
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_generation(*data)
+
+            # Assert
+            self.assertIn("authority", str(caught.exception))
+
+    def test_missing_role(self):
+        """A consumer may not erase a role from the replay envelope."""
+        # Arrange
+        with temporary_workspace() as root:
+            data = generation(root)
+            path = root / "generation-record.json"
+            record = json.loads(path.read_bytes())
+            del record["inputs"]["layout.json"]
+            path.write_text(json.dumps(record))
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_generation(*data)
+
+            # Assert
+            self.assertIn("inventory", str(caught.exception))
+
+    def test_symlink_with_matching_bytes(self):
+        """The digest cannot authorize a symbolic link to other data."""
+        # Arrange
+        with temporary_workspace() as root:
+            data = generation(root)
+            path = root / "layout.json"
+            original = path.rename(root / "other.json")
+            path.symlink_to(original)
+
+            # Act
+            with self.assertRaises(AssertionError) as caught:
+                validator.validate_generation(*data)
+
+            # Assert
+            self.assertIn("layout.json", str(caught.exception))
+
+    def test_fallback_expiry(self):
+        """Enforce the exclusive 36-hour boundary against the historical evidence time."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        snapshot["observations"][0]["status"] = "fallback"
+        instants = ("11:59:59", "12:00:00", "12:00:01")
+
+        # Act
+        accepted = []
+        for instant in instants:
+            snapshot["fetched_at"] = f"2026-01-02T{instant}Z"
+            try:
+                validate_snapshot(snapshot)
+            except AssertionError:
+                accepted.append(False)
+            else:
+                accepted.append(True)
+
+        # Assert
+        self.assertEqual(accepted, [True, False, False])
+
+    def test_revalidation_is_distinct_from_observation(self):
+        """The successful revalidation timestamp can extend eligibility until the tighter provider expiry."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        earlier = "2025-12-01T10:00:00Z"
+        row = snapshot["observations"][0]
+        row.update(observed_at=earlier, status="fallback", revalidated_at="2026-01-02T11:00:00Z",
+                   fallback_until="2026-01-02T12:00:00Z")
+        validate_snapshot(snapshot)
+        snapshot["fetched_at"] = row["fallback_until"]
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_snapshot(snapshot)
+
+        # Assert
+        self.assertIn("expired", str(caught.exception))
+        self.assertEqual(row["observed_at"], earlier)
+
+    def test_unsafe_retained_identity(self):
+        """Unrecognized historical subjects cannot inject metadata into a retained source capture."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        snapshot["observations"][0]["name"] = "https://example.org"
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_snapshot(snapshot)
+
+        # Assert
+        self.assertIn("identity", str(caught.exception))
+
+    def test_corrupt_facts(self):
+        """A captured upstream payload must not replace sanitized summary facts."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        snapshot["observations"][0]["facts"] = {"evidence": ["https://example.org"]}
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_snapshot(snapshot)
+
+        # Assert
+        self.assertIn("unsafe", str(caught.exception))
+
+
+def projected(*cases: tuple[str, str, str | None, dict], group: str = "", authored: str = "") -> list[dict]:
+    """Supply matching output and a fresh authority digest even for adversarial observations."""
+    config = {"distributions": []}
+    state = {"sections": []}
+    snapshot = snapshot_fixture()
+    snapshot["observations"] = []
+    for provider, name, url, facts in cases:
+        policy = {"repository_id": 42, "allowed": ["@example/*"]}
+        verified = "npm-sigstore:v1" in facts.get("evidence", []) or (provider == "npm" and "revision" in facts)
+        selector = "1.0.0" if provider == "winget" else "latest"
+        report = policy if provider in {"winget", "vscode-marketplace"} else None
+        member = {"name": name, "label": "", "planned": False, "selectors": [selector], "report": report,
+                  "group": authored}
+        binding = {
+            "id": provider, "domain": "example", "label": provider, "provider": provider,
+            "layout": "compact", "enabled": True, "members": [member], "manifest": policy if verified else None,
+        }
+        authority = hashlib.sha256(json.dumps(binding, separators=(",", ":")).encode()).hexdigest()
+        selection = {
+            "name": name, "selector": selector, "status": "live" if url else "missing",
+            "version": "1.0.0" if url else "", "verified": verified,
+        }
+        snapshot["observations"].append(dict(selection, distribution=provider, facts=facts,
+                                             authority=authority, observed_at="2026-01-02T10:00:00Z"))
+        row = dict(selection, url=url, label=name, group=group, deprecated=facts.get("deprecated", False))
+        state["sections"].append(dict(binding, rows=[row]))
+        config["distributions"].append(binding)
+
+    validate_snapshot(snapshot)
+    validate_projection_inputs(config, state, snapshot)
+
+    return [section["rows"][0] for section in state["sections"]]
+
+
+def signed_listing() -> dict:
+    """The producer attests that the exact catalog version had not appeared yet."""
+    return {
+        "evidence": ["listing:absent", "github-attestation:v1", "repository:42",
+                     "report:" + "a" * 40, "producer:" + "b" * 40],
+        "digest": "1" * 64,
+    }
+
+
+def attributed_package() -> dict:
+    """The producer and registry agree on an artifact built at the declared source revision."""
+    return {
+        "digest": "sha512-" + base64.b64encode(bytes(range(64))).decode(), "revision": "c" * 40,
+        "evidence": ["npm-sigstore:v1", "repository:42", "manifest:" + "a" * 64, "proof:published",
+                     "source:" + "d" * 40, "build:" + "d" * 40],
+    }
+
+
+NPM = ("npm", "@example/lib", "https://www.npmjs.com/package/@example/lib/v/1.0.0")
+MCP = ("mcp-registry", "org.example/demo",
+       "https://registry.modelcontextprotocol.io/v0.1/servers/org.example%2Fdemo/versions/1.0.0")
+
+
+class EvidenceChecks(unittest.TestCase):
+    """Test attribution independently from ordinary listing and directory metadata."""
+
+    def test_signed_negative(self):
+        """Catalog absence can coexist with a manifest without a listing link or admitted version."""
+        # Arrange
+        absence = signed_listing()
+        manifest = dict(absence, revision="c" * 40, artifacts=["x64:" + "d" * 64],
+                        evidence=absence["evidence"] + ["winget:manifest-only"])
+        extension = dict(absence, revision="a" * 40)
+
+        # Act
+        rows = projected(("winget", "Example.Demo", None, absence))
+        rows += projected(("winget", "Example.Demo", None, manifest))
+        rows += projected(("vscode-marketplace", "example.demo", None, extension))
+
+        # Assert
+        self.assertEqual([(r["status"], r["url"], r["version"]) for r in rows], [("missing", None, "")] * 3)
+
+    def test_signed_installer_listing(self):
+        """Two architectures support exactly one catalog admission at a pinned manifest commit."""
+        # Arrange
+        facts = signed_listing()
+        commit = "c" * 40
+        facts.update(revision=commit, artifacts=["arm64:" + "d" * 64, "x64:" + "e" * 64])
+        facts["evidence"][0] = "winget:installer-manifest"
+        url = f"https://github.com/microsoft/winget-pkgs/tree/{commit}/manifests/e/Example/Demo/1.0.0"
+
+        # Act
+        rows = projected(("winget", "Example.Demo", url, facts))
+
+        # Assert
+        self.assertEqual([(r["status"], r["url"], r["verified"]) for r in rows], [("live", url, False)])
+
+    def test_invalid_negative(self):
+        """Only signed absence for the correct repository may retain installer evidence."""
+        # Arrange
+        absence = signed_listing()
+        markers = absence["evidence"]
+        cases = [
+            dict(absence, evidence=markers[1:]), dict(absence, evidence=markers + ["repository:43"]),
+            dict(absence, evidence=markers + ["winget:manifest-only"]), dict(absence, revision="a" * 40),
+            dict(absence, evidence=markers + ["winget:installer-manifest"]),
+            dict(absence, evidence=[marker.replace("repository:42", "repository:43") for marker in markers]),
+        ]
+
+        # Act
+        accepted = []
+        for facts in cases:
+            try:
+                projected(("winget", "Example.Demo", None, facts))
+            except AssertionError:
+                continue
+
+            accepted.append(facts)
+
+        # Assert
+        self.assertEqual(accepted, [])
+
+    def test_verified_build_and_carried_build(self):
+        """A previous build needs an explicit record of carry-forward."""
+        # Arrange
+        fresh = attributed_package()
+        previous = dict(fresh, evidence=fresh["evidence"][:-1] + ["build:" + "e" * 40, "carried:v1"])
+
+        # Act
+        rows = projected((*NPM, fresh)) + projected((*NPM, previous))
+
+        # Assert
+        self.assertEqual([(r["url"], r["verified"]) for r in rows], [(NPM[2], True)] * 2)
+
+    def test_invalid_build_authority(self):
+        """Ambiguous fields, malformed SRI and unsupported provenance must prevent admission."""
+        # Arrange
+        facts = attributed_package()
+        tags = facts["evidence"]
+        cases = [dict(facts, evidence=tags + [tag]) for tag in [*tags, "carried:v1"]]
+        cases.extend(dict(facts, evidence=tags[:i] + tags[i + 1:]) for i in range(len(tags)))
+        cases.extend([
+            dict(facts, digest="sha512-invalid"), dict(facts, digest=facts["digest"][:-3] + "B=="),
+            dict(facts, revision="f" * 39), dict(facts, evidence=tags[:-1] + ["build:" + "f" * 40]),
+        ])
+
+        # Act
+        accepted = []
+        for case in cases:
+            try:
+                projected((*NPM, case))
+            except AssertionError:
+                continue
+
+            accepted.append(case)
+
+        # Assert
+        self.assertEqual(accepted, [])
+
+    def test_manifest_group_display(self):
+        """An explicit member group takes precedence over a captured display label and its key."""
+        # Arrange
+        facts = attributed_package()
+        facts["evidence"].extend(["group:base", "group-label:Base CLI"])
+
+        # Act
+        rows = projected((*NPM, facts), group="Base CLI")
+        rows += projected((*NPM, facts), group="Core", authored="Core")
+
+        # Assert
+        self.assertEqual([row["group"] for row in rows], ["Base CLI", "Core"])
+
+    def test_foreign_proof(self):
+        """Registry metadata cannot borrow npm attribution."""
+        # Arrange
+        facts = attributed_package()
+        facts["evidence"].append("status:active")
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            projected((*MCP, facts))
+
+        # Assert
+        self.assertIn("authority", str(caught.exception))
+
+    def test_matching_and_unknown_references(self):
+        """Unknown targets remain inert and known targets need an independent publication."""
+        # Arrange
+        digest = "sha256:" + "a" * 64
+        metadata = {"deprecated": True, "evidence": [
+            "status:deprecated", "ref|npm|@example/lib|1.0.0|", "ref|pypi|some-lib|1.0.0|",
+            "ref|docker-hub|example/demo|1.0.0|" + digest, "ref|crates-io|absent|2.0.0|",
+        ]}
+
+        # Act
+        rows = projected((*MCP, metadata), (*NPM, {}),
+                         ("pypi", "Some_Lib", "https://pypi.org/project/some-lib/1.0.0/", {}),
+                         ("docker-hub", "example/demo", "https://hub.docker.com/r/example/demo", {"digest": digest}))
+
+        # Assert
+        self.assertEqual([r["name"] for r in rows], [MCP[1], NPM[1], "Some_Lib", "example/demo"])
+        self.assertTrue(rows[0]["deprecated"])
+
+    def test_contradictory_references(self):
+        """No cycles, noncanonical subjects, duplicate edges, version conflicts or digest swaps."""
+        # Arrange
+        ref = "ref|npm|@example/lib|1.0.0|"
+        cases = [
+            [ref, ref], ["ref|mcp-registry|org.example/demo|1.0.0|"], ["ref|pypi|Some_Lib|1.0.0|"],
+            ["ref|npm|@example/lib|2.0.0|"], [ref + "sha256:" + "f" * 64], [ref + "sha256:f"],
+            [ref + "|extra"], ["status:deprecated"], ["ref|pypi|absent|2.0.0|", "ref|pypi|absent|1.0.0|"],
+        ]
+
+        # Act
+        accepted = []
+        for edges in cases:
+            try:
+                projected((*MCP, {"evidence": ["status:active", *edges]}), (*NPM, {}))
+            except AssertionError:
+                continue
+
+            accepted.append(edges)
+
+        # Assert
+        self.assertEqual(accepted, [])
+
+
+def artwork() -> tuple[ET.Element, dict]:
+    """Independently place one compact line in the design plane immediately above the footer."""
+    state = state_fixture()
+    state["profile"] = {"variant": "organization"}
+    state["canvas"]["height"] = 1520
+    state["sections"][0]["rows"].pop()
+    label = "npm / Lib / @example/lib / latest / 1.0.0 / live"
+    svg = ET.fromstring(
+        '<svg xmlns="http://www.w3.org/2000/svg" role="group"><g transform="scale(1 1)">'
+        '<g data-module="distribution" data-section-id="demo" data-provider="npm" data-layout="compact" '
+        'data-domain="example" role="group" aria-label="Tools / NPM / 1 PACKAGE"><path d="M64 1277H1736"/>'
+        '<text>Tools</text><text>NPM / 1 PACKAGE</text>'
+        f'<g data-member="@example/lib" data-selector="latest" data-status="live" role="group" aria-label="{label}">'
+        f'<a href="https://www.npmjs.com/package/@example/lib/v/1.0.0" aria-label="{label}">'
+        '<rect x="64" y="1349" width="548" height="74"/>'
+        '<text x="80" y="1370">Lib</text><text x="80" y="1392">@example/lib</text>'
+        '<text x="80" y="1413">latest / 1.0.0</text><text x="596" y="1370">live</text></a></g></g>'
+        '<g transform="translate(0 0)"/></g></svg>'
+    )
+
+    return svg, state
+
+
+class ProjectionChecks(unittest.TestCase):
+    """Keep the rendered membership, links and layout tied to their specific row."""
+
+    def test_compact_geometry(self):
+        """A valid compact card reserves a full gap before the measured footer."""
+        # Arrange
+        svg, state = artwork()
+
+        # Act
+        validator.validate_section_art(svg, state)
+
+        # Assert
+        self.assertEqual(svg[0][0][-1][0].get("href"), state["sections"][0]["rows"][0]["url"])
+
+    def test_shifted_card(self):
+        """Moving a hit target alone must invalidate the artifact."""
+        # Arrange
+        svg, state = artwork()
+        svg[0][0][-1][0][0].set("x", "71")
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_section_art(svg, state)
+
+        # Assert
+        self.assertIn("geometry", str(caught.exception))
+
+    def test_svg_alias(self):
+        """A second legacy anchor alias cannot hide behind an approved SVG 2 destination."""
+        # Arrange
+        svg, state = artwork()
+        svg[0][0][-1][0].set("{http://www.w3.org/1999/xlink}href", "https://example.org")
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validator.validate_section_art(svg, state)
+
+        # Assert
+        self.assertIn("destination", str(caught.exception))
+
+    def test_readme_selector_swap(self):
+        """The selected channel must point at its own version inside the managed region."""
+        # Arrange
+        state = state_fixture()
+        readme = (
+            "<!-- sourcefield:packages:start -->\n\n### Tools\n\n"
+            "- [@example/lib](https://www.npmjs.com/package/@example/lib/v/1.0.0) 1.0.0\n"
+            "- [@example/lib](https://www.npmjs.com/package/@example/lib/v/2.0.0) 2.0.0 [next]\n"
+            "<!-- sourcefield:packages:end -->"
+        )
+        validate_section_readme(readme, state)
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_section_readme(readme.replace("/v/2.0.0", "/v/1.0.0"), state)
+
+        # Assert
+        self.assertIn("README", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

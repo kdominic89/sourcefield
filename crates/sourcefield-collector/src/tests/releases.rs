@@ -458,7 +458,7 @@ async fn one_unavailable_branch_invalidates_the_policy_without_losing_packages()
         snapshot
             .sources
             .iter()
-            .any(|source| { source.source == SOURCE && source.status == DataStatus::Missing })
+            .any(|source| { source.source == SOURCE && source.status == DataStatus::Partial })
     );
 }
 
@@ -528,7 +528,7 @@ async fn verified_exact_versions_are_independent_of_missing_download_metrics() {
     worker.join().unwrap();
     let lines = snapshot.repository_lines(REPOSITORY);
 
-    assert_eq!(snapshot.mode, SnapshotMode::Partial);
+    assert_eq!(snapshot.mode, SnapshotMode::Live);
     assert_eq!(lines[0].version("Example.Caching"), Some("11.2.0"));
 }
 

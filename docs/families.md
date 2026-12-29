@@ -1,6 +1,99 @@
-# NuGet package families
+# Publication families and distribution sections
 
-A publication is a family. Keep the project's ID and the publication's ID identical within the same
+Use `[[distributions]]` for provider-specific sections in schema 2. Use the existing
+`[[publications]]` tables for NuGet families with discovery prefixes, family artwork
+and framework release lines. Both models can appear in the same profile. An explicit
+legacy NuGet package ID is already reserved. Repeating it in a distribution fails
+validation, even with different capitalization.
+
+## One project with two sections
+
+Change the root version in [the example organization](../examples/organization.toml)
+to `schema_version = 2` and append these tables. The example already declares the public
+`database` project. The following registry names are illustrative.
+
+```toml
+[[distributions]]
+id = "database-crates"
+project = "database"
+family = "database"
+label = "Rust libraries"
+provider = "crates-io"
+layout = "compact"
+members = [
+  { name = "example-database", selectors = ["latest", "prerelease"] },
+  { name = "example-database-driver", planned = true }
+]
+
+[[distributions]]
+id = "database-releases"
+project = "database"
+family = "database"
+label = "Published releases"
+provider = "github-releases"
+layout = "detailed"
+members = [{ name = "example-labs/database", selectors = ["latest", "v1.0.0"] }]
+```
+
+Composition produces `example-labs/database-crates` and `example-labs/database-releases`.
+Both refer to the same curated project, `example-labs/database`. No second project is
+created for the release or its assets. A registry name, a digest or a link from an
+MCP server cannot authorize another member. Author each additional distribution
+explicitly or use [verified npm discovery](evidence.md).
+
+### Counts and channels
+
+A row represents one member and selector. A published crate with both stable and
+prerelease rows contributes one crate. The planned driver contributes zero. If both
+GitHub selectors resolve to `v1.0.0`, the section counts one release. Two distinct
+published tags count twice. Release assets never increase the count.
+
+An image counts once per registry and repository across tags. A GHCR and Docker Hub
+image with identical bytes still have independent observations. A Marketplace extension
+and Open VSX listing also belong to separate stores. The formula and cask for one tool
+have different identities. Section counts cover linked rows, including eligible cached
+rows. The existing graph package count covers its NuGet package nodes. Keep downloads,
+image pulls, installations and asset counts separate.
+
+### Section layout
+
+Choose `layout` on each distribution. The profile's `presentation.publication_layout`
+continues to control the legacy NuGet view described below.
+
+| Value | Behavior |
+| --- | --- |
+| `compact` | Place member identity above its release caption. |
+| `detailed` | Give long names and version captions separate columns. |
+| `grouped` | Bring rows with the same `group` together in order of first appearance. Preserve order within each group. |
+| `auto` | Use detailed rows if a compact row needs wrapping. Otherwise use grouped for multiple groups and compact for a single group. This is the default. |
+
+Use [the configuration example](configuration.md#add-a-distribution-section) to try a
+grouped section. The README lists the actual member name and marks cached, deprecated
+or unavailable observations. A selector such as `next` can move independently of
+`latest`. The [provider guide](providers.md) explains the meaning of each selector.
+
+### Renaming a member
+
+Keep the section ID stable and edit its label for a presentation change. For an actual
+identity change, replace the current member name and record the predecessor in the
+same distribution. Add this table immediately after the Rust section above if the old
+name was `example-storage` and the current name is `example-database`.
+
+```toml
+[[distributions.transitions]]
+kind = "rename"
+from = ["example-storage"]
+to = ["example-database"]
+```
+
+Use `split` for one predecessor and multiple successors, or `merge` for multiple
+predecessors and one successor. Every chain must end at current members. A predecessor
+cannot remain active, and ambiguous or cyclic histories fail validation. A transition
+records editorial continuity. Each new name needs its own publication evidence.
+
+## Legacy NuGet families
+
+In this model a publication is a family. Keep the project's ID and the publication's ID identical within the same
 domain to reuse its visible repository link and artwork. The project still owns its implementation
 stack. The publication owns the package names, labels, provider badges and future plans. Organization
 imports scope the icon references along with the project icons. Both profiles can consume the same

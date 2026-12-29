@@ -170,6 +170,17 @@ async function paint(page) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+/** The last sorted port closes at the first port one turn later, even for a single project. */
+export function measurePortGaps(angles, authored = 0) {
+    const gaps = angles.map((angle, index) => (angles[index + 1] ?? angles[0] + 360) - angle);
+
+    if (authored === 0 && gaps.some(gap => Math.abs(gap - 360 / angles.length) > 0.001)) {
+        throw new Error('Uneven private connection spacing');
+    }
+
+    return gaps;
+}
+
 /** Check browser path geometry, radial tangency, evenly spaced ports, and package trunks. */
 async function checkConnections(page, state) {
     const results = await page.evaluate(state => {
@@ -263,13 +274,6 @@ async function checkConnections(page, state) {
         }
 
         personalAngles.sort((left, right) => left - right);
-        const personalGaps = personalAngles.map((angle, index) =>
-            (personalAngles[(index + 1) % personalAngles.length] - angle + 360) % 360);
-
-        if (authoredPersonalPorts === 0 &&
-            personalGaps.some(gap => Math.abs(gap - 360 / personalAngles.length) > 0.001)) {
-            throw new Error('Uneven private connection spacing');
-        }
 
         const columns = [];
         const publicationLayout = state.presentation?.publication_layout ?? 'legacy';
@@ -368,7 +372,7 @@ async function checkConnections(page, state) {
             curveCount: seen.size,
             authoredCurves,
             personalPortAngles: personalAngles,
-            personalPortGaps: personalGaps,
+            authoredPersonalPorts,
             maxEndpointError,
             minRadialAlignment: minAlignment,
             packageColumnCenters: columns,
@@ -376,6 +380,7 @@ async function checkConnections(page, state) {
         };
     }, state);
 
+    results.personalPortGaps = measurePortGaps(results.personalPortAngles, results.authoredPersonalPorts);
     const visibleProjects = state.nodes.filter(node => node.kind === 'project' && node.show_in_readme);
     const connections = state.edges.filter(edge => edge.kind === 'contains' && edge.show_in_readme
         && visibleProjects.some(node => node.id === edge.to));
@@ -470,6 +475,14 @@ async function checkProfileSanitization(context, base) {
             }
         });
         await page.route('**/*svg-probe*', route => route.abort());
+        // These isolated markup probes intentionally contain no profile or distribution panels.
+        await page.route('**/profile-state.json', async route => {
+            const response = await route.fetch();
+            const state = await response.json();
+            delete state.sections;
+            state.stats.package_count = state.nodes.filter(node => node.kind === 'package').length;
+            await route.fulfill({ json: { ...state, schema_version: 3 } });
+        });
         await page.route('**/sourcefield.*.svg', route => route.fulfill({
             contentType: 'image/svg+xml', body: fixture.source,
         }));

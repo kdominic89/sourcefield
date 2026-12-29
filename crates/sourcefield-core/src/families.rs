@@ -154,7 +154,12 @@ pub(crate) fn validate_families(state: &ProfileState) -> Result<(), ValidationEr
         }
     }
 
-    if state.stats.package_count as usize != published.len() {
+    let extra = crate::section_packages(&state.sections);
+    if extra > 0 && state.stats.package_downloads.is_some() {
+        return Err(invalid("incomparable package totals"));
+    }
+
+    if state.stats.package_count as usize != published.len() + extra {
         return Err(invalid(
             "published package count differs from package nodes",
         ));

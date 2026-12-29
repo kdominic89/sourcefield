@@ -76,6 +76,19 @@ Enable [release lines](docs/families.md#release-lines) to show each maintained p
 alongside its .NET targets. Each package uses its latest stable version on that line or the
 latest prerelease when the line has no stable version yet.
 
+## Distribution channels
+
+One project can publish a library, release assets, container images and installable tools.
+Use [distribution sections](docs/providers.md) to choose among 18 providers and select
+versions, channels and targets independently. Each section can have its own layout.
+The same selections drive the README links, SVG, browser and archived views.
+
+Existing schema 1 profiles need no edits. For new sections, follow the
+[configuration guide](docs/configuration.md) and [family examples](docs/families.md).
+Automatic npm admission and signed catalog checks have additional
+[evidence requirements](docs/evidence.md). See the [upgrade procedure](docs/operations.md)
+before changing the generator or either end of a shared organization import.
+
 ## Ownership
 
 | Sourcefield | Consumer repositories |

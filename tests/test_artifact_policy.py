@@ -237,6 +237,120 @@ class ImportedAuthorityTests(unittest.TestCase):
                 validator.effective_config(authored, assets)
 
 
+class MixedPackageCountTests(unittest.TestCase):
+    """Keep package inventory separate from image repositories and release channels."""
+
+    def inventory(self) -> tuple[dict, dict]:
+        """One legacy package plus eleven identities across the ten package and module providers."""
+        cases = json.loads((Path(__file__).parent / "support/provider-links.json").read_text())
+        sections = {}
+        for case in cases:
+            if not case["url"]:
+                continue
+
+            provider = case["provider"]
+            section = sections.setdefault(provider, {
+                "provider": provider, "id": provider, "domain": "one", "layout": "compact",
+                "label": provider, "rows": [], "count": 0,
+            })
+            section["rows"].append({
+                "name": case["name"], "label": case["name"], "group": "", "url": case["url"],
+                "status": "live", "selector": "latest", "version": case["version"],
+                "verified": False, "deprecated": False,
+            })
+            section["count"] += 1
+
+        npm = sections["npm"]["rows"]
+        npm.append(dict(npm[0], selector="stable", status="fallback"))
+        npm.append(dict(npm[0], name="plan", status="planned", url=None, version=""))
+        npm.append(dict(npm[0], name="absent", status="missing", url=None, version=""))
+        config = {"publications": [{"packages": [{"id": "Demo"}]}]}
+        state = {
+            "schema_version": 4, "sections": list(sections.values()),
+            "nodes": [{"kind": "domain", "id": "domain:one"},
+                      {"kind": "package", "id": "package:Demo", "label": "Demo"}],
+            "stats": {"package_count": 12, "package_downloads": None},
+        }
+
+        return config, state
+
+    def test_mixed_provider_union(self):
+        """Count package and module names once per provider regardless of selector count."""
+        config, state = self.inventory()
+
+        validator.validate_sections(state)
+        validator.validate_package_inventory(config, state)
+
+        self.assertEqual(len(state["sections"]), 18)
+
+    def test_distribution_capacity(self):
+        """The same admission limit governs configuration and detached projections."""
+        _, state = self.inventory()
+        template = state["sections"][1]
+        bindings = []
+        sections = []
+        for index in range(513):
+            name = f"component-{index}"
+            bindings.append({"id": name, "label": name, "family": name, "provider": "npm",
+                             "members": [{"name": name}]})
+            row = dict(template["rows"][0], name=name, url=None, version="", status="missing")
+            sections.append(dict(template, id=name, count=0, rows=[row]))
+
+        validator.validate_distributions({"schema_version": 2, "distributions": bindings[:512]})
+        validator.validate_sections(dict(state, sections=sections[:512]))
+
+        with self.assertRaisesRegex(AssertionError, "distribution inventory"):
+            validator.validate_distributions({"schema_version": 2, "distributions": bindings})
+        with self.assertRaisesRegex(AssertionError, "provider sections"):
+            validator.validate_sections(dict(state, sections=sections))
+
+    def test_legacy_only_count_is_incomplete(self):
+        """Reject a total derived only from graph nodes."""
+        config, state = self.inventory()
+        state["stats"]["package_count"] = 1
+
+        with self.assertRaisesRegex(AssertionError, "package_count"):
+            validator.validate_package_inventory(config, state)
+
+    def test_partial_download_total(self):
+        """A real zero from one provider is still incomplete coverage."""
+        config, state = self.inventory()
+        state["stats"]["package_downloads"] = 0
+
+        with self.assertRaisesRegex(AssertionError, "package_downloads"):
+            validator.validate_package_inventory(config, state)
+
+    def test_duplicate_legacy_owner(self):
+        """A differently spelled legacy NuGet ID is still the same provider identity."""
+        config, state = self.inventory()
+        config["publications"][0]["packages"][0]["id"] = "Example.LIB"
+        state["nodes"][1].update(id="package:Example.LIB", label="Example.LIB")
+
+        with self.assertRaisesRegex(AssertionError, "duplicate"):
+            validator.validate_package_inventory(config, state)
+
+    def test_history_rejects_duplicate_section_members(self):
+        """A duplicated section must fail even when the archived count has been inflated to match."""
+        _, state = self.inventory()
+        state["sections"].append(dict(state["sections"][0], id="extra"))
+        state["stats"]["package_count"] += 1
+        state.update(semantic_hash="A" * 16, generated_at="2026-01-01T00:00:00Z", edges=[])
+        for node in state["nodes"]:
+            node.update(x=10, y=15, radius=5)
+
+        entry = {
+            "hash": state["semantic_hash"], "generated_at": state["generated_at"], "file": "a" * 16 + ".json",
+            "node_count": len(state["nodes"]), "edge_count": 0, "state_schema": 4,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            (path / entry["file"]).write_text(json.dumps(state))
+            (path / "index.json").write_text(json.dumps({"schema_version": 4, "states": [entry]}))
+
+            with self.assertRaisesRegex(AssertionError, "duplicate provider identity"):
+                validator.validate_history(path)
+
+
 class StateSchemaTests(unittest.TestCase):
     """Validate the one current schema while refusing legacy and future formats."""
 

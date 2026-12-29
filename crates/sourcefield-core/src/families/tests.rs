@@ -403,6 +403,9 @@ fn pending_id_must_not_appear_in_detached_observations() {
 fn family_documentation_parses_as_an_organization_publication() {
     // Arrange
     let example = include_str!("../../../../docs/families.md")
+        .split_once("## Legacy NuGet families")
+        .unwrap()
+        .1
         .split_once("```toml\n")
         .unwrap()
         .1

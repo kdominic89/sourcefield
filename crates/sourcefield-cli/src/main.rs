@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use diagnostics::require_live;
 use modes::ExecutionMode;
@@ -23,7 +23,7 @@ use sha2::Digest;
 use sourcefield_collector::Collector;
 use sourcefield_core::{
     ProfileState, Snapshot, SnapshotMode, build_prepared_state, build_state, expanded_config,
-    load_config, prepare_profile, render_package_readme_prepared, render_project_readme,
+    load_config, prepare_profile, render_project_readme, render_sections_readme,
     restore_package_cache, validate_config, validate_state,
 };
 use sourcefield_render::{PreparedPresentation, Theme, render_svg};
@@ -46,7 +46,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Collect public GitHub and NuGet signals, analyze the topology and render all assets.
+    /// Collect configured public signals, analyze the topology and render all assets.
     Generate {
         #[arg(long, default_value = "config/profile.toml")]
         config: PathBuf,
@@ -228,6 +228,8 @@ async fn generate(options: GenerateOptions<'_>) -> Result<()> {
 /// Explicit collection access separates environment lookup from orchestration and test fixtures.
 #[derive(Default)]
 struct CollectionAccess {
+    /// Inject a fixed refresh boundary for deterministic outage tests.
+    refresh_at: Option<OffsetDateTime>,
     /// Credential used only at fixed public GitHub origins.
     public_token: Option<String>,
     /// Credential required for newly authorized private aggregate observations.
@@ -240,6 +242,7 @@ impl CollectionAccess {
     /// Read credentials once; never serialize or log this resource bundle.
     fn from_environment() -> Self {
         Self {
+            refresh_at: None,
             public_token: first_non_empty_env(&["GH_TOKEN", "GITHUB_TOKEN"]),
             profile_token: first_non_empty_env(&["PROFILE_TOKEN"]),
             private_from_environment: env_flag("SOURCEFIELD_PRIVATE_COUNTS"),
@@ -383,23 +386,53 @@ where
     let include_private_counts = private_counts_requested && profile_token.is_some();
     let private_count_requested_without_token = private_counts_requested && profile_token.is_none();
 
-    let mut snapshot = observations::acquire(mode, &captured, || async {
-        let mut snapshot = collect(
-            &config,
-            include_private_counts,
-            token,
-            profile_token.clone(),
-            mode.permits_fallback().then_some(captured.as_ref()),
-        )
+    // WHY: Bound the complete collection, but keep distribution failures outside
+    // legacy fallback so they cannot discard independent live observations.
+    let mut snapshot = sourcefield_collector::within_acquisition_budget(async {
+        // Only online substitutions expire. Replay always uses its recorded inputs and
+        // individual providers evaluate their own timestamps independently.
+        let unavailable = Snapshot::default();
+        let fallback = if mode.permits_fallback()
+            && !sourcefield_core::fallback_eligible(
+                &captured,
+                access.refresh_at.unwrap_or_else(OffsetDateTime::now_utc),
+            ) {
+            &unavailable
+        } else {
+            captured.as_ref()
+        };
+
+        let mut current = observations::acquire(mode, fallback, || async {
+            let mut snapshot = collect(
+                &config,
+                include_private_counts,
+                token,
+                profile_token.clone(),
+                mode.permits_fallback().then_some(captured.as_ref()),
+            )
+            .await?;
+
+            if mode.permits_fallback() {
+                restore_package_cache(&mut snapshot, &captured, &config);
+            }
+
+            Ok(snapshot)
+        })
         .await?;
 
-        if mode.permits_fallback() {
-            restore_package_cache(&mut snapshot, &captured, &config);
+        if !mode.is_offline() {
+            sourcefield_collector::collect_distributions(
+                &config,
+                &mut current,
+                &captured,
+                mode.is_strict(),
+            )
+            .await?;
         }
 
-        Ok(snapshot)
+        Ok::<_, anyhow::Error>(current)
     })
-    .await?;
+    .await??;
 
     // Replay consumes an already published, approved snapshot. Credentials only authorize
     // new collection; requiring them again would make offline reproduction nondeterministic.
@@ -472,7 +505,7 @@ where
         adopt_existing,
     )?;
 
-    let package_readme = render_package_readme_prepared(config);
+    let package_readme = render_sections_readme(config, &state.sections);
     let prepared_readmes = readme_paths
         .iter()
         .map(|path| {
@@ -605,7 +638,11 @@ where
         .collect::<Result<BTreeMap<_, _>>>()?;
 
     let record = GenerationRecord {
-        schema_version: 2,
+        schema_version: if config.version == 2 || snapshot.schema_version == 2 {
+            3
+        } else {
+            2
+        },
         generator_version: env!("CARGO_PKG_VERSION").into(),
         source_revision: env!("SOURCEFIELD_SOURCE_COMMIT").into(),
         generator_fingerprint: env!("SOURCEFIELD_GENERATOR_FINGERPRINT").into(),
@@ -743,7 +780,9 @@ async fn validate(config_path: &Path, state_path: &Path, assets_dir: &Path) -> R
         .map(|package| package.id.as_str())
         .collect::<BTreeSet<_>>();
 
-    if configured_packages.len() != state.stats.package_count as usize {
+    if configured_packages.len() + sourcefield_core::section_packages(&state.sections)
+        != state.stats.package_count as usize
+    {
         bail!("package count in state does not match configuration");
     }
 
@@ -809,7 +848,7 @@ fn preserve_generation_time(state: &mut ProfileState, path: &Path) -> Result<()>
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
     {
-        Some(version) if version == u64::from(state.schema) => {}
+        Some(3 | 4) => {}
         _ => bail!("existing state has an unsupported or missing schema"),
     }
 
@@ -842,7 +881,7 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
     }
 
     let index: HistoryIndex = read_json(&path)?;
-    if index.schema_version != sourcefield_core::STATE_SCHEMA_VERSION
+    if !matches!(index.schema_version, 3 | 4)
         || index.states.len() > sourcefield_core::MAX_HISTORY_ENTRIES
     {
         bail!("unsupported history schema or excessive history entries");
@@ -851,6 +890,13 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
     let mut files = BTreeSet::new();
 
     for entry in &index.states {
+        ensure!(
+            matches!(
+                (index.schema_version, entry.state_schema),
+                (3, None) | (4, Some(3 | 4))
+            ),
+            "history entry schema mismatch"
+        );
         validate_history_name(&entry.hash, &entry.file)?;
 
         // File names are canonical even when two hashes differ only in letter case.
@@ -1098,7 +1144,9 @@ fn read_observation_capture(path: &Path, retain_bytes: bool) -> Result<Option<Ob
     };
 
     // A valid effective seed cannot establish compatibility for a different retained capture.
-    if snapshot.schema_version != 1 {
+    if !matches!(snapshot.schema_version, 1 | 2)
+        || (snapshot.schema_version == 1 && !snapshot.observations.is_empty())
+    {
         bail!(
             "unsupported observation capture schema: {}",
             snapshot.schema_version
@@ -1169,6 +1217,14 @@ fn stage_history(
 
     verify_history_coverage(transaction, &history, &index)?;
 
+    // WHY: Migrate the index on append, preserving every historical archive byte.
+    if append && state.schema == 4 && index.schema_version == 3 {
+        index.schema_version = 4;
+        for entry in &mut index.states {
+            entry.state_schema = Some(3);
+        }
+    }
+
     let mut new_archive = None;
 
     if append
@@ -1186,6 +1242,7 @@ fn stage_history(
         }
 
         index.states.push(HistoryEntry {
+            state_schema: (index.schema_version == 4).then_some(state.schema),
             hash: state.semantic_hash.clone(),
             generated_at: state.generated_at.clone(),
             file: file.clone(),
@@ -1311,7 +1368,7 @@ fn verify_replay_inputs(config: &Path, assets: &Path) -> Result<&'static str> {
         );
     }
 
-    if record.schema_version != 2 {
+    if !matches!(record.schema_version, 2 | 3) {
         bail!(
             "unsupported generation record schema: {}",
             record.schema_version
@@ -1339,6 +1396,19 @@ fn verify_replay_inputs(config: &Path, assets: &Path) -> Result<&'static str> {
             bail!("generation provenance input digest mismatch: {name}");
         }
     }
+
+    #[derive(Deserialize)]
+    struct Schema {
+        schema_version: u32,
+    }
+
+    let resolved: Schema = read_json(&assets.join("resolved-config.json"))?;
+    let effective: Schema = read_json(&assets.join("render-snapshot.json"))?;
+    ensure!(
+        (record.schema_version == 3)
+            == (resolved.schema_version == 2 || effective.schema_version == 2),
+        "generation record schema does not match bound inputs"
+    );
 
     Ok("render-snapshot.json")
 }

@@ -224,3 +224,16 @@ rendering any consumer identity. Generation projects the validated profile ident
 web manifest and favicon, and records those three output digests in the generated site's runtime
 manifest. The verified source revision and source fingerprint remain unchanged. The installed runtime
 is never modified; generated `docs/` is output and cannot be reused as the raw `--runtime` installation.
+
+## Optional proof inputs
+
+The release lock continues to bind the native CLI, runtime and reusable workflow together.
+No extra install step is needed for an ordinary public registry lookup. On a workflow call,
+set `verify_npm_provenance: true` only for profiles using automatic npm discovery. The
+workflow installs the locked verifier from its own reviewed revision into runner temporary
+storage with package scripts disabled. The verifier is skipped for offline preview and replay.
+
+For VS Code Marketplace and WinGet, pass the independently generated single-use check ID
+in `publication_refresh_id`. Read [publication evidence](evidence.md) before enabling either
+producer. Sourcefield does not run the publisher's workflow or receive its write credentials.
+A template in `scripts/` is inactive in the generator repository.

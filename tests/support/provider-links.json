@@ -1,0 +1,170 @@
+[
+  {
+    "provider": "nuget",
+    "name": "Example.Lib",
+    "version": "2.0.0-rc.2",
+    "url": "https://www.nuget.org/packages/Example.Lib/2.0.0-rc.2"
+  },
+  {
+    "provider": "npm",
+    "name": "demo",
+    "version": "2.3.0",
+    "url": "https://www.npmjs.com/package/demo/v/2.3.0"
+  },
+  {
+    "provider": "npm",
+    "name": "@example/lib",
+    "version": "2.0.0+build",
+    "url": "https://www.npmjs.com/package/@example/lib/v/2.0.0%2Bbuild"
+  },
+  {
+    "provider": "crates-io",
+    "name": "example_lib",
+    "version": "2.0.0",
+    "url": "https://crates.io/crates/example_lib/2.0.0"
+  },
+  {
+    "provider": "pypi",
+    "name": "Example__Lib.Tools",
+    "version": "2.0.0",
+    "url": "https://pypi.org/project/example-lib-tools/2.0.0/"
+  },
+  {
+    "provider": "go-modules",
+    "name": "example.org/Lib/v2",
+    "version": "v2.0.0",
+    "url": "https://pkg.go.dev/example.org/Lib/v2@v2.0.0"
+  },
+  {
+    "provider": "packagist",
+    "name": "example/lib",
+    "version": "v1.0.0",
+    "url": "https://packagist.org/packages/example/lib"
+  },
+  {
+    "provider": "hex",
+    "name": "example_lib",
+    "version": "1.0.0",
+    "url": "https://hex.pm/packages/example_lib/1.0.0"
+  },
+  {
+    "provider": "opam",
+    "name": "example-lib",
+    "version": "2.0~beta",
+    "url": "https://opam.ocaml.org/packages/example-lib/example-lib.2.0~beta/"
+  },
+  {
+    "provider": "luarocks",
+    "name": "example/lib",
+    "version": "2.0-1",
+    "url": "https://luarocks.org/modules/example/lib"
+  },
+  {
+    "provider": "maven-central",
+    "name": "org.example:demo",
+    "version": "1.0.0",
+    "url": "https://central.sonatype.com/artifact/org.example/demo/1.0.0"
+  },
+  {
+    "provider": "github-releases",
+    "name": "example/demo",
+    "version": "releases/v2",
+    "url": "https://github.com/example/demo/releases/tag/releases%2Fv2"
+  },
+  {
+    "provider": "ghcr",
+    "name": "example/demo",
+    "version": "stable",
+    "url": "https://github.com/orgs/example/packages/container/package/demo"
+  },
+  {
+    "provider": "docker-hub",
+    "name": "example/demo",
+    "version": "stable",
+    "url": "https://hub.docker.com/r/example/demo"
+  },
+  {
+    "provider": "vscode-marketplace",
+    "name": "example.demo",
+    "version": "1.0.0",
+    "url": "https://marketplace.visualstudio.com/items?itemName=example.demo"
+  },
+  {
+    "provider": "open-vsx",
+    "name": "example.demo",
+    "version": "1.0.0",
+    "url": "https://open-vsx.org/extension/example/demo/1.0.0"
+  },
+  {
+    "provider": "homebrew",
+    "name": "formula/demo",
+    "version": "1.0.0",
+    "url": "https://formulae.brew.sh/formula/demo"
+  },
+  {
+    "provider": "winget",
+    "name": "Example.Demo.Cli",
+    "version": "1.0.0",
+    "url": "https://github.com/microsoft/winget-pkgs/tree/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifests/e/Example/Demo/Cli/1.0.0"
+  },
+  {
+    "provider": "mcp-registry",
+    "name": "org.example/demo",
+    "version": "1.0.0",
+    "url": "https://registry.modelcontextprotocol.io/v0.1/servers/org.example%2Fdemo/versions/1.0.0"
+  },
+  {
+    "provider": "npm",
+    "name": "@example%2Flib",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "npm",
+    "name": "@example/../lib",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "npm",
+    "name": "@example/lib",
+    "version": "../1.0.0",
+    "url": null
+  },
+  {
+    "provider": "npm",
+    "name": "@example/lib",
+    "version": "1.0.0?next",
+    "url": null
+  },
+  {
+    "provider": "npm",
+    "name": "@example/lib",
+    "version": "",
+    "url": null
+  },
+  {
+    "provider": "github-releases",
+    "name": "demo",
+    "version": "v1",
+    "url": null
+  },
+  {
+    "provider": "maven-central",
+    "name": "demo",
+    "version": "1.0",
+    "url": null
+  },
+  {
+    "provider": "mcp-registry",
+    "name": "org.example/%2e",
+    "version": "1.0",
+    "url": null
+  },
+  {
+    "provider": "unknown",
+    "name": "demo",
+    "version": "1.0.0",
+    "url": null
+  }
+]

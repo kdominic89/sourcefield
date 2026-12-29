@@ -74,7 +74,8 @@ impl TemporaryDirectory {
 
 impl Drop for TemporaryDirectory {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        // Preserve the original failure if the host still holds an open test file.
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -799,7 +800,7 @@ async fn refresh_fixture(directory: &Path, strict: bool, observed: Result<Snapsh
             private_counts: false,
             no_history: false,
         },
-        CollectionAccess::default(),
+        fixture_access(),
         async move |_, _, _, _, policy_cache| {
             assert_eq!(policy_cache.is_some(), !strict);
 
@@ -963,6 +964,7 @@ fn maximum_history_rollover_retains_256_valid_owned_archives() {
             )
             .unwrap();
         index.states.push(HistoryEntry {
+            state_schema: None,
             hash: current.semantic_hash.clone(),
             generated_at: current.generated_at.clone(),
             file,
@@ -1021,6 +1023,7 @@ async fn access_fixture(
     fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
     let observed_request = std::cell::Cell::new(false);
     let access = CollectionAccess {
+        refresh_at: fixture_access().refresh_at,
         public_token: None,
         profile_token: credential.then(|| "test-only-token".into()),
         private_from_environment: environment_request,
@@ -1593,7 +1596,7 @@ async fn capture_generation(
             private_counts: false,
             no_history: true,
         },
-        CollectionAccess::default(),
+        fixture_access(),
         async move |_, _, _, _, _| observed,
     )
     .await
@@ -1907,7 +1910,7 @@ async fn first_strict_refresh_rejects_unsupported_selected_seed_before_collectio
             private_counts: false,
             no_history: true,
         },
-        CollectionAccess::default(),
+        fixture_access(),
         async |_, _, _, _, _| {
             collected.set(true);
 
@@ -1942,4 +1945,53 @@ async fn strict_refresh_rejects_mismatched_account_identity_before_publication()
     assert!(error.contains("strict-live"));
     assert!(!error.contains("another-user"));
     assert!(!directory.0.join(".sourcefield-owned.json").exists());
+}
+
+/// Keep the October capture inside the permitted window independent of the test host clock.
+fn fixture_access() -> CollectionAccess {
+    CollectionAccess {
+        refresh_at: Some(OffsetDateTime::parse("2026-10-02T00:00:00Z", &Rfc3339).unwrap()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn adding_a_distribution_indexes_both_schemas_without_rewriting_archives() {
+    // Arrange
+    let directory = TemporaryDirectory::new();
+    let original = state();
+    publish_history(&directory.0, &original, 3).unwrap();
+    let history = directory.0.join("docs/history");
+    let archive = history.join(format!(
+        "{}.json",
+        original.semantic_hash.to_ascii_lowercase()
+    ));
+    let before = fs::read(&archive).unwrap();
+    let mut config = fixture_config();
+    config.version = 2;
+    config.distributions.push(
+        toml::from_str(
+            r#"
+        id = "toolkit"
+        domain = "personal"
+        provider = "npm"
+        family = "ui"
+        label = "Public modules"
+        members = [{ name = "toolkit", planned = true }]
+    "#,
+        )
+        .unwrap(),
+    );
+    let current = build_state(&config, &Snapshot::default(), "2026-09-06T12:00:00Z").unwrap();
+
+    // Act
+    publish_history(&directory.0, &current, 3).unwrap();
+
+    // Assert
+    let index = load_history(&history).unwrap();
+    assert_eq!(index.schema_version, 4);
+    assert_eq!(index.states.len(), 2);
+    assert_eq!(index.states[0].state_schema, Some(4));
+    assert_eq!(index.states[1].state_schema, Some(3));
+    assert_eq!(fs::read(archive).unwrap(), before);
 }

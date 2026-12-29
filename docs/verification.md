@@ -255,3 +255,36 @@ This compares legacy, built-in and shared-custom triplets with the same allocato
 and output hashing. Preparation allocations must agree, output hashes must remain stable and
 retained bytes after output disposal must be zero. Compare timing only within matching harness
 modes and inputs; these measurements do not establish a universal speedup or process RSS.
+
+## Publication providers
+
+Build the matching runtime and CLI first. Use an empty output path outside the checkout.
+The example assumes the normal Cargo target directory. Substitute the configured binary
+path when using a shared build cache.
+
+```sh
+cargo build --locked -p sourcefield-cli
+python3 -B tests/integration/provider_artifacts.py --binary target/debug/sourcefield \
+  --runtime runtime --output "$RUNNER_TEMP/provider-fixture"
+node scripts/verify-browser.mjs --site "$RUNNER_TEMP/provider-fixture/docs" \
+  --output "$RUNNER_TEMP/provider-evidence" \
+  --playwright-module "$SOURCEFIELD_PLAYWRIGHT_MODULE" --browser "$SOURCEFIELD_CHROMIUM"
+```
+
+The offline probe checks all 18 providers individually, in a combined profile and through
+organization composition and extraction. It validates links independently and replays
+the recorded inputs. The browser test measures actual text bounds and checks links,
+navigation, reduced motion and history. These synthetic checks do not prove live availability.
+
+Use `cargo run --locked -p sourcefield-collector --example public_channels` separately to
+probe public reference subjects on the 16 direct providers. Record the selected facts,
+source, time and independent expectations. Run the separate [proof checks](evidence.md)
+for npm and the two producer-mediated catalogs. A release requires authorized positive and
+negative listing reports, including stale rehosting and an absent version. A fixture or
+unavailable issuer cannot satisfy that gate.
+
+Use `cargo run --release --locked -p sourcefield-core --example benchmark` for the
+unchanged profile, growth and capacity baselines. Compare medians on the same host and
+toolchain. The request limits cover collector HTTP and response buffering. External proof
+processes also use CPU, heap and trust services. Measure them separately during qualification.
+Do not interpret the buffer ceiling as the resident memory of the entire process tree.

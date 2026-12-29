@@ -32,6 +32,7 @@ ROOT_FILES = {
     "CODE_OF_CONDUCT.md",
     "SOURCES.md",
     "MAINTAINING.md",
+    "scripts/publication-report.yml",
     ".cargo/config.toml",
     ".github/dependabot.yml",
     ".github/pull_request_template.md",
@@ -39,6 +40,8 @@ ROOT_FILES = {
     ".github/ISSUE_TEMPLATE/feature_request.md",
     ".github/ISSUE_TEMPLATE/config.yml",
     "tools/binaryen.json",
+    "tools/publication-proof/package.json",
+    "tools/publication-proof/package-lock.json",
     "tools/browser/package.json",
     "tools/browser/package-lock.json",
     "crates/sourcefield-io/README.md",
@@ -46,7 +49,7 @@ ROOT_FILES = {
 }
 
 TREE_TYPES = {
-    "crates": {".rs", ".toml"},
+    "crates": {".rs", ".toml", ".cjs"},
     "tools/sourcefield-wasm": {".rs", ".toml"},
     "config": {".toml", ".json"},
     "scripts": {".py", ".sh", ".mjs"},

@@ -46,6 +46,9 @@ impl Default for HistoryIndex {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryEntry {
+    /// Explicit archive reader for mixed history. Legacy index 3 implies schema 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_schema: Option<u32>,
     /// Semantic identity of the archived graph.
     pub hash: String,
     /// Original generation timestamp, preserved verbatim.
@@ -61,7 +64,8 @@ pub struct HistoryEntry {
 impl HistoryEntry {
     /// Compare the full recorded identity and graph size with a decoded archive.
     pub fn matches(&self, state: &sourcefield_core::ProfileState) -> bool {
-        !self.hash.is_empty()
+        self.state_schema.unwrap_or(3) == state.schema
+            && !self.hash.is_empty()
             && !self.generated_at.is_empty()
             && self.hash == state.semantic_hash
             && self.generated_at == state.generated_at

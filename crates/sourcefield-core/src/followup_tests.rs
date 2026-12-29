@@ -9,6 +9,7 @@ fn cache_case() -> (Config, Snapshot, Snapshot) {
     let package = &config.publications[0].packages[0];
     let source = format!("nuget:{}", package.id.to_ascii_lowercase());
     let current = Snapshot {
+        fetched_at: "2026-10-02T00:00:00Z".into(),
         sources: vec![SourceStatus {
             source: source.clone(),
             status: DataStatus::Missing,
@@ -165,6 +166,12 @@ fn package_cache_admission_respects_each_source_status() {
         let (config, mut current, mut cache) = cache_case();
         cache.mode = SnapshotMode::Partial;
         cache.sources[0].status = status;
+        if status == DataStatus::Fallback {
+            cache
+                .legacy_observed_at
+                .insert(cache.sources[0].source.clone(), cache.fetched_at.clone());
+        }
+
         restore_package_cache(&mut current, &cache, &config);
         (!current.packages.is_empty(), expected, current)
     });
@@ -366,7 +373,7 @@ fn zero_observation_snapshot_schema_reports_actual_version() {
     assert!(matches!(error, GraphError::UnsupportedSnapshotVersion(0)));
     assert_eq!(
         error.to_string(),
-        "unsupported observation snapshot schema: 0; expected 1"
+        "unsupported observation snapshot schema: 0; expected 1 or 2"
     );
 }
 
@@ -387,7 +394,7 @@ fn unknown_observation_snapshot_schema_reports_actual_version() {
     assert!(matches!(error, GraphError::UnsupportedSnapshotVersion(999)));
     assert_eq!(
         error.to_string(),
-        "unsupported observation snapshot schema: 999; expected 1"
+        "unsupported observation snapshot schema: 999; expected 1 or 2"
     );
 }
 
@@ -407,7 +414,7 @@ fn unsupported_configuration_keeps_configuration_diagnosis() {
         error,
         GraphError::Validation(ValidationError::UnsupportedVersion)
     ));
-    assert_eq!(error.to_string(), "configuration version must be 1");
+    assert_eq!(error.to_string(), "configuration version must be 1 or 2");
 }
 
 #[test]

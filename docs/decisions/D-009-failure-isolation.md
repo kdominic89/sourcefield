@@ -1,0 +1,103 @@
+---
+id: D-009
+status: accepted
+date: 2026-12-29
+decision-makers: ["Dominic Kalkbrenner"]
+consulted: []
+informed: []
+scope: "At what boundary should a failed source be recovered?"
+supersedes: []
+superseded-by: []
+amends: []
+amended-by: []
+madr-version: "4.0.0"
+doka-profile-version: "1.0"
+---
+
+# D-009 -- Isolate provider failures and validate cached evidence
+
+## Context and Problem Statement
+
+Replacing the complete previous snapshot after one provider fails discards fresh observations
+elsewhere. An unchanged package name can also mask changed authority. At what boundary should a
+failed source be recovered?
+
+## Decision Drivers
+
+- Retain independent successes and protect strict publication
+- Bound staleness and invalidate conflicting evidence
+
+## Considered Options
+
+- Recover matching observations independently
+- Fall back to the last complete generation
+
+## Decision Outcome
+
+Chosen option: "Recover matching observations independently", because source-level recovery
+preserves live observations in permissive mode. Reuse only matching, dated and authorized
+public evidence younger than 36 hours at fallback, subject to tighter provider limits.
+A daily cadence leaves 12 hours of tolerance. Revalidate online and measure age from the
+last successful observation or valid revalidation of the matching representation. Failure
+and fallback never extend eligibility. Invalidate changed authority, policy, identity or
+visibility, withdrawal and corruption. Keep strict publication atomic with no fallback.
+Explicit historical replay retains its original dates and has no live age limit.
+
+### Consequences
+
+- Good, because an unavailable provider cannot silently downgrade an unrelated live result.
+- Bad, because a partial snapshot must retain dates and statuses at the right granularity.
+
+### Confirmation
+
+Use a controlled clock, two providers and one timeout. Expect the working provider to stay live
+and only eligible evidence to fall back. Repeat with strict mode and verify zero promotion. Test
+just below, at and above 36 hours. Only the first age may qualify. Test a shorter provider
+limit, changed ownership, a bodyless revalidation without a match and an excessive retry delay.
+
+## Pros and Cons of the Options
+
+### Recover matching observations independently
+
+- Good, because authority and policy changes can selectively invalidate stale evidence.
+- Bad, because the cache key and diagnostics must distinguish selection from representation.
+
+### Fall back to the last complete generation
+
+- Good, because a single previous generation has a simple consistency boundary.
+- Bad, because a partial outage invalidates current results from healthy sources.
+
+## More Information
+
+Check selector recovery and HTTP revalidation separately. An HTTP validator needs its
+matching admitted representation. A response without a usable match cannot refresh the
+observation. Verify the strict promotion boundary with a mixed set of healthy and failed
+providers before treating a successful permissive refresh as release evidence.
+
+### Re-evaluation Triggers
+
+Revisit if the refresh cadence changes, the 36-hour window proves unsuitable or cache reuse
+cannot preserve the selected representation.
+
+### Decision History
+
+- 2026-12-29: Decision recorded with status proposed.
+- 2026-12-29: Status changed from proposed to accepted.
+- 2026-12-29: The approved fallback limit is strictly less than 36 hours.
+- 2026-12-29: Linked selector recovery and HTTP revalidation cases.
+
+### Implementation References
+
+- [Selector recovery and expiry cases](../../crates/sourcefield-collector/src/providers/tests.rs)
+- [HTTP representation and revalidation cases](../../crates/sourcefield-collector/src/providers/transport/tests.rs)
+- [crates/sourcefield-cli/src/observations.rs](../../crates/sourcefield-cli/src/observations.rs)
+- [crates/sourcefield-cli/src/diagnostics.rs](../../crates/sourcefield-cli/src/diagnostics.rs)
+- [crates/sourcefield-core/src/registry.rs](../../crates/sourcefield-core/src/registry.rs)
+
+The linked artifacts support review. Full confirmation remains pending.
+
+### Sources
+
+- [HTTP semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html) (primary source; retrieved 2026-12-29)
+- [HTTP caching, RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.4) (primary source; retrieved 2026-12-29)
+- [Additional HTTP status codes, RFC 6585](https://www.rfc-editor.org/rfc/rfc6585.html#section-4) (primary source; retrieved 2026-12-29)

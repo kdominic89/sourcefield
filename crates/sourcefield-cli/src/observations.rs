@@ -80,6 +80,17 @@ where
                 // into usable evidence for a later partial refresh.
                 for source in &mut captured.sources {
                     if source.status == DataStatus::Live {
+                        if source.source.starts_with("nuget:")
+                            || source
+                                .source
+                                .starts_with(sourcefield_core::RELEASE_POLICY_SOURCE)
+                        {
+                            captured
+                                .legacy_observed_at
+                                .entry(source.source.clone())
+                                .or_insert_with(|| captured.fetched_at.clone());
+                        }
+
                         source.status = DataStatus::Fallback;
                     }
                 }

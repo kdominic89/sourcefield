@@ -489,7 +489,7 @@ backdrop filters add a needless compositing layer. */
   display: none;
 }
 
-.detail-link span {
+.detail-link span:last-child {
   color: var(--personal-2);
 }
 
@@ -733,6 +733,12 @@ because shrinking long package labels makes a graph unreadable. */
   cursor: pointer;
 }
 
+#profile-view [data-member]:focus rect,
+#profile-view [data-member] a:is(:focus, :hover) rect {
+  stroke: var(--personal);
+  stroke-width: 3;
+}
+
 /* Detailed package rows inherit the visual effect of their filtered family. */
 #profile-view .is-filtered:not(.is-filtered *) {
   opacity: .12;
@@ -812,6 +818,7 @@ because shrinking long package labels makes a graph unreadable. */
 }
 
 #detail-list button,
+#publication-sections button,
 #node-list button {
   background: none;
   border: 0;
@@ -834,6 +841,70 @@ because shrinking long package labels makes a graph unreadable. */
 
 #profile-context {
   line-height: 1.6;
+}
+
+#publication-sections {
+  overflow-wrap: anywhere;
+}
+
+#publication-sections section {
+  margin-block: 2rem;
+}
+
+#publication-sections h2 {
+  font-size: 1.25rem;
+}
+
+#publication-sections h3 {
+  color: var(--personal-2);
+  font: 1rem var(--mono);
+}
+
+#publication-sections ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+#publication-sections [data-layout="detailed"] ul {
+  grid-template-columns: 1fr;
+}
+
+#publication-sections li {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+#publication-sections a, #publication-sections button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  line-height: 1.5;
+}
+
+#publication-sections a {
+  color: var(--personal-2);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+#publication-sections button:hover {
+  text-decoration: underline;
+}
+
+@media (scripting: none) {
+  .shell {
+    display: none;
+  }
+
+  noscript {
+    display: block;
+    padding: 1rem;
+  }
 }
 
 .footer {
@@ -890,7 +961,7 @@ because shrinking long package labels makes a graph unreadable. */
     margin-block: 24px;
   }
 
-  #node-list {
+  #node-list, #publication-sections ul {
     grid-template-columns: 1fr;
   }
 

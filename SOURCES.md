@@ -425,6 +425,11 @@ the authorized repository, workflow and build commit.
 - [PyPI Simple API](https://packaging.python.org/en/latest/specifications/simple-repository-api/#project-detail)
   and [version ordering](https://packaging.python.org/en/latest/specifications/version-specifiers/#public-version-identifiers)
   distinguish legacy files from comparable versions.
+- [Local version identifiers](https://packaging.python.org/en/latest/specifications/version-specifiers/#local-version-identifiers)
+  describe downstream builds. The [wheel filename rules](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#file-name-convention)
+  distinguish build tags from versions. The [source distribution format](https://packaging.python.org/en/latest/specifications/source-distribution-format/)
+  distinguishes current names from legacy archives. Check the complete release
+  against the project inventory before admitting artifacts.
 - The [PyPI index API](https://docs.pypi.org/api/index-api/) defines the JSON
   representation. [If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5)
   and [combining parts](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3)

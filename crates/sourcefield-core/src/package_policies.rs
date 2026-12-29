@@ -82,7 +82,7 @@ pub fn valid_selector(
     match provider {
         Provider::CratesIo | Provider::Hex => channel || semantic(selector).is_some(),
         Provider::GoModules => channel || go_version(name, selector).is_ok(),
-        Provider::PyPi => channel || python(selector).is_some(),
+        Provider::PyPi => channel || python_public_release(selector),
         Provider::Packagist => channel || !development(selector),
         Provider::LuaRocks => automatic || rock(selector).is_some_and(|(_, _, dev)| !dev),
         Provider::Opam | Provider::MavenCentral => selector != "prerelease",
@@ -115,15 +115,11 @@ pub fn select<'a>(
                 (!key.pre.is_empty(), Rank::Semantic(key))
             }
             Provider::PyPi => {
-                // The Simple API permits legacy releases that predate PEP 440.
-                // They have no ordering key, even when the file itself is valid.
-                let Ok(key) = version.parse::<Python>() else {
+                // Historical indexes can include downstream builds and labels
+                // predating PEP 440. Neither competes with public releases.
+                let Some(key) = python(version) else {
                     continue;
                 };
-
-                if key.is_local() {
-                    return Err(Invalid);
-                }
 
                 (key.any_prerelease(), Rank::Python(key))
             }
@@ -432,6 +428,11 @@ fn python(value: &str) -> Option<Python> {
         .filter(|version| !version.is_local())
 }
 
+/// Check a public PyPI release spelling without admitting channel selectors.
+pub fn python_public_release(value: &str) -> bool {
+    safe(value) && python(value).is_some()
+}
+
 /// Return the normalized key for a public PEP 440 post release.
 /// Keep the original index spelling for the final link and exact-version display.
 pub fn python_post_release(value: &str) -> Option<String> {
@@ -581,6 +582,30 @@ mod tests {
 
             assert_eq!(result, Err(Invalid));
         }
+    }
+
+    #[test]
+    fn python_local_builds_do_not_compete_with_public_releases() {
+        // Arrange
+        let versions = ["2.0", "15.3.0+fix"].map(|v| Candidate::new(v, false));
+
+        // Act
+        let winner = select(PyPi, "example", "latest", versions);
+
+        // Assert
+        assert_eq!(winner, Ok("2.0"));
+    }
+
+    #[test]
+    fn python_local_builds_cannot_satisfy_an_exact_public_pin() {
+        // Arrange
+        let versions = [Candidate::new("2.0+fix", false)];
+
+        // Act
+        let winner = select(PyPi, "example", "2.0", versions);
+
+        // Assert
+        assert_eq!(winner, Err(PackageError::Missing));
     }
 
     #[test]

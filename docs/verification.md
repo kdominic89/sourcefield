@@ -284,8 +284,10 @@ negative listing reports, including stale rehosting and an absent version. A fix
 unavailable issuer cannot satisfy that gate.
 
 Run `cargo run --locked -p sourcefield-collector --example public_regressions` for two
-strict passes over five large npm histories and twelve PyPI projects, including twelve
-historical version pins. Compare the 29 results per pass against the registries.
+strict passes over five large npm histories and fifteen PyPI projects, including
+fifteen historical version pins. Compare the 35 results per pass against the registries.
+The pyzmq, scapy and fabric cases exercise local builds and old platform archives.
+Each project must resolve both latest and its pinned release.
 The pydantic-core case exercises both latest and an exact version. Its public
 index can change size. Offline tests force one, two and three ranges and check
 revision changes, transport cancellation, byte limits and cache restrictions.

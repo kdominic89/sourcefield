@@ -38,9 +38,16 @@ export const countUnits = (provider, count) => `${count.toLocaleString('en-US')}
 const NAME = /^@?[A-Za-z0-9_][A-Za-z0-9._~+@/:-]*$/;
 const VERSION = /^[A-Za-z0-9_][A-Za-z0-9._~+/-]*$/;
 
+// Match the collector's OCI selectors without allowing colons in other providers' versions.
+const IMAGE_VERSION = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|sha256:[a-f0-9]{64})$/;
+
 const one = write => list => list.map(([name, version]) => write(name, version));
 const joined = (command, write) => list =>
     [`${command} ${list.map(([name, version]) => write(name, version)).join(' ')}`];
+
+/** Tags use a colon. An immutable digest already contains its algorithm separator. */
+const pull = prefix => one((name, version) =>
+    `docker pull ${prefix}${name}${version.startsWith('sha256:') ? '@' : ':'}${version}`);
 
 /** One entry per provider with a documented installation; SOURCES.md lists the references. */
 const COMMANDS = {
@@ -53,8 +60,8 @@ const COMMANDS = {
     opam: joined('opam install', (name, version) => `${name}.${version}`),
     luarocks: one((name, version) => `luarocks install ${name} ${version}`),
     'github-releases': one((name, version) => `gh release download ${version} --repo ${name}`),
-    ghcr: one((name, version) => `docker pull ghcr.io/${name}:${version}`),
-    'docker-hub': one((name, version) => `docker pull ${name}:${version}`),
+    ghcr: pull('ghcr.io/'),
+    'docker-hub': pull(''),
     'vscode-marketplace': one((name, version) => `code --install-extension ${name}@${version}`),
     homebrew: one(name => name.startsWith('cask/') ? `brew install --cask ${name.slice(5)}` :
         `brew install ${name.replace(/^formula\//, '')}`),
@@ -80,7 +87,8 @@ const DECLARATIONS = {
  * Empty without a known way.
  */
 export function installation(provider, list) {
-    const safe = list.filter(([name, version]) => NAME.test(name) && VERSION.test(version ?? ''));
+    const allowed = provider === 'ghcr' || provider === 'docker-hub' ? IMAGE_VERSION : VERSION;
+    const safe = list.filter(([name, version]) => NAME.test(name) && allowed.test(version ?? ''));
     if (!safe.length) return { lines: [], file: null };
     if (Object.hasOwn(COMMANDS, provider)) return { lines: COMMANDS[provider](safe), file: null };
 

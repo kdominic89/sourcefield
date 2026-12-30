@@ -29,10 +29,12 @@ records actual publication and its date. Unassigned future changes belong under 
   WebGL2 use a 2D canvas.
 - Add sections for projects, packages, activity, setup and the README artwork below the field.
   Sections without content stay hidden.
-- Build install commands for 16 of the 18 providers from the published versions.
+- Build installation instructions for 16 of the 18 providers. Use only observed versions for
+  the selected release line, preserve registry identifiers and support pinned container digests.
 - Draw downloads and recent changes from the daily history, and replay earlier states with a slider.
 - Search entries and commands, switch between dark and light, and show when data was last checked.
-  Open pages check for a newer publication and update in place.
+  Open pages check for a newer publication and retry incomplete history updates.
+- Explore daily contributions by keyboard and read each date and count with a screen reader.
 - Give each entry its own address, with versions, commands and relationships in its details.
 - Name an optional `icon` for each machine in the hardware list.
 

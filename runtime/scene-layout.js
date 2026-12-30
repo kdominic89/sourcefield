@@ -396,7 +396,7 @@ function placeCapabilities(plan, free) {
         ...(single ? view.panel : {}) };
     const width = Math.max(200, view.width - box.left - box.right);
     const height = Math.max(120, view.height - box.top - box.bottom);
-    const role = single ? 'all' : phone && view.role === 'all' ? 'built' : view.role;
+    const role = single ? 'all' : view.role;
     const shown = technology => phone && single ? technology === single :
         role === 'personal' ? technology.personal :
             technology.links.some(link => plan.shows(link.owner.domain) && (role === 'all' || link.role === role)) ||
@@ -407,7 +407,8 @@ function placeCapabilities(plan, free) {
         .filter(([, items]) => items.length));
     const length = groups => groups.reduce((sum, [, items]) => sum + items.length + spacing, 0);
     const count = Math.max(1, ...sides.map(length));
-    const row = Math.min(phone ? 22 : 25, height / count);
+    const lineHeight = phone ? 22 : 25;
+    const row = Math.min(lineHeight, height / count);
     const pill = Math.min(46, height / Math.max(1, owners.length));
     // Low windows alternate neighbors between two columns, so labels keep their distance.
     const zigzag = !phone && row < 15.5 ? Math.min(126, width * .135) : 0;
@@ -416,6 +417,10 @@ function placeCapabilities(plan, free) {
 
     plan.pill = Math.max(8, Math.min(36, pill - 6));
     plan.role = role;
+    // Mobile has only one technology column. Grow the scrollable stage before labels overlap.
+    if (phone && !focused) {
+        plan.minimumHeight = Math.ceil(box.top + Math.max(count * lineHeight, owners.length * 34) + box.bottom);
+    }
 
     sides.forEach((groups, side) => {
         const direction = side ? 1 : -1;
@@ -590,7 +595,8 @@ export function layoutScene(model, view) {
 
     return {
         items: plan.items, camera: plan.camera, hubs: plan.hubs, links: connect(plan, focused),
-        focused, pill: plan.pill, rows: plan.rows, compact: plan.narrow || iconScale(plan) < .9,
+        minimumHeight: plan.minimumHeight, focused, pill: plan.pill,
+        rows: plan.rows, compact: plan.narrow || iconScale(plan) < .9,
     };
 }
 

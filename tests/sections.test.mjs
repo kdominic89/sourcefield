@@ -11,7 +11,7 @@ import { svgDocument } from './support/svg-document.mjs';
 globalThis.document = svgDocument;
 
 /** A project with a technology, a NuGet family with a planned package, and one npm section. */
-function sampleModel() {
+function sampleModel(connections = []) {
     const row = {
         label: 'Toolkit', name: '@kit/core', group: 'Base', selector: 'latest', version: '2.0.0',
             summary: 'Shared base',
@@ -35,6 +35,7 @@ function sampleModel() {
                 ] } },
         ],
         edges: [
+            ...connections,
             { from: 'technology:sql', to: 'project:kit', kind: 'targets', purpose: 'Supported <server>' },
             { from: 'technology:sql', to: 'project:kit', kind: 'integrates' },
             { from: 'project:kit', to: 'publication:kit', kind: 'publishes' },
@@ -187,4 +188,29 @@ test('a stack name finds its technology and counts each project once', () => {
     assert.equal(findTechnology(technologies, 'Zig'), null);
     assert.equal(closestUse(model.technologies[0]).text, 'Used by 1 project');
     assert.equal(closestUse(null).text, '');
+});
+
+test('package details link each explicit role with the purpose of that package', () => {
+    const model = sampleModel([
+        { from: 'technology:sql', to: 'package:Kit.Core', kind: 'targets', purpose: 'Storage <adapter>' },
+        { from: 'technology:sql', to: 'package:Kit.Core', kind: 'integrates' },
+    ]);
+
+    const content = detailContent(viewOf(model), model.byId.get('package:Kit.Core'));
+
+    assert.ok(textOf(content).includes('SQLStorage <adapter>'));
+    assert.ok(textOf(content).includes('SQL'));
+    assert.deepEqual(content.flatMap(node => find(node, 'button')).map(button => button.dataset.open).filter(Boolean),
+        ['technology:sql', 'technology:sql', 'project:kit']);
+    assert.deepEqual(textOf(content.filter(node => node.tag === 'h3')),
+        ['Install', 'Integrates with', 'Supports', 'Part of']);
+});
+
+test('a package does not inherit the roles of its parent or its siblings', () => {
+    const model = sampleModel([{ from: 'technology:sql', to: 'package:Kit.Core', kind: 'targets' }]);
+
+    const content = detailContent(viewOf(model), model.byId.get('package:npm:@kit/core'));
+
+    assert.ok(!textOf(content).includes('Supports'));
+    assert.ok(!textOf(content).includes('Integrates with'));
 });

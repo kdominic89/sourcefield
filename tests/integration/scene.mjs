@@ -75,7 +75,7 @@ async function coloredPixels(page) {
 /** Read visible entries with the area of their artwork. */
 async function entries(page) {
     return page.evaluate(() => {
-        const stage = document.querySelector('#stage').getBoundingClientRect();
+        const stage = document.querySelector('#nodes').getBoundingClientRect();
 
         return [...document.querySelectorAll('.node:not([hidden])[aria-hidden="false"]')]
             .filter(node => !node.classList.contains('node-heading')).map(node => {
@@ -294,6 +294,23 @@ async function checkFallback(browser, base, output) {
     }
 }
 
+/** A phone has no Escape key. The controls must remain reachable without scrolling the document. */
+async function checkMobileControls(page) {
+    const controls = page.locator('#roles button:visible, .dock button:visible');
+    const bounds = await controls.evaluateAll(buttons => buttons.map(button => {
+        const { top, bottom, left, right } = button.getBoundingClientRect();
+
+        return { label: button.ariaLabel || button.textContent, top, bottom, left, right };
+    }));
+
+    assert.ok(bounds.some(button => button.label === 'Immersive mode'));
+    const { width, height } = page.viewportSize();
+
+    for (const { label, top, bottom, left, right } of bounds) {
+        assert.ok(top >= 0 && bottom <= height && left >= 0 && right <= width, label + ' outside viewport');
+    }
+}
+
 /** With reduced motion nothing moves by itself, and a change of formation has no transition. */
 async function checkReducedMotion(browser, base) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
@@ -310,6 +327,47 @@ async function checkReducedMotion(browser, base) {
         assert.equal(await idleDraws(page), 0);
         await page.locator('button[data-form="systems"]').click();
         assert.equal(await idleDraws(page), 0);
+
+        const state = await readState(context, base);
+        const technologies = state.nodes.filter(node => node.kind === 'technology');
+        await page.locator('button[data-form="capabilities"]').click();
+        assert.equal(await idleDraws(page), 0);
+        await checkMobileControls(page);
+        const shown = new Map((await entries(page)).map(node => [node.id, node]));
+        assert.equal(await page.locator('[data-role="all"]').getAttribute('aria-pressed'), 'true');
+        for (const { id } of technologies) assert.ok(shown.get(id)?.inside, `mobile All must include ${id}`);
+
+        if (technologies.length) {
+            await page.locator('.node-technology').first().press('Enter');
+            assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false');
+            await page.keyboard.press('Escape');
+        }
+
+        await page.locator('#immersive-button').click();
+        assert.equal((await page.locator('main').boundingBox()).height, page.viewportSize().height);
+        const overlap = await page.locator('.node-technology[aria-hidden="false"] .tag b').evaluateAll(labels => {
+            const boxes = labels.map(label => label.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+
+            return boxes.some((box, index) => index > 0 && boxes[index - 1].bottom > box.top);
+        });
+
+        assert.equal(overlap, false, 'immersive All must keep each technology readable');
+        await checkMobileControls(page);
+        await page.setViewportSize({ width: 320, height: 640 });
+        await idleDraws(page);
+        await checkMobileControls(page);
+        const reachable = await page.locator('.field-scroll').evaluate(field => {
+            field.scrollTop = field.scrollHeight;
+            const bottom = field.getBoundingClientRect().bottom;
+            const labels = field.querySelectorAll('.node-technology[aria-hidden="false"] .tag b');
+
+            return [...labels].every(label => label.getBoundingClientRect().bottom <= bottom + 1);
+        });
+
+        assert.ok(reachable, 'the last technology must scroll clear of the controls');
+        await checkMobileControls(page);
+        await page.locator('#immersive-button').click();
+        assert.equal(await page.locator('#immersive-button').getAttribute('aria-pressed'), 'false');
         assert.deepEqual(errors, []);
 
         return { idle: true };

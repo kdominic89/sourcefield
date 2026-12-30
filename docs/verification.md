@@ -45,6 +45,13 @@ immersive mode, a lost graphics context, one complete supernova and idle frames 
 Every page must finish without an error or a content security policy violation. The README artwork
 is checked in its own document, because the page does not embed it.
 
+On personal pages, use Home, End and the arrow keys on the Daily contributions slider.
+Check dates and counts including zero days. The organization page hides this control.
+Verify that mobile All includes every capability role. Scroll to the last technology and
+exit immersive mode with the visible button. During replay, check that Recent changes
+uses the latest publication artwork even when the displayed archive predates an icon.
+Exercise a failed history request followed by a successful retry with the same published state.
+
 For performance work, record toolchain, OS/CPU, input sizes, warmup, sample count and measurement
 method. Compare identical input captures, include growth/capacity boundaries and assess peak memory
 as well as elapsed time. Avoid asserting a universal speedup from one machine. Release ZIP hashing

@@ -195,9 +195,25 @@ function lifetimeDownloads(timeline, provider) {
         row.provider === provider && row.kind === 'downloads' && row.period === 'lifetime');
 }
 
-/** Find the last recorded day up to a date. Days without a change have no entry of their own. */
-function positionAt(timeline, date) {
-    return timeline.dates.findLastIndex(day => day <= date);
+// A refresh replaces the entire timeline. Reuse its totals across replay frames without keeping old states alive.
+const totalsByTimeline = new WeakMap();
+
+/** Sum only observed counters. Unknown days must not introduce a zero into the curve. */
+function curvePoints(timeline, rows) {
+    const points = [];
+
+    for (const [index, date] of timeline.dates.entries()) {
+        let total = null;
+
+        for (const row of rows) {
+            const value = row.values[index];
+            if (value !== null) total = (total ?? 0) + value;
+        }
+
+        if (total !== null) points.push({ date, value: total });
+    }
+
+    return points;
 }
 
 /**
@@ -208,21 +224,38 @@ function positionAt(timeline, date) {
  * @returns {{date: string, value: number}[]} One total per recorded day, from the first known number.
  */
 export function downloadCurve(timeline, until, packages = null, provider = 'nuget') {
-    const rows = lifetimeDownloads(timeline, provider).filter(row => !packages || packages.has(row.id));
+    let points = packages ? null : totalsByTimeline.get(timeline)?.get(provider);
 
-    return timeline.dates.slice(0, positionAt(timeline, until) + 1).flatMap((date, index) => {
-        const known = rows.map(row => row.values[index]).filter(value => value !== null);
+    if (!points) {
+        const rows = lifetimeDownloads(timeline, provider).filter(row => !packages || packages.has(row.id));
+        points = curvePoints(timeline, rows);
 
-        return known.length ? [{ date, value: known.reduce((sum, value) => sum + value, 0) }] : [];
-    });
+        if (!packages) {
+            const totals = totalsByTimeline.get(timeline) ?? new Map();
+            totals.set(provider, points);
+            totalsByTimeline.set(timeline, totals);
+        }
+    }
+
+    let low = 0;
+    let high = points.length;
+
+    while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (points[middle].date <= until) low = middle + 1;
+        else high = middle;
+    }
+
+    return points.slice(0, low);
 }
 
 /** Count the packages that joined on each day after the first. */
-export function joinedPackages(timeline, until) {
+export function joinedPackages(timeline, until, provider = 'nuget') {
     const joined = new Map();
 
     for (const change of timeline.changes) {
-        if (change.kind !== 'package-added' || change.date === timeline.dates[0] || change.date > until) continue;
+        if (change.provider !== provider || change.kind !== 'package-added' ||
+            change.date === timeline.dates[0] || change.date > until) continue;
 
         joined.set(change.date, (joined.get(change.date) ?? 0) + 1);
     }
@@ -235,14 +268,24 @@ function shiftDay(date, days) {
     return new Date(Date.parse(date) + days * 864e5).toISOString().slice(0, 10);
 }
 
-/** Add up the growth on one recorded day. The first number of a package is not growth. */
-function growth(rows, position) {
-    return rows.reduce((sum, { values }) => {
-        const value = values[position];
-        const before = values.slice(0, position).findLast(earlier => earlier !== null);
+/** Keep the last measurement across gaps. The first observation and downward revisions are not growth. */
+function dailyGains(rows, length) {
+    const gains = new Float64Array(length);
 
-        return value === null || before === undefined ? sum : sum + Math.max(0, value - before);
-    }, 0);
+    for (const { values } of rows) {
+        let previous = null;
+
+        for (let index = 0; index < length; index++) {
+            const value = values[index];
+            if (value === null) continue;
+
+            if (previous !== null) gains[index] += Math.max(0, value - previous);
+
+            previous = value;
+        }
+    }
+
+    return gains;
 }
 
 /** Join the changes of one day into one item per package, with one step per line of versions. */
@@ -275,24 +318,28 @@ function dayItems(changes) {
  */
 export function dailyHistory(timeline, provider = 'nuget') {
     const { dates, changes } = timeline;
-    const positions = new Map(dates.map((date, index) => [date, index]));
-    const rows = lifetimeDownloads(timeline, provider);
+    if (dates.length < 2) return { days: [], periods: [] };
+
+    const gains = dailyGains(lifetimeDownloads(timeline, provider), dates.length);
+    const positions = new Map();
     const starts = timeline.since?.[provider] ?? {};
     const byDay = Map.groupBy(changes.filter(change => change.kind !== 'baseline'), change => change.date);
     const days = [];
     const periods = [];
 
+    let recorded = 1;
+
     for (let date = shiftDay(dates[0], 1); date <= dates.at(-1); date = shiftDay(date, 1)) {
-        const position = positions.get(date);
+        positions.set(date, days.length);
 
         days.push({
-            date, gain: position === undefined ? 0 : growth(rows, position),
+            date, gain: date === dates[recorded] ? gains[recorded++] : 0,
             items: dayItems(byDay.get(date) ?? []), period: null,
         });
     }
 
     for (const [end, start] of Object.entries(starts)) {
-        const covered = days.filter(day => day.date > start && day.date <= end);
+        const covered = days.slice((positions.get(start) ?? -1) + 1, positions.get(end) + 1);
         if (covered.length < 2) continue;
 
         const gain = covered.reduce((sum, day) => sum + day.gain, 0);

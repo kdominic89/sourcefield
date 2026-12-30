@@ -557,6 +557,10 @@ kbd {
   user-select: none;
 }
 
+.field-scroll, .field-surface {
+  display: contents;
+}
+
 .stage::after {
   content: "";
   position: absolute;
@@ -2553,6 +2557,30 @@ input::placeholder {
   touch-action: pan-y;
 }
 
+.daily-reader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-inline: var(--gutter);
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#contribution-day {
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  accent-color: var(--mint);
+  cursor: pointer;
+}
+
+#contribution-value {
+  min-width: min(230px, 100%);
+}
+
 .tip {
   position: absolute;
   z-index: 2;
@@ -3570,8 +3598,43 @@ noscript {
     font-size: 13px;
   }
 
+  /* Only the graph grows. Reserve the dock and the role row in both the viewport and the scroll range. */
   .stage[data-form="capabilities"] {
-    min-height: 785px;
+    --field-height: max(100svh, var(--cap-height, 0px));
+    --controls-height: calc(var(--dock, 94px) + 42px);
+    min-height: 0;
+    touch-action: pan-y;
+  }
+
+  .stage[data-form="capabilities"] .archive {
+    top: 72px;
+    bottom: auto;
+  }
+
+  .stage.immersive[data-form="capabilities"] .archive {
+    top: 8px;
+  }
+
+  .stage[data-form="capabilities"] .field-scroll {
+    position: absolute;
+    inset: 0 0 var(--controls-height);
+    display: block;
+    overflow: hidden auto;
+  }
+
+  .stage[data-form="capabilities"] .field-surface {
+    position: relative;
+    display: block;
+    height: calc(var(--field-height) - var(--controls-height));
+    overflow: clip;
+  }
+
+  .stage[data-form="capabilities"] :is(#field-canvas, #nodes) {
+    height: var(--field-height);
+  }
+
+  .stage.immersive[data-form="capabilities"] ~ .band {
+    display: none;
   }
 
   #search-button {
@@ -3799,6 +3862,10 @@ noscript {
 }
 
 @media (max-width: 374px) {
+  .roles i {
+    display: none;
+  }
+
   .libraries div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

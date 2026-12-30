@@ -76,10 +76,13 @@ async function checkReadme(page, state) {
     const listed = new Map();
     const commands = [];
 
-    for (const { id } of state.nodes.filter(node => kinds.includes(node.kind))) {
-        const known = await page.locator(`#nodes [data-id="${id}"]`).count();
-        if (!known) continue;
+    // Section packages have board entries but no standalone nodes in the exported graph.
+    const board = await page.locator('#board [data-open]').evaluateAll(items => items.map(item => item.dataset.open));
+    const graph = state.nodes.filter(node => kinds.includes(node.kind)).map(node => node.id);
+    const nodes = page.locator('#nodes [data-id]');
+    const drawn = new Set(await nodes.evaluateAll(items => items.map(item => item.dataset.id)));
 
+    for (const id of new Set([...graph.filter(key => drawn.has(key)), ...board])) {
         await openEntry(page, id);
         const shown = await page.locator('#detail-panel').evaluate(panel => ({
             links: [...panel.querySelectorAll('a[href]')].map(link => link.href),
@@ -99,9 +102,11 @@ async function checkReadme(page, state) {
 
     for (const command of commands) {
         const [, name, version] = command.match(/^dotnet add package (\S+) --version (\S+)$/m) ?? [];
+        if (!name) continue;
+
         const prefix = `https://www.nuget.org/packages/${name}/`;
         const versions = drawing.links.filter(link => link.startsWith(prefix) && link !== prefix);
-        if (versions.length) assert.ok(versions.includes(`${prefix}${version}/`), command);
+        if (versions.length) assert.ok(versions.some(url => url.replace(/\/$/, '') === `${prefix}${version}`), command);
     }
 
     await page.keyboard.press('Escape');
@@ -252,6 +257,23 @@ async function checkReleaseLines(page) {
 async function checkActivity(page, state) {
     const project = state.nodes.find(node => node.kind === 'project');
     const personal = state.profile.variant === 'personal';
+    const reader = page.getByRole('slider', { name: 'Daily contributions' });
+    assert.equal(await reader.isVisible(), personal);
+
+    if (personal) {
+        await reader.press('Home');
+        assert.equal(await reader.getAttribute('aria-valuetext'), '6 Sept 2025, 0 contributions');
+        await reader.press('ArrowRight');
+        assert.equal(await reader.getAttribute('aria-valuetext'), '7 Sept 2025, 3 contributions');
+        await reader.press('End');
+        assert.equal(await reader.getAttribute('aria-valuetext'), '5 Sept 2026, 12 contributions');
+        const reading = await page.locator('#contribution-value').textContent();
+        assert.equal(reading, await reader.getAttribute('aria-valuetext'));
+        // Chromium can expose the numeric position instead of the native slider's aria-valuetext.
+        assert.equal(await reader.getAttribute('aria-describedby'), 'contribution-value');
+        assert.equal(await page.locator('#contribution-value').getAttribute('role'), 'status');
+    }
+
     const title = personal ? '2,190 contributions' : 'Activity';
     assert.equal(await page.locator('#activity-title').textContent(), title);
     assert.equal(await page.locator('.skyline').isVisible(), personal, 'contributions belong to a person');
@@ -289,8 +311,12 @@ async function checkHistory(page) {
     assert.equal(await range.getAttribute('max'), String(DAYS.length));
     assert.equal(await page.locator('#history-curve polyline').count(), 1);
 
+    const publishedChange = await page.locator('#feed li').first().elementHandle();
+
     await moveHistory(page, 1);
     await page.waitForSelector('#archive:not([hidden])');
+    assert.equal(await publishedChange.evaluate(row => row.isConnected), true, 'replay keeps the published feed');
+    await publishedChange.dispose();
     assert.equal(await label.textContent(), 'Viewing 2 Sept 2026, field from 1 Sept');
     assert.match(await range.getAttribute('aria-valuetext'), /^2026-09-02 .*140 downloads/);
 

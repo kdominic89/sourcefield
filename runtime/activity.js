@@ -83,6 +83,11 @@ export class Activity {
     constructor(root) {
         Object.assign(this, { root, view: null, towers: [], hovered: -1, complete: false });
         this.canvas = root.querySelector('#skyline');
+        this.reader = root.querySelector('#contribution-day');
+        this.reading = root.querySelector('#contribution-value');
+        this.reader.addEventListener('input', () => this.readDay());
+        this.reader.addEventListener('focus', () => this.readDay());
+        this.reader.addEventListener('blur', () => this.hover(null));
         this.tip = root.querySelector('#skyline-tip');
         this.plot = root.querySelector('#days');
         this.feed = root.querySelector('#feed');
@@ -104,11 +109,24 @@ export class Activity {
 
     /** Activity always describes the published state, also while an earlier one is open. */
     update(view) {
+        // Replay changes the graph, while this section always describes the current publication.
+        const previous = this.view;
+        const sameRecord = previous?.timeline === view.timeline && previous?.published === view.published;
+        if (sameRecord && previous.light === view.light) return;
+
+        if (sameRecord) {
+            this.view = view;
+            this.resize();
+
+            return;
+        }
+
         const { profile, stats } = view.published;
         // Contributions belong to a person, so an organization shows its changes only.
         const activity = profile.variant === 'organization' ? [] : view.published.activity ?? [];
         const counted = activity.some(day => day.count);
-        const { days, periods } = view.timeline ? dailyHistory(view.timeline) : { days: [], periods: [] };
+        const { days, periods } = previous && previous.timeline === view.timeline ? this :
+            view.timeline ? dailyHistory(view.timeline) : { days: [], periods: [] };
 
         Object.assign(this, { view, activity, counted, days, periods, changes: new Map() });
         for (const day of days) this.changes.set(day, projectChanges(day.items, view.publishedModel));
@@ -125,7 +143,18 @@ export class Activity {
             'Activity';
         this.root.querySelector('#activity-text').textContent = counted ?
             `One tower per day, from ${formatDate(activity[0].date)} to ${formatDate(activity.at(-1).date)}.` : '';
-        if (counted) this.drawRhythm();
+        this.hovered = -1;
+        this.tip.replaceChildren();
+
+        if (counted) {
+            this.drawRhythm();
+            const selected = this.reader.dataset.date;
+            const index = selected ? activity.findIndex(day => day.date === selected) : -1;
+            this.reader.max = activity.length - 1;
+            this.reader.value = index < 0 ? this.reader.max : index;
+            this.readDay();
+        }
+
         this.resize();
     }
 
@@ -248,17 +277,34 @@ export class Activity {
         context.globalAlpha = 1;
     }
 
+    /** The native slider exposes even days whose towers are hidden behind taller ones. */
+    readDay() {
+        const index = this.reader.valueAsNumber;
+        const day = this.activity[index];
+        const text = `${formatDate(day.date)}, ${plural(day.count, 'contribution')}`;
+
+        this.reader.dataset.date = day.date;
+        this.reader.setAttribute('aria-valuetext', text);
+        this.reading.textContent = text;
+        if (this.reader === document.activeElement) this.highlight(index);
+    }
+
     hover(event) {
         const box = this.canvas.getBoundingClientRect();
         const x = event ? event.clientX - box.left : -1;
         const y = event ? event.clientY - box.top : -1;
         const tower = this.towers.findLast(candidate => x >= candidate.x && x <= candidate.x + candidate.width &&
             y >= candidate.y && y <= candidate.y + candidate.height);
-        const index = tower?.index ?? -1;
+        const selected = this.reader === document.activeElement ? this.reader.valueAsNumber : -1;
+        this.highlight(tower?.index ?? selected);
+    }
+
+    highlight(index) {
         if (index === this.hovered) return;
 
         this.hovered = index;
         this.drawSkyline();
+        const tower = this.towers.find(item => item.index === index);
         const day = this.activity[index];
         this.tip.replaceChildren(...(day ? [h('b', {}, plural(day.count, 'contribution')),
             h('span', {}, formatDate(day.date, LONG_DAY))] : []));

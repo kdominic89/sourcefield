@@ -86,7 +86,8 @@ function versionFor(member, target) {
     const version = member.versions.find(candidate => candidate.target === target ||
         candidate.frameworks.some(release => `.NET ${release}` === target));
 
-    return version?.version ?? (member.versions.length ? null : member.version);
+    // A package can be absent from every observed line even when it has a registry version.
+    return target === null ? member.version : version?.version ?? null;
 }
 
 /** Sources that the introduction names one by one. */
@@ -224,9 +225,10 @@ export class Packages {
 
         const picked = options.list.filter(option => this.chosen.has(option.key));
         const active = picked.length || options.base ? picked : options.list.slice(0, 1);
-        const wanted = new Set(active.map(option => option.key.toLowerCase()));
-        const members = family.packages.filter(member =>
-            member === options.base || wanted.has(member.label.toLowerCase()));
+        // Only NuGet badges supply independent names. Other keys are the exact validated registry labels.
+        const identity = label => nuget ? label.toLowerCase() : label;
+        const wanted = new Set(active.map(option => identity(option.key)));
+        const members = family.packages.filter(member => member === options.base || wanted.has(identity(member.label)));
         const focused = builder.contains(document.activeElement) ? document.activeElement : null;
         const key = focused && [focused.name, focused.value];
 

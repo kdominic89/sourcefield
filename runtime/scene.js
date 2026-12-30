@@ -84,6 +84,7 @@ export class Scene {
 
         const observer = new ResizeObserver(() => this.resize());
         observer.observe(stage);
+        observer.observe(host);
         observer.observe(dock);
         requestAnimationFrame(now => this.step(now));
     }
@@ -170,20 +171,20 @@ export class Scene {
     }
 
     /** Members share the color of their project. */
-    entryColor(item) {
+    entryColor(item, catalog = this.catalog) {
         if (item.kind === 'domain') return this.ownerColor(item.domain);
         if (item.kind === 'technology') return this.light ? '#3f5680' : '#9fb4da';
         if (item.kind === 'heading') return '#8c9bb9';
 
         const family = item.parent ?? item;
 
-        return nodeAccent(family, resolveIcon(this.catalog, family.icon), this.theme);
+        return nodeAccent(family, resolveIcon(catalog, family.icon), this.theme);
     }
 
     /** Draw the artwork of an entry for lists outside the field, or a dot in its color. */
-    artwork(item) {
-        const definition = resolveIcon(this.catalog, item.icon);
-        const color = this.entryColor(item);
+    artwork(item, catalog = this.catalog) {
+        const definition = resolveIcon(catalog, item.icon);
+        const color = this.entryColor(item, catalog);
         const dotted = ['technology', 'component'].includes(item.kind) || (item.kind === 'package' && !definition);
         if (!dotted) return drawIcon(definition, this.theme, color);
 
@@ -252,7 +253,8 @@ export class Scene {
 
     /** Read the stage and reserve the room that the header and the controls cover. */
     resize(reset = true) {
-        const { width, height } = this.stage.getBoundingClientRect();
+        // The mobile graph can scroll independently. Controls stay relative to the visible stage.
+        const { width, height, top } = this.host.getBoundingClientRect();
         if (!width || !height) return;
 
         this.size = { width, height };
@@ -262,13 +264,16 @@ export class Scene {
         this.canvas.height = Math.round(height * this.density);
 
         const narrow = width < 720 || (width <= 860 && height > width);
-        const top = this.stage.getBoundingClientRect().top;
         const head = this.stage.querySelector('.stage-head').getBoundingClientRect().bottom - top;
-        const dock = Math.round(height - (this.dock.getBoundingClientRect().top - top) + 8);
+        const bottom = this.stage.getBoundingClientRect().bottom;
+        const dock = Math.round(bottom - this.dock.getBoundingClientRect().top + 8);
         const side = narrow ? 14 : Math.max(40, width * .045);
 
+        // The title and figures are hidden in immersive mode.
+        const insetTop = this.immersive ? 32 : Math.min(height * .3, head + (narrow ? 30 : 48));
+
         this.insets = {
-            left: side, right: side, top: Math.min(height * .3, head + (narrow ? 30 : 48)),
+            left: side, right: side, top: insetTop,
             bottom: Math.min(height * .45, dock + (narrow ? 8 : 24)), dock,
         };
         this.stage.style.setProperty('--dock', `${dock}px`);
@@ -293,6 +298,7 @@ export class Scene {
         this.links = plan.links;
         this.hubs = plan.hubs;
         this.stage.dataset.form = this.view.form;
+        this.stage.style.setProperty('--cap-height', `${plan.minimumHeight ?? 0}px`);
         this.stage.classList.toggle('compact', plan.compact);
         this.stage.classList.toggle('rows', plan.rows);
         this.stage.classList.toggle('focused', Boolean(this.view.focus));
@@ -379,6 +385,8 @@ export class Scene {
         let travel = 0;
         let spread = 0;
 
+        const scrollable = () => !this.immersive || (this.view.form === 'capabilities' && this.size.width < 720);
+
         stage.addEventListener('pointerdown', event => {
             if (event.target.closest('.controls, a')) return;
 
@@ -408,7 +416,7 @@ export class Scene {
 
             stage.classList.add('dragging');
             // Vertical touch movement scrolls the page.
-            this.pan(x, event.pointerType === 'touch' && !this.immersive ? 0 : y);
+            this.pan(x, event.pointerType === 'touch' && scrollable() ? 0 : y);
         });
 
         for (const type of ['pointerup', 'pointercancel']) {
@@ -430,7 +438,7 @@ export class Scene {
         }, true);
         stage.addEventListener('wheel', event => {
             // The page scrolls normally until the visitor chooses to zoom.
-            if (!event.ctrlKey && !event.metaKey && !this.immersive) return;
+            if (!event.ctrlKey && !event.metaKey && scrollable()) return;
 
             event.preventDefault();
             this.zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? .01 : .0016)));

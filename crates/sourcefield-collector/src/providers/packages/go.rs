@@ -86,13 +86,14 @@ pub(super) async fn fetch(
         ctx,
         url: &url,
         name,
+        selector,
         tip: tip.as_deref(),
         versions: &versions,
         compatible,
         modules: BTreeMap::new(),
     };
 
-    let (version, evidence) = index.resolve(selector, retractions).await?;
+    let (version, evidence) = index.resolve(retractions).await?;
     let selected_info = info(ctx, &format!("{url}/@v/{}.info", escaped(version))).await?;
 
     if selected_info != version {
@@ -111,6 +112,7 @@ struct Index<'a> {
     ctx: &'a Transport,
     url: &'a str,
     name: &'a str,
+    selector: &'a str,
     tip: Option<&'a str>,
     versions: &'a [String],
     compatible: usize,
@@ -122,11 +124,11 @@ impl<'a> Index<'a> {
     /// must declare the requested identity, including when it is the head.
     async fn resolve(
         &mut self,
-        selector: &'a str,
         ranges: &mut Vec<(String, String)>,
     ) -> Result<(&'a str, &'static str), Failure> {
+        let selector = self.selector;
         let mut evidence = super::go_policy(selector);
-        let version = match self.authority(selector, ranges).await {
+        let version = match self.authority(ranges).await {
             Ok(head) if selector == "latest" && ranges.is_empty() => head,
             Ok(_) => {
                 // A self-retraction can move the probe to a pre-module tag.
@@ -158,11 +160,7 @@ impl<'a> Index<'a> {
     }
 
     /// Keep a missing compatibility probe or head distinct from missing pin metadata.
-    async fn authority(
-        &mut self,
-        selector: &str,
-        ranges: &mut Vec<(String, String)>,
-    ) -> Result<&'a str, Failure> {
+    async fn authority(&mut self, ranges: &mut Vec<(String, String)>) -> Result<&'a str, Failure> {
         // @latest supplies retractions only. Never add it to the tag list
         // or substitute its version for the requested revision.
         let head = match self.tip {
@@ -170,15 +168,7 @@ impl<'a> Index<'a> {
             None => self.choose("latest", &[]).await?,
         };
 
-        let module = match self.module(head).await {
-            // HTTP 410 applies only to the requested file, not to an older pin.
-            Err(Failure::Withdrawn) if selector.starts_with('v') && head != selector => {
-                return Err(Failure::Invalid);
-            }
-            result => result?,
-        };
-
-        *ranges = std::mem::take(&mut module.retractions);
+        *ranges = std::mem::take(&mut self.module(head).await?.retractions);
 
         Ok(head)
     }
@@ -214,6 +204,13 @@ impl<'a> Index<'a> {
                 let value = match self.ctx.get(&url).await {
                     Ok(body) => Some(parse_module(text(&body)?, self.name)?),
                     Err(Failure::Missing) => None,
+                    // HTTP 410 applies only to the requested file. A probe or
+                    // retraction source cannot withdraw a different exact pin.
+                    Err(Failure::Withdrawn)
+                        if self.selector.starts_with('v') && version != self.selector =>
+                    {
+                        return Err(Failure::Invalid);
+                    }
                     Err(error) => return Err(error),
                 };
 

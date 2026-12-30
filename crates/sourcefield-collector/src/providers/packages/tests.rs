@@ -1392,6 +1392,41 @@ async fn go_untagged_auxiliary_gone_is_not_a_pin_withdrawal() {
     assert_eq!(ctx.requests().len(), 3);
 }
 
+/// The first compatible tag is only a probe unless it is also the requested pin.
+fn gone_probe() -> Transport {
+    Transport::fixture(
+        GoModules,
+        vec![
+            (
+                200,
+                Default::default(),
+                b"v1.0.0\nv2.0.0+incompatible".to_vec(),
+            ),
+            (410, Default::default(), Vec::new()),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn go_gone_compatibility_probe_is_not_a_pin_withdrawal() {
+    let ctx = gone_probe();
+
+    let release = super::go::fetch(&ctx, BASE, "v2.0.0+incompatible", &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn go_gone_module_still_withdraws_the_probe_when_it_is_the_pin() {
+    let ctx = gone_probe();
+
+    let release = super::go::fetch(&ctx, BASE, "v1.0.0", &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
 #[tokio::test]
 async fn go_untagged_malformed_latest_cannot_authorize_a_pin() {
     let ctx = untagged_module(&[(200, r#"{"Version":"v1.0.0","Version":"v1.1.0"}"#)]);

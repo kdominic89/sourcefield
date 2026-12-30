@@ -46,6 +46,7 @@ records actual publication and its date. Unassigned future changes belong under 
   so valid neighboring withdrawals still apply.
 - Check untagged Go pins against the module file identified by `@latest`.
   Preserve the selected revision and allow checked pins to survive outages.
+  Do not treat a removed auxiliary module file as a withdrawal of the pin.
 - Keep the capture time for cached rows in offline previews so generation
   and locked replay can verify the original recovery window.
 - Retry early disconnects and interrupted reads within the existing limit.

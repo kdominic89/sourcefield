@@ -169,6 +169,8 @@ workflow = ".github/workflows/check-listing.yml"
   and failed checks until a complete check clears the same exact pin.
   Otherwise a missing selected file means missing. Access errors,
   invalid metadata and temporary outages never enable this exception.
+  HTTP 410 withdraws an exact pin only when it applies to the pin's own
+  files. For an auxiliary go.mod it makes the check invalid.
   Earlier captures remain replayable. Before fallback, pseudo-pins need
   a successful poll under this policy (`go:pseudo-retractions:v1`).
   Existing checked tag captures retain their eligibility.

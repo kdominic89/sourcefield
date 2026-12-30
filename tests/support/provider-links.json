@@ -196,5 +196,54 @@
     "name": "gotest.tools",
     "version": "1.0.0",
     "url": null
+  },
+  {
+    "provider": "homebrew",
+    "name": "formula/libsigc++@2",
+    "version": "2.12.1",
+    "url": "https://formulae.brew.sh/formula/libsigc++@2"
+  },
+  {
+    "provider": "homebrew",
+    "name": "cask/example@beta",
+    "version": "1.0.0,2345,abcdef12,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "url": "https://formulae.brew.sh/cask/example@beta",
+    "selector": "1.0.0,2345,abcdef12,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "provider": "homebrew",
+    "name": "formula/demo@",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "homebrew",
+    "name": "formula/demo@@next",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "homebrew",
+    "name": "formula/../demo",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "homebrew",
+    "name": "cask/@nightly",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "homebrew",
+    "name": "formula/demo@next/other",
+    "version": "1.0.0",
+    "url": null
+  },
+  {
+    "provider": "homebrew",
+    "name": "FORMULA/demo",
+    "version": "1.0",
+    "url": null
   }
 ]

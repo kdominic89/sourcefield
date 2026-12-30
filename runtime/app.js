@@ -1878,7 +1878,8 @@ function publicationIdentity(provider, name) {
                 /^[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?$/.test(part)) ? name : null;
         case 'vscode-marketplace':
         case 'open-vsx': return /^[\w-]+\.[\w-]+$/.test(name) ? provider === 'open-vsx' ? name : lower : null;
-        case 'homebrew': return /^(?:formula|cask)\/[\w.-]+$/.test(name) ? name : null;
+        case 'homebrew':
+            return /^(?:formula|cask)\/[a-zA-Z\d][\w.+-]*(?:@[a-zA-Z\d][\w.+-]*)?$/.test(name) ? name : null;
         case 'winget': return /^[\w-]+(?:\.[\w-]+)+$/.test(name) ? name : null;
         default: return null;
     }
@@ -1890,15 +1891,18 @@ function releaseSegment(value) {
 }
 
 /** Reject traversal before encoding, including in tags that may contain several path components. */
-function releaseToken(value) {
-    return isText(value) && /^[a-zA-Z0-9._+~:/,@!\-]{1,128}$/.test(value) &&
+function releaseToken(provider, value) {
+    // Only Homebrew needs room for multiple comma-separated digests in one cask version.
+    const limit = provider === 'homebrew' ? 256 : 128;
+
+    return isText(value) && value.length <= limit && /^[a-zA-Z0-9._+~:/,@!\-]+$/.test(value) &&
         value.split('/').every(part => part && part !== '.' && part !== '..');
 }
 
 /** Compare exact bytes so URL parsing cannot hide credentials, encoded aliases or extra path components. */
 function validDestination(provider, name, version, url) {
     const identity = publicationIdentity(provider, name);
-    if (!identity || !releaseToken(version) || !isText(url)) return false;
+    if (!identity || !releaseToken(provider, version) || !isText(url)) return false;
 
     const tag = releaseSegment(version);
 
@@ -1949,7 +1953,7 @@ function publicationLabel(value) {
 /** A plan or unsuccessful selection must never inherit an older version or destination. */
 function validPublicationRow(provider, row) {
     if (!row || Object.keys(row).length !== 9 || !publicationLabel(row.label) || !row.label ||
-        !publicationLabel(row.group) || !releaseToken(row.selector) ||
+        !publicationLabel(row.group) || !releaseToken(provider, row.selector) ||
         (row.verified && provider !== 'npm') || typeof row.verified !== 'boolean' || typeof row.deprecated !== 'boolean') return false;
 
     if (row.status === 'live' || row.status === 'fallback') {

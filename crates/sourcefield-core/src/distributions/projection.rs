@@ -2,7 +2,7 @@
 
 use super::{
     Distribution, Observation, Provider, PublicationRow, PublicationSection, SectionMode,
-    distribution_authority, identity::version_token, validation::invalid,
+    distribution_authority, validation::invalid,
 };
 use crate::{Config, Snapshot, ValidationError, registry::markdown_text};
 use std::{
@@ -76,7 +76,7 @@ fn admitted(item: &Observation, d: &Distribution, fetched_at: &str) -> bool {
         |text: &str| text.len() <= 512 && text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
     let public = matches!(item.status.as_str(), "live" | "fallback");
     if !super::evidence::chronology(item, fetched_at)
-        || !version_token(&item.selector)
+        || !d.provider.release_token(&item.selector)
         || d.provider.canonical(&item.name).is_none()
         || facts.evidence.len() > 256
         || facts.artifacts.len() > 256
@@ -107,7 +107,7 @@ fn admitted(item: &Observation, d: &Distribution, fetched_at: &str) -> bool {
                 || (report && item.status == "missing" && super::evidence::report(item, d)));
     }
 
-    if !version_token(&item.version) {
+    if !d.provider.release_token(&item.version) {
         return false;
     }
 

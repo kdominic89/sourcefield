@@ -56,7 +56,7 @@ def _facts(facts: dict) -> None:
                 "unsafe release evidence")
 
 
-def validate_snapshot(snapshot: dict) -> None:
+def validate_snapshot(snapshot: dict, providers: dict[str, str] | None = None) -> None:
     """Check both retained and effective snapshots without re-dating historical evidence."""
     schema = snapshot["schema_version"]
     require(type(schema) is int and schema in (1, 2) and (schema == 2 or "observations" not in snapshot),
@@ -74,12 +74,15 @@ def validate_snapshot(snapshot: dict) -> None:
     require(isinstance(observations, list) and len(observations) <= 4096, "invalid observation inventory")
     fields = {"distribution", "name", "selector", "version", "status", "observed_at", "authority", "facts", "verified"}
     seen = set()
+    providers = providers or {}
     for item in observations:
         require(set(item) - {"fallback_until", "revalidated_at"} == fields, "invalid observation fields")
         require(valid_identifier(item["distribution"]) and valid_subject(item["name"]), "invalid observation identity")
         key = item["distribution"], item["name"], item["selector"]
-        require(key not in seen and safe_version(item["selector"]) and re.fullmatch("[a-f0-9]{64}", item["authority"])
-                and type(item["verified"]) is bool, "duplicate or invalid observation")
+        provider = providers.get(item["distribution"])
+        require(key not in seen and safe_version(item["selector"], provider)
+                and re.fullmatch("[a-f0-9]{64}", item["authority"]) and type(item["verified"]) is bool,
+                "duplicate or invalid observation")
         seen.add(key)
         instant = timestamp(item["observed_at"])
         if item.get("revalidated_at") is not None:
@@ -95,7 +98,7 @@ def validate_snapshot(snapshot: dict) -> None:
 
         _facts(item["facts"])
         if item["status"] in LIVE:
-            require(safe_version(item["version"]), "invalid observed version")
+            require(safe_version(item["version"], provider), "invalid observed version")
         else:
             require(item["status"] in FAILURES and not item["verified"] and item["version"] == "",
                     "unavailable observation claims a release")

@@ -23,6 +23,7 @@ PROVIDERS = {
 _PART = r"(?!\.{1,2}(?:/|:|$))[a-zA-Z0-9._-]+"
 _NPM = r"[a-z0-9-][a-z0-9._-]*"
 _GO_HOST = r"(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+"
+_HOMEBREW_PART = r"[a-zA-Z0-9][a-zA-Z0-9._+-]*"
 _IMAGE = r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?"
 _NAMES = {
     "nuget": r"(?=.{1,100}$)[a-zA-Z0-9_]+(?:[.-][a-zA-Z0-9_]+)*",
@@ -40,7 +41,7 @@ _NAMES = {
     "docker-hub": rf"{_IMAGE}(?:/{_IMAGE})+",
     "vscode-marketplace": r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+",
     "open-vsx": r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+",
-    "homebrew": rf"(?:formula|cask)/{_PART}",
+    "homebrew": rf"(?:formula|cask)/{_HOMEBREW_PART}(?:@{_HOMEBREW_PART})?",
     "winget": r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+",
     "mcp-registry": rf"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:/{_PART})+",
 }
@@ -59,16 +60,19 @@ def canonical(provider: str, name: str) -> str:
     return name
 
 
-def safe_version(value: str) -> bool:
-    """Never interpolate an unvalidated path, escape, query or fragment."""
-    return (isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9._+~:/,@!-]{1,128}", value) is not None
+def safe_version(value: str, provider: str | None = None) -> bool:
+    """Keep long compound Homebrew versions intact without changing other token limits."""
+    limit = 256 if provider == "homebrew" else 128
+
+    return (isinstance(value, str) and len(value) <= limit
+            and re.fullmatch(r"[a-zA-Z0-9._+~:/,@!-]+", value) is not None
             and all(part not in {"", ".", ".."} for part in value.split("/")))
 
 
 def validate_destination(provider: str, name: str, version: str, url: str, facts: dict | None = None) -> None:
     """Construct exact release or listing URLs, including evidence-dependent target components."""
     key = canonical(provider, name)
-    require(safe_version(version) and isinstance(url, str), "invalid provider version or destination")
+    require(safe_version(version, provider) and isinstance(url, str), "invalid provider version or destination")
     value = quote(version, safe="")
     if provider == "ghcr":
         owner, image = name.split("/", 1)
@@ -155,7 +159,8 @@ def validate_distributions(config: dict) -> None:
             selectors = member.get("selectors", [])
             require(_label(member.get("group", "")) and _label(member.get("label", "")), "invalid member display text")
             require(key not in members and isinstance(selectors, list) and len(selectors) <= 32
-                    and len(set(selectors)) == len(selectors) and all(map(safe_version, selectors)),
+                    and len(set(selectors)) == len(selectors)
+                    and all(safe_version(value, provider) for value in selectors),
                     "duplicate member or invalid selector list")
             members.add(key)
             slots += max(1, len(selectors))
@@ -180,7 +185,7 @@ def _validate_rows(section: dict) -> None:
         require(set(row) == fields, "unexpected provider row fields")
         require(row["label"] and _label(row["label"]) and _label(row["group"]), "invalid provider row text")
         key = canonical(provider, row["name"]), row["selector"]
-        require(key not in seen and safe_version(row["selector"]), "duplicate or invalid provider selector")
+        require(key not in seen and safe_version(row["selector"], provider), "duplicate or invalid provider selector")
         seen.add(key)
         require(type(row["deprecated"]) is bool and type(row["verified"]) is bool, "invalid provider flags")
         require(not row["verified"] or provider == "npm", "unsupported attribution claim")

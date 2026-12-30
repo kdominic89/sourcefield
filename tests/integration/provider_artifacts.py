@@ -114,7 +114,7 @@ layout = "{layout}"
 {domain}
 """
     for index, member in enumerate(members):
-        selector = "stable" if provider in ("ghcr", "docker-hub") else "latest"
+        selector = member.get("selector", "stable" if provider in ("ghcr", "docker-hub") else "latest")
         group = member.get("group", "Core" if index == 0 else "Extensions")
         text += f"""
 [[distributions.members]]

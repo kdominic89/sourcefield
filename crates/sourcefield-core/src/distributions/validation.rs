@@ -48,7 +48,7 @@ fn source_ok(s: &ManifestSource) -> bool {
 pub(super) fn selector_ok(provider: Provider, member: &DistributionMember, selector: &str) -> bool {
     use Provider::*;
     let target = member.target.as_deref();
-    if !version_token(selector) || target.is_some_and(|v| !version_token(v)) {
+    if !provider.release_token(selector) || target.is_some_and(|v| !version_token(v)) {
         return false;
     }
 
@@ -372,7 +372,7 @@ pub(crate) fn validate_sections(state: &ProfileState) -> Result<()> {
 
             let linked = matches!(row.status.as_str(), "live" | "fallback");
             if !rows.insert((name.clone(), &row.selector))
-                || !version_token(&row.selector)
+                || !section.provider.release_token(&row.selector)
                 || !label(&row.label)
                 || row.label.is_empty()
                 || !label(&row.group)

@@ -116,4 +116,8 @@ Report vulnerabilities through [GitHub private vulnerability reporting](https://
 See [SECURITY.md](SECURITY.md) for scope and reporting guidance. Do not post vulnerability details in public issues.
 See [CHANGELOG.md](CHANGELOG.md) for versioned changes and pending work.
 
-Sourcefield is licensed under [MIT](LICENSE).
+Sourcefield is licensed under the [Mozilla Public License 2.0](LICENSE). Versions before 0.3.0
+remain available under MIT.
+
+Your configuration, data and generated artwork stay yours. Generated pages also contain
+Sourcefield's browser files, which keep this license.

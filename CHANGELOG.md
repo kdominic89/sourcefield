@@ -6,6 +6,12 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## Unreleased
 
+## 0.3.0
+
+### Changed
+
+- License Sourcefield under the Mozilla Public License 2.0. Earlier versions remain under MIT.
+
 ## 0.2.1
 
 ### Fixed

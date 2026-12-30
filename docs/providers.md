@@ -154,21 +154,24 @@ workflow = ".github/workflows/check-listing.yml"
 
   Root modules such as `gotest.tools`, paths such as `git.sr.ht/~sbinet/gg`
   and historical gopkg.in v1 pseudo-pins are valid. Without tags, specify
-  a pseudo-version explicitly. Its own module file can retract it, but
-  there is no tagged authority to confirm the full retraction list.
+  a pseudo-version explicitly. Sourcefield reads `@latest` and uses that
+  revision's `go.mod` to check retractions. The selected revision still
+  needs its own matching module path and exact `.info` version. A checked
+  pin is eligible for normal outage recovery without a CLI warning.
 
-  An auxiliary go.mod can return 404 even when the pinned release exists.
-  For an exact pin only, check its own go.mod, module identity and .info
-  version. In both cases the pin can be live even in strict mode.
-  The CLI warns and the observation records `go:retractions-unchecked:v1` in `facts.evidence`.
+  Only an auxiliary 404, including a missing `@latest`, permits an
+  otherwise valid exact pin to appear live without a complete check.
+  Its own module file must not retract it. The CLI warns even in strict
+  mode and records `go:retractions-unchecked:v1` in `facts.evidence`.
   The release may have been withdrawn without the proxy reporting it.
   Such a result cannot seed fallback or override a known withdrawal.
   A known withdrawal stays in effect through outages, missing files
   and failed checks until a complete check clears the same exact pin.
   Otherwise a missing selected file means missing. Access errors,
   invalid metadata and temporary outages never enable this exception.
-  Earlier captures remain replayable. Go fallback requires a successful poll
-  under this selection policy and cannot override a newly observed retraction.
+  Earlier captures remain replayable. Before fallback, pseudo-pins need
+  a successful poll under this policy (`go:pseudo-retractions:v1`).
+  Existing checked tag captures retain their eligibility.
 - LuaRocks ignores historical keys without a usable revision. A selected
   release still needs valid architecture data.
 - Homebrew accepts names such as `formula/libsigc++` and `cask/temurin@17`.
@@ -216,11 +219,14 @@ workflow = ".github/workflows/check-listing.yml"
 - `fallback` means a temporary failure reused eligible evidence for the same binding,
   member and selector. The default window is strictly less than 36 hours from the
   last successful check. A shorter source deadline wins. Strict refresh rejects
-  cached results. HTTP `max-age` alone cannot shorten the normalized evidence
-  window. Discovered selectors inherit restrictions from both the inventory
-  and the channel. The [recovery policy](decisions/D-009-failure-isolation.md)
-  distinguishes GitHub's authenticated responses and the NuGet service index
-  from the public facts derived from them.
+  cached results. Offline previews containing cached rows retain the capture
+  time so preview and locked replay validate the same age. Preview data
+  remains ineligible for recovery. HTTP `max-age` alone cannot shorten the
+  normalized evidence window. Discovered selectors inherit restrictions
+  from both the inventory and the channel. The
+  [recovery policy](decisions/D-009-failure-isolation.md) distinguishes
+  GitHub's authenticated responses and the NuGet service index from the
+  public facts derived from them.
 - `missing`, `unavailable`, `withdrawn` and `invalid` carry no current link.
   Check the selected version and target for a miss, service availability for an
   outage, and the identity and evidence for a mismatch. A confirmed withdrawal

@@ -3,7 +3,39 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use super::{Failure, Provider, Selection, Transport, text};
-use sourcefield_core::package_policies::{go_compatibility_probe, select_go};
+use sourcefield_core::package_policies::{
+    go_compatibility_probe, go_pseudo_version, select_go, valid_selector,
+};
+
+/// Decode only the version. Duplicate or non-string version fields are ambiguous.
+#[derive(serde::Deserialize)]
+struct Info {
+    #[serde(rename = "Version")]
+    version: String,
+}
+
+async fn info(ctx: &Transport, url: &str) -> Result<String, Failure> {
+    let record: Info =
+        serde_json::from_slice(&ctx.get(url).await?).map_err(|_| Failure::Invalid)?;
+
+    Ok(record.version)
+}
+
+/// Only a validated version may become a proxy path. The endpoint can
+/// already return a new tag if it appeared after the empty list response.
+async fn latest(ctx: &Transport, url: &str, name: &str) -> Result<Option<String>, Failure> {
+    match info(ctx, &format!("{url}/@latest")).await {
+        Ok(head)
+            if head.starts_with('v') && valid_selector(Provider::GoModules, name, &head, None) =>
+        {
+            Ok(Some(head))
+        }
+        Err(Failure::Missing) => Ok(None),
+        // A removed auxiliary endpoint does not withdraw the selected pin.
+        Ok(_) | Err(Failure::Withdrawn) => Err(Failure::Invalid),
+        Err(error) => Err(error),
+    }
+}
 
 /// Resolve the retraction authority before considering an exact or floating selector.
 pub(super) async fn fetch(
@@ -12,14 +44,23 @@ pub(super) async fn fetch(
     selector: &str,
     retractions: &mut Vec<(String, String)>,
 ) -> Result<Selection, Failure> {
-    let url = format!("https://proxy.golang.org/{}/@v", escaped(name));
-    let listing = ctx.get(&format!("{url}/list")).await?;
+    let url = format!("https://proxy.golang.org/{}", escaped(name));
+    let listing = ctx.get(&format!("{url}/@v/list")).await?;
     let mut versions = Vec::new();
     let mut compatible = 0;
 
-    for version in text(&listing)?.lines() {
-        if version.is_empty() || version.len() > 128 || versions.len() >= 65536 {
+    for line in text(&listing)?.lines() {
+        // The proxy may append a timestamp. Revisions never compete as tags.
+        let Some(version) = line.split_ascii_whitespace().next() else {
+            continue;
+        };
+
+        if version.len() > 128 || versions.len() >= 65536 {
             return Err(Failure::Invalid);
+        }
+
+        if go_pseudo_version(version) {
+            continue;
         }
 
         // Keep compatible tags in a prefix so either pass can restrict its view
@@ -35,21 +76,26 @@ pub(super) async fn fetch(
 
     drop(listing);
 
+    let tip = if versions.is_empty() && go_pseudo_version(selector) {
+        latest(ctx, &url, name).await?
+    } else {
+        None
+    };
+
     let mut index = Index {
         ctx,
         url: &url,
         name,
+        tip: tip.as_deref(),
         versions: &versions,
         compatible,
         modules: BTreeMap::new(),
     };
 
     let (version, evidence) = index.resolve(selector, retractions).await?;
-    let info = ctx
-        .json(&format!("{url}/{}.info", escaped(version)))
-        .await?;
+    let selected_info = info(ctx, &format!("{url}/@v/{}.info", escaped(version))).await?;
 
-    if info["Version"] != version {
+    if selected_info != version {
         return Err(Failure::Invalid);
     }
 
@@ -65,6 +111,7 @@ struct Index<'a> {
     ctx: &'a Transport,
     url: &'a str,
     name: &'a str,
+    tip: Option<&'a str>,
     versions: &'a [String],
     compatible: usize,
     modules: BTreeMap<&'a str, Option<Module>>,
@@ -78,27 +125,20 @@ impl<'a> Index<'a> {
         selector: &'a str,
         ranges: &mut Vec<(String, String)>,
     ) -> Result<(&'a str, &'static str), Failure> {
-        let mut evidence = super::GO_POLICY;
-        let version = if self.versions.is_empty() {
-            // Without a tagged authority, the pseudo-version can confirm
-            // its own identity and self-retraction, but cannot clear a withdrawal.
-            evidence = crate::GO_RETRACTIONS_UNCHECKED;
-            select_go(self.name, selector, self.versions, &[])?
-        } else {
-            match self.authority(ranges).await {
-                Ok(head) if selector == "latest" && ranges.is_empty() => head,
-                Ok(_) => {
-                    // A self-retraction can move the probe to a pre-module tag.
-                    self.choose(selector, ranges).await?
-                }
-                Err(Failure::Missing) if !matches!(selector, "latest" | "prerelease") => {
-                    // Only an auxiliary .mod returned 404. Keep known withdrawals
-                    // and still require the selected pin's own .mod and .info.
-                    evidence = crate::GO_RETRACTIONS_UNCHECKED;
-                    select_go(self.name, selector, self.versions, ranges)?
-                }
-                Err(error) => return Err(error),
+        let mut evidence = super::go_policy(selector);
+        let version = match self.authority(selector, ranges).await {
+            Ok(head) if selector == "latest" && ranges.is_empty() => head,
+            Ok(_) => {
+                // A self-retraction can move the probe to a pre-module tag.
+                self.choose(selector, ranges).await?
             }
+            Err(Failure::Missing) if !matches!(selector, "latest" | "prerelease") => {
+                // A missing auxiliary source cannot replace the pin's own
+                // module and info checks, or undo a known withdrawal.
+                evidence = crate::GO_RETRACTIONS_UNCHECKED;
+                select_go(self.name, selector, self.versions, ranges)?
+            }
+            Err(error) => return Err(error),
         };
 
         let name = self.name;
@@ -118,9 +158,27 @@ impl<'a> Index<'a> {
     }
 
     /// Keep a missing compatibility probe or head distinct from missing pin metadata.
-    async fn authority(&mut self, ranges: &mut Vec<(String, String)>) -> Result<&'a str, Failure> {
-        let head = self.choose("latest", &[]).await?;
-        *ranges = std::mem::take(&mut self.module(head).await?.retractions);
+    async fn authority(
+        &mut self,
+        selector: &str,
+        ranges: &mut Vec<(String, String)>,
+    ) -> Result<&'a str, Failure> {
+        // @latest supplies retractions only. Never add it to the tag list
+        // or substitute its version for the requested revision.
+        let head = match self.tip {
+            Some(tip) => tip,
+            None => self.choose("latest", &[]).await?,
+        };
+
+        let module = match self.module(head).await {
+            // HTTP 410 applies only to the requested file, not to an older pin.
+            Err(Failure::Withdrawn) if selector.starts_with('v') && head != selector => {
+                return Err(Failure::Invalid);
+            }
+            result => result?,
+        };
+
+        *ranges = std::mem::take(&mut module.retractions);
 
         Ok(head)
     }
@@ -152,7 +210,7 @@ impl<'a> Index<'a> {
         let module = match self.modules.entry(version) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let url = format!("{}/{}.mod", self.url, escaped(version));
+                let url = format!("{}/@v/{}.mod", self.url, escaped(version));
                 let value = match self.ctx.get(&url).await {
                     Ok(body) => Some(parse_module(text(&body)?, self.name)?),
                     Err(Failure::Missing) => None,

@@ -184,6 +184,47 @@ def invoke(command: list, *, reject: bool = False) -> str:
     return result.stderr
 
 
+def cached_pin(snapshot: Path, fetched_at: str) -> str:
+    """Prepare a checked Go pin with a fixed revalidation time for both age checks."""
+    capture = json.loads(snapshot.read_bytes())
+    pin, = (row for row in capture["observations"] if row["selector"] == row["version"])
+    pin["status"] = "fallback"
+    pin["facts"]["evidence"] = ["go:module-aware-retractions:v1"]
+    pin["revalidated_at"] = "2026-01-01T11:00:00Z"
+    capture["fetched_at"] = fetched_at
+    snapshot.write_text(json.dumps(capture))
+
+    return pin["version"]
+
+
+def check_cached_pin(snapshot: Path, generate: list, validate: list) -> None:
+    """A dated fallback must survive preview and locked replay without becoming live."""
+    version = cached_pin(snapshot, "2026-01-02T22:59:59Z")
+    state = snapshot.parents[1] / "assets/profile-state.json"
+
+    diagnostics = invoke(generate)
+    invoke(validate)
+    original = state.read_bytes()
+    invoke([*generate, "--locked"])
+
+    cached = [row for row in json.loads(original)["sections"][0]["rows"] if row["status"] == "fallback"]
+    if len(cached) != 1 or cached[0]["version"] != version or "Go retractions unknown" in diagnostics:
+        raise AssertionError("offline preview lost the checked fallback pin")
+
+    if state.read_bytes() != original:
+        raise AssertionError("locked replay changed the dated fallback")
+
+
+def reject_expired_pin(snapshot: Path, generate: list) -> None:
+    """The preview clock must still enforce the exclusive 36-hour deadline."""
+    cached_pin(snapshot, "2026-01-02T23:00:00Z")
+
+    diagnostics = invoke(generate, reject=True)
+
+    if "invalid observation" not in diagnostics:
+        raise AssertionError("expired fallback was rejected for an unrelated reason")
+
+
 def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, imported: bool) -> None:
     """Generate absent, available and locked variants while retaining the authored membership."""
     directory = root / "config"
@@ -260,6 +301,10 @@ def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, import
             restored = json.loads((exported / "assets/profile-state.json").read_bytes())
             if restored["sections"] != state["sections"]:
                 raise AssertionError("extracted provider did not recompose identically")
+
+        if unchecked and not imported:
+            check_cached_pin(snapshot, generate, validate)
+            reject_expired_pin(snapshot, generate)
 
         return
 

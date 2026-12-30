@@ -52,10 +52,16 @@ document establishes withdrawal. Treat a live document, conflicting identity,
 denial or inconclusive diagnostic as invalid. Never infer absence from the
 401 itself or retry the denied route.
 
-An exact Go pin can have live identity and version evidence even when
-a separate compatibility or retraction file returns 404 or there is
-no tagged authority for a pseudo-version. Record the
-unknown retraction status and disallow fallback from that observation.
+For a Go pseudo-version without tags, resolve the retraction source via
+`@latest` and read that version's `go.mod`. Check the selected pin's own
+identity and version independently. A completed check admits the pin
+under the normal fallback rules. Earlier pseudo-pin captures without
+this evidence require a fresh successful check before reuse.
+
+An exact pin can still have live identity and version evidence when
+an auxiliary compatibility file, `@latest` or the separate retraction
+file returns 404. Record the unknown retraction status and disallow
+fallback from that observation.
 A pin cannot use this exception to reverse a known withdrawal. For the
 same authority, distribution, module and exact selector, retain the
 withdrawal and its original date across inconclusive refreshes. This
@@ -124,6 +130,7 @@ cannot preserve the selected representation.
 - 2026-12-29: Linked selector recovery and HTTP revalidation cases.
 - 2026-12-29: Distinguished HTTP freshness from eligibility of normalized evidence.
 - 2026-12-29: Clarified GitHub and NuGet routing restrictions on public evidence.
+- 2026-12-30: Require the latest revision's retractions for untagged Go pin recovery.
 
 ### Implementation References
 

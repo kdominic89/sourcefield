@@ -363,7 +363,7 @@ fn go_version(name: &str, version: &str) -> Result<Semantic, PackageError> {
         && suffix == Some("1")
         && version.starts_with("v0.0.0-")
         && version.len() == "v0.0.0-".len() + 14 + 1 + 12
-        && pseudo(version);
+        && go_pseudo_version(version);
 
     match suffix {
         Some(part) if !historical && (part != major.to_string() || (major < 2 && !gopkg)) => {
@@ -493,7 +493,8 @@ pub fn select_go<'a>(
 ) -> Result<&'a str, PackageError> {
     let retracted = Retractions::parse(ranges);
     let mut candidates = Vec::with_capacity(versions.len());
-    let pin = (pseudo(selector) && !versions.iter().any(|v| v == selector)).then_some(selector);
+    let pin = (go_pseudo_version(selector) && !versions.iter().any(|v| v == selector))
+        .then_some(selector);
 
     for version in versions.iter().map(String::as_str).chain(pin) {
         let withdrawn = !ranges.is_empty() && retracted.contains(&go_version(name, version)?);
@@ -503,18 +504,34 @@ pub fn select_go<'a>(
     select(Provider::GoModules, name, selector, candidates)
 }
 
-fn pseudo(value: &str) -> bool {
+/// Identify a Go pseudo-version independently of module path and release selection.
+/// A pinned revision can be absent from the proxy's tag list.
+pub fn go_pseudo_version(value: &str) -> bool {
     let raw = value.strip_suffix("+incompatible").unwrap_or(value);
     let Some((head, commit)) = raw.rsplit_once('-') else {
         return false;
     };
-    let Some((_, stamp)) = head.rsplit_once(['-', '.']) else {
+
+    let Some((base, suffix)) = head.split_once('-') else {
         return false;
     };
+
+    // Go uses vX.0.0 before the first tag, then a zero component ahead
+    // of the timestamp. A normal prerelease with a date is still a tag.
+    let stamp = match suffix.rsplit_once('.') {
+        Some(("0", stamp)) => stamp,
+        Some((pre, stamp)) if pre.ends_with(".0") => stamp,
+        None if base.ends_with(".0.0") => suffix,
+        _ => return false,
+    };
+
     stamp.len() == 14
         && stamp.bytes().all(|b| b.is_ascii_digit())
-        && commit.len() == 12
-        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        && !commit.is_empty()
+        && commit.bytes().all(|b| b.is_ascii_alphanumeric())
+        && raw
+            .strip_prefix('v')
+            .is_some_and(|number| Semantic::parse(number).is_ok())
 }
 
 fn python(value: &str) -> Option<Python> {
@@ -810,6 +827,33 @@ mod tests {
         let order = versions.map(opam);
 
         assert!(order.is_sorted());
+    }
+
+    #[test]
+    fn go_pseudo_versions_cover_each_go_revision_form() {
+        let pins = [
+            "v1.0.0-20240101010203-0123456789ab",
+            "v1.2.4-0.20240101010203-0123456789ab",
+            "v2.3.4-rc.1.0.20240101010203-0123456789ab+incompatible",
+        ];
+
+        let matched = pins.map(go_pseudo_version);
+
+        assert_eq!(matched, [true; 3]);
+    }
+
+    #[test]
+    fn go_date_like_prereleases_still_require_a_listed_tag() {
+        let tags = [
+            "v1.2.3-20240101010203-0123456789ab",
+            "v1.2.3-rc-0.20240101010203-0123456789ab",
+            "v1.2.3-rc.20240101010203-0123456789ab",
+            "v1.2.3-0.20240101-0123456789ab",
+        ];
+
+        let matched = tags.map(go_pseudo_version);
+
+        assert_eq!(matched, [false; 4]);
     }
 
     #[test]

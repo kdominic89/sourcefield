@@ -44,6 +44,10 @@ records actual publication and its date. Unassigned future changes belong under 
   and exclude them from fallback. Keep confirmed pin withdrawals across
   failed refreshes. Ignore malformed Go retraction directives individually
   so valid neighboring withdrawals still apply.
+- Check untagged Go pins against the module file identified by `@latest`.
+  Preserve the selected revision and allow checked pins to survive outages.
+- Keep the capture time for cached rows in offline previews so generation
+  and locked replay can verify the original recovery window.
 - Retry early disconnects and interrupted reads within the existing limit.
   Keep malformed responses and denied access ineligible for fallback.
 - Confirm scoped npm absence through the public package document and ignore

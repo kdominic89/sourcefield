@@ -458,3 +458,121 @@ async fn go_pin_without_retraction_evidence_cannot_seed_fallback() {
     assert_eq!(candidate.observations[0].status, "unavailable");
     assert!(candidate.observations[0].version.is_empty());
 }
+
+const PSEUDO: &str = "v0.0.0-20240101010203-0123456789ab";
+
+/// Keep all metadata independent of the selected pin except its own module and info.
+fn pseudo_refresh(status: u16, directive: &str) -> Transport {
+    let list = (200, HeaderMap::new(), Vec::new());
+    let tip = if status == 503 {
+        outage()
+    } else {
+        (
+            status,
+            HeaderMap::new(),
+            br#"{"Version":"v0.0.0-20250101010203-fedcba987654"}"#.to_vec(),
+        )
+    };
+
+    let mut replies = vec![list, tip];
+
+    if status == 200 {
+        replies.push((
+            200,
+            HeaderMap::new(),
+            format!("module {NAME}\n{directive}\n").into_bytes(),
+        ));
+    }
+
+    replies.push((
+        200,
+        HeaderMap::new(),
+        format!("module {NAME}\n").into_bytes(),
+    ));
+    replies.push((
+        200,
+        HeaderMap::new(),
+        json!({"Version":PSEUDO}).to_string().into_bytes(),
+    ));
+
+    Transport::fixture(Provider::GoModules, replies)
+}
+
+#[tokio::test]
+async fn go_checked_untagged_pin_survives_an_authority_outage() {
+    let (group, _) = previous(PSEUDO, PSEUDO);
+    let steps = vec![pseudo_refresh(200, ""), pseudo_refresh(503, "")];
+
+    let snapshot = refresh_sequence(&group, Snapshot::default(), steps).await;
+
+    let row = &snapshot.observations[0];
+    assert_eq!(row.status, "fallback");
+    assert_eq!(row.version, PSEUDO);
+    assert!(!crate::go_retractions_unchecked(&row.facts));
+    assert_eq!(snapshot.sources[0].status, DataStatus::Fallback);
+}
+
+#[tokio::test]
+async fn go_unchecked_untagged_pin_cannot_seed_fallback() {
+    let (group, _) = previous(PSEUDO, PSEUDO);
+    let steps = vec![pseudo_refresh(404, ""), unavailable()];
+
+    let snapshot = refresh_sequence(&group, Snapshot::default(), steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "unavailable");
+}
+
+#[tokio::test]
+async fn go_pre_authority_pseudo_capture_cannot_seed_fallback() {
+    let (group, prior) = previous(PSEUDO, PSEUDO);
+
+    let snapshot = refresh_sequence(&group, prior, vec![unavailable()]).await;
+
+    assert_eq!(snapshot.observations[0].status, "unavailable");
+}
+
+#[tokio::test]
+async fn go_untagged_withdrawal_survives_subsequent_outage_and_missing_authority() {
+    let (group, _) = previous(PSEUDO, PSEUDO);
+    let steps = vec![
+        pseudo_refresh(200, ""),
+        pseudo_refresh(200, &format!("retract {PSEUDO}")),
+        pseudo_refresh(503, ""),
+        pseudo_refresh(404, ""),
+    ];
+
+    let snapshot = refresh_sequence(&group, Snapshot::default(), steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "withdrawn");
+    assert!(snapshot.observations[0].version.is_empty());
+}
+
+#[tokio::test]
+async fn go_untagged_denial_is_not_a_missing_authority_or_an_outage() {
+    let (group, _) = previous(PSEUDO, PSEUDO);
+    let steps = vec![pseudo_refresh(200, ""), pseudo_refresh(403, "")];
+
+    let snapshot = refresh_sequence(&group, Snapshot::default(), steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "invalid");
+}
+
+#[tokio::test]
+async fn go_untagged_authority_outage_keeps_strict_publication_atomic() {
+    let (group, _) = previous(PSEUDO, PSEUDO);
+    let prior = refresh_sequence(&group, Snapshot::default(), vec![pseudo_refresh(200, "")]).await;
+    let mut candidate = prior.clone();
+    let before = serde_json::to_vec(&candidate).unwrap();
+
+    let result = collect_enabled(
+        [&group].into_iter(),
+        &mut candidate,
+        &prior,
+        true,
+        pseudo_refresh(503, "").test_run(),
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert_eq!(serde_json::to_vec(&candidate).unwrap(), before);
+}

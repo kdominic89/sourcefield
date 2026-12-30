@@ -30,7 +30,7 @@ use sourcefield_core::{
 };
 
 /// Evidence for an exact Go pin whose own metadata was valid but whose
-/// tagged retraction authority was absent. Never reuse this as a checked fallback.
+/// retraction authority returned 404. Never reuse this as a checked fallback.
 const GO_RETRACTIONS_UNCHECKED: &str = "go:retractions-unchecked:v1";
 
 /// Whether a Go pin was resolved without the current retraction list.

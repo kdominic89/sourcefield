@@ -443,6 +443,11 @@ the authorized repository, workflow and build commit.
   [retraction lookup](https://go.dev/src/cmd/go/internal/modload/modfile.go#L210)
   and [path major check](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/module.go#L597)
   distinguish legacy tags, renamed modules and historical gopkg.in pseudo-versions.
+- The [Go proxy protocol](https://go.dev/ref/mod#goproxy-protocol),
+  [latest revision lookup](https://go.dev/src/cmd/go/internal/modfetch/proxy.go#L391),
+  [pseudo-version forms](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/pseudo.go#L47)
+  and [retraction source](https://go.dev/src/cmd/go/internal/modload/modfile.go#L202)
+  govern checks for explicit pins when the module has no tags.
 - Go's [dependency parser](https://go.dev/src/cmd/vendor/golang.org/x/mod/modfile/rule.go#L502)
   reads each retraction independently. Its
   [tokenizer](https://go.dev/src/cmd/vendor/golang.org/x/mod/modfile/read.go#L512),

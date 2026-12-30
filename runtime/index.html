@@ -18,6 +18,7 @@
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="./site.webmanifest">
   <link rel="stylesheet" href="./app.css">
+  <script src="./theme.js"></script>
 </head>
 <body>
   <noscript>
@@ -33,22 +34,61 @@
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.2-5.1M5 4.5V9h4.5"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="m4.5 16.5 4.6-4.6 3.6 3.6 2.4-2.4 4.4 4.4"/><circle cx="15.2" cy="9.4" r="1.2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="5" y="5.5" width="14" height="9.5" rx="1.6"/><path d="M2.8 18.5h18.4"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/><rect x="10" y="10" width="4" height="4" rx=".8"/><path d="M9.5 6.5v-3m5 3v-3m-5 17v-3m5 3v-3m-8-8h-3m3 5h-3m17-5h-3m3 5h-3"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="6.5" rx="1.8"/><rect x="4.5" y="13" width="15" height="6.5" rx="1.8"/><path d="M8 7.75h.01M8 16.25h.01M12 7.75h4M12 16.25h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 18V6.5A1.5 1.5 0 0 1 5 5h4.2l2 2.5H19A1.5 1.5 0 0 1 20.5 9v9a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18zM3.5 11h17"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 3-8 4.5v9l8 4.5 8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9M8 5.3l8 4.5"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12.5h4.2L10 5l4 14 2.8-6.5H21"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-1h-11v11h1"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 6h9v9M18 6 6 18"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="8.5" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 2.2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.2-.4-1.2.1-2.6 0 0 .9-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.6.6.7 1 1.6 1 2.7 0 3.9-2.3 4.7-4.6 5 .4.3.7.9.7 1.900v2.800c0 .3.2.6.7.5A10 10 0 0 0 12 2.2z"/></symbol>
   </svg>
-  <main class="shell" aria-label="Interactive SOURCEFIELD profile">
+  <div class="shell">
+    <a class="skip" href="#projects">Skip to projects</a>
     <header class="topbar" inert>
-      <a class="identity" href="#" rel="noreferrer">
+      <a class="identity" href="#stage" title="Back to the field">
         <svg class="identity-mark" viewBox="-16 -16 32 32" aria-hidden="true">
           <path d="M0-12 10.4-6v12L0 12-10.4 6V-6z"/><circle class="ring" r="6.4"/><circle class="core" r="2.8"/>
         </svg>
         <span class="handle">PROFILE</span>
       </a>
-      <label class="history-label"><span>History</span>
-        <select id="history-select" disabled aria-label="Historical graph state">
-          <option value="">Current</option>
-        </select>
-      </label>
+      <nav id="sections" aria-label="Sections">
+        <a href="#stage"><svg class="glyph" aria-hidden="true"><use href="#i-field"/></svg><span>Field</span></a>
+        <a href="#projects"><svg class="glyph" aria-hidden="true"><use href="#i-folder"/></svg><span>Projects</span></a>
+        <a href="#packages"><svg class="glyph" aria-hidden="true"><use href="#i-box"/></svg><span>Packages</span></a>
+        <a href="#activity"><svg class="glyph" aria-hidden="true"><use href="#i-pulse"/></svg><span>Activity</span></a>
+        <a href="#setup"><svg class="glyph" aria-hidden="true"><use href="#i-laptop"/></svg><span>Setup</span></a>
+      </nav>
+      <div class="bar-tools">
+        <button id="search-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="/">
+          <svg class="glyph" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span><kbd aria-hidden="true">/</kbd>
+        </button>
+        <button id="status-button" type="button" aria-haspopup="dialog"><i class="signal"></i><span id="status-text">Loading</span></button>
+        <button id="theme-button" type="button">
+          <svg class="glyph sun-moon" viewBox="0 0 24 24" aria-hidden="true">
+            <g class="disc">
+              <path class="moon" d="M12 4C7.582 4 4 7.582 4 12C4 16.418 7.582 20 12 20C16.418 20 20 16.418 20 12C9 16 8 5 12 4Z"/>
+              <path class="full" d="M12 4C7.582 4 4 7.582 4 12C4 16.418 7.582 20 12 20C16.418 20 20 16.418 20 12C20 7.582 16.418 4 12 4Z"/>
+              <path class="glint" pathLength="1" d="M12 4C7.582 4 4 7.582 4 12C4 16.418 7.582 20 12 20C16.418 20 20 16.418 20 12C9 16 8 5 12 4Z"/>
+            </g>
+            <path class="rays" d="M12 2v3m0 14v3M2 12h3m14 0h3M4.929 4.929l2.121 2.121m9.9 9.9 2.121 2.121m0-14.142L16.95 7.05m-9.9 9.9-2.121 2.121"/>
+          </svg>
+        </button>
+        <a id="github-link" class="round" rel="noreferrer" aria-label="GitHub profile" title="GitHub profile"><svg class="glyph solid" aria-hidden="true"><use href="#i-github"/></svg></a>
+      </div>
     </header>
+
+    <main>
 
     <section class="stage" id="stage" aria-label="Interactive project field">
       <canvas id="field-canvas" aria-hidden="true"></canvas>
@@ -76,6 +116,15 @@
 
       <div class="hud controls dock" inert>
         <div class="owners" id="owners" role="group" aria-label="Owner"></div>
+        <div class="time" id="time" hidden>
+          <button id="replay-button" type="button" aria-label="Replay history" title="Replay history">
+            <svg class="glyph play" aria-hidden="true"><use href="#i-play"/></svg><svg class="glyph pause" aria-hidden="true"><use href="#i-pause"/></svg>
+          </button>
+          <label>
+            <span id="history-day"></span>
+            <span class="track"><svg id="history-curve" viewBox="0 0 100 27" preserveAspectRatio="none" aria-hidden="true"></svg><input id="history-range" type="range" min="0" step="1" aria-label="Published state"></span>
+          </label>
+        </div>
         <div class="formations" role="group" aria-label="Formation">
           <button type="button" data-form="field" aria-pressed="true"><svg class="glyph" aria-hidden="true"><use href="#i-field"/></svg>Field</button>
           <button type="button" data-form="systems" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#i-tree"/></svg>Systems</button>
@@ -100,34 +149,134 @@
         </div>
       </div>
 
-      <aside class="detail-panel" id="detail-panel" aria-hidden="true" inert aria-label="Signal details">
-        <button id="detail-close" class="panel-close" type="button" aria-label="Close details"><svg class="glyph" aria-hidden="true"><use href="#i-close"/></svg></button>
-        <div class="detail-kind mono" id="detail-kind"></div>
-        <h2 id="detail-title"></h2>
-        <p id="detail-summary"></p>
-        <div class="detail-tags" id="detail-tags"></div>
-        <ul id="detail-list"></ul>
-        <a id="detail-link" class="detail-link" rel="noreferrer">
-          <span id="detail-link-label">Open public source</span> <span aria-hidden="true">&#8599;</span>
-        </a>
-      </aside>
     </section>
 
-    <section class="semantic-profile" aria-label="Project details">
-      <h2>Projects and capabilities</h2>
-      <ul id="node-list"></ul>
-      <div id="profile-context"></div>
-      <div id="publication-sections"></div>
+    <section class="band" id="projects" aria-labelledby="projects-title" hidden>
+      <div class="band-head">
+        <h2 id="projects-title">Projects</h2>
+        <div class="filters">
+          <div class="owners" id="project-owners" role="group" aria-label="Owner"></div>
+          <label class="filter-text"><svg class="glyph" aria-hidden="true"><use href="#i-search"/></svg><input id="project-query" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"></label>
+          <span class="select"><select id="project-order" aria-label="Sort projects">
+            <option value="curated">Curated order</option>
+            <option value="name">Name</option>
+            <option value="downloads">Downloads</option>
+            <option value="packages">Packages</option>
+          </select></span>
+        </div>
+      </div>
+      <div id="cards"></div>
     </section>
 
-    <footer class="footer">
-      <div class="metrics" id="metrics"></div>
-      <div class="footer-links"></div>
-      <p class="status mono" aria-live="polite">
-        <span id="engine-label">INITIALIZING FIELD</span> <span id="state-label">STATE</span> <span id="data-status"></span>
-      </p>
+    <section class="band deep" id="packages" aria-labelledby="growth-title" hidden>
+      <div class="growth">
+        <div>
+          <h2 id="growth-title"></h2>
+          <p id="growth-text"></p>
+        </div>
+        <div id="growth"></div>
+      </div>
+      <div id="builder"></div>
+      <div class="band-head">
+        <h3>Release lines</h3>
+        <p id="release-note"></p>
+      </div>
+      <div id="board"></div>
+    </section>
+
+    <section class="band" id="activity" aria-labelledby="activity-title" hidden>
+      <div class="band-head">
+        <h2 id="activity-title"></h2>
+        <p id="activity-text"></p>
+      </div>
+      <div class="skyline">
+        <canvas id="skyline" role="img"></canvas>
+        <p class="tip" id="skyline-tip" aria-live="polite"></p>
+      </div>
+      <dl id="rhythm"></dl>
+      <div class="recent">
+        <div class="recent-head">
+          <h3>Recent changes</h3>
+          <p id="days-text"></p>
+        </div>
+        <div id="days"></div>
+        <ol id="feed"></ol>
+        <button id="feed-more" class="action" type="button" hidden></button>
+      </div>
+    </section>
+
+    <section class="band deep" id="setup" aria-labelledby="setup-title" hidden>
+      <div class="band-head">
+        <h2 id="setup-title">Setup</h2>
+        <p>What I build with, what it runs on, and what I look into next.</p>
+      </div>
+      <div id="gear"></div>
+    </section>
+
+    <section class="band" id="artwork" aria-labelledby="artwork-title">
+      <div class="band-head">
+        <div>
+          <h2 id="artwork-title">README artwork</h2>
+          <p>The image from the GitHub profile: dark, light and without motion.</p>
+        </div>
+        <div class="filters">
+          <div class="formations" role="group" aria-label="Artwork version">
+            <button type="button" data-artwork="dark" aria-pressed="true"><svg class="glyph" aria-hidden="true"><use href="#i-moon"/></svg>Dark</button>
+            <button type="button" data-artwork="light" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#i-sun"/></svg>Light</button>
+            <button type="button" data-artwork="static" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#i-image"/></svg>Static</button>
+          </div>
+          <a class="action" id="artwork-link" href="./sourcefield.dark.svg">Open SVG<svg class="glyph" aria-hidden="true"><use href="#i-out"/></svg></a>
+        </div>
+      </div>
+      <img id="artwork-image" loading="lazy" src="./sourcefield.dark.svg" alt="Published README artwork with all projects and packages">
+    </section>
+    </main>
+
+    <footer class="band footer">
+      <span id="state-label"></span>
+      <span id="source-label"></span>
+      <span id="version-label"></span>
+      <span id="engine-label">Starting the field</span>
+      <span id="footer-links"></span>
+      <button id="footer-status" class="link" type="button">Data status</button>
     </footer>
-  </main>
+
+    <aside class="detail-panel" id="detail-panel" aria-labelledby="detail-title" aria-hidden="true" inert>
+      <div class="detail-head">
+        <button id="detail-back" class="round" type="button" aria-label="Back" title="Back" hidden><svg class="glyph" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <span id="detail-kind"></span>
+        <button id="detail-close" class="round" type="button" aria-label="Close details" title="Close details"><svg class="glyph" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="detail-artwork"></div>
+      <h2 id="detail-title" tabindex="-1"></h2>
+      <p id="detail-summary"></p>
+      <a id="detail-link" class="action" rel="noreferrer" hidden><span id="detail-link-label"></span><svg class="glyph" aria-hidden="true"><use href="#i-out"/></svg></a>
+      <div id="detail-content"></div>
+    </aside>
+  </div>
+
+  <dialog id="search" aria-label="Search">
+    <div class="search-field">
+      <svg class="glyph" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="text" role="combobox" aria-expanded="true" aria-controls="search-hits" aria-label="Search everything"
+        placeholder="Search projects, packages, technologies, actions" autocomplete="off" spellcheck="false">
+      <kbd aria-hidden="true">Esc</kbd>
+    </div>
+    <div id="search-hits" role="listbox" aria-label="Results"></div>
+    <p class="no-hits" hidden>Nothing found. Try a package name or a technology.</p>
+  </dialog>
+
+  <dialog id="status" aria-labelledby="status-title">
+    <h2 id="status-title">Data status</h2>
+    <dl id="status-list"></dl>
+    <p>This page shows the state that was published with it. It looks for a newer one every ten minutes while it is visible.</p>
+    <div class="dialog-actions">
+      <button id="status-check" class="primary" type="button">Check now</button>
+      <button id="status-close" type="button">Close</button>
+    </div>
+  </dialog>
+
+  <div id="toast" role="status"></div>
 
   <script type="module" src="./app.js"></script>
 </body>

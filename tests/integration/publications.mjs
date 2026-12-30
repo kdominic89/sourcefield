@@ -158,14 +158,15 @@ async function checkFamilySelection(context, base, state) {
     assert.equal(await page.locator('#detail-link').getAttribute('href'), member.url);
     await page.keyboard.press('Escape');
 
-    if (state.presentation?.publication_layout === 'compact') {
-        await page.locator(`#node-list button[data-node-id="${family.id}"]`).press('Enter');
-        assert.equal(await page.locator('#detail-title').textContent(), family.label);
-        const buttons = page.locator('#detail-list button');
-        assert.deepEqual(await buttons.allTextContents(), family.details);
-        await buttons.nth(1).press('Enter');
-        assert.equal(await page.locator('#detail-title').textContent(), member.label);
-    }
+    // The release lines list the same packages in the same order.
+    const release = page.locator(`#board [data-family="${family.id}"]`);
+    await release.locator('summary').click();
+    const published = state.edges.filter(edge => edge.kind === 'publishes' && edge.from === family.id);
+    assert.deepEqual(await release.locator('.package').evaluateAll((items, count) =>
+        items.slice(0, count).map(item => item.dataset.open), published.length), published.map(edge => edge.to));
+    await release.locator(`[data-open="${member.id}"]`).press('Enter');
+    await page.waitForSelector('.detail-panel.is-open');
+    assert.equal(await page.locator('#detail-title').textContent(), member.label);
 
     await page.close();
 }

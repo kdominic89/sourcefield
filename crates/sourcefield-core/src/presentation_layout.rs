@@ -249,6 +249,7 @@ mod tests {
                 .map(|index| crate::HardwareConfig {
                     label: format!("Hardware {index}"),
                     detail: "detail ".repeat(40),
+                    icon: None,
                 })
                 .collect(),
             ..PresentationConfig::default()

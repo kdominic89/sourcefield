@@ -54,7 +54,10 @@ function familyProject(publication, projects) {
     return matches.length === 1 ? matches[0] : null;
 }
 
-/** Turn the rows of one section into one entry per package. */
+/** A row with a public version, also if it came from the last successful collection. */
+const released = row => row.status === 'live' || row.status === 'fallback';
+
+/** Turn the rows of one section into one entry per package. Its channels become versions. */
 function sectionPackages(section, icon) {
     const packages = new Map();
 
@@ -63,14 +66,75 @@ function sectionPackages(section, icon) {
             packages.set(row.name, {
                 id: `package:${section.provider}:${row.name}`, kind: 'package', name: row.label || row.name,
                 label: row.name, text: row.summary ?? '', icon, domain: section.domain, group: row.group,
-                provider: section.provider, rows: [],
+                provider: section.provider, rows: [], versions: [], version: null, url: null, metrics: [],
+                downloads: null, prerelease: false, status: row.status, counted: false,
             });
         }
 
-        packages.get(row.name).rows.push(row);
+        const member = packages.get(row.name);
+        member.rows.push(row);
+        if (!released(row)) continue;
+
+        const note = [row.verified && 'verified', row.deprecated && 'deprecated', row.status === 'fallback' && 'cached']
+            .filter(Boolean).join(', ');
+        member.versions.push({ version: row.version, target: row.selector, note, frameworks: [], url: row.url });
+
+        if (member.version === null) {
+            Object.assign(member, {
+                version: row.version, url: row.url, status: row.status, counted: true, metrics: row.metrics ?? [],
+                downloads: row.metrics?.find(metric =>
+                    metric.kind === 'downloads' && metric.period === 'lifetime')?.value ?? null,
+            });
+        }
     }
 
     return [...packages.values()];
+}
+
+/** Read the release lines of a repository. Their package IDs are lowercase. */
+function releaseLines(state, url) {
+    const repository = (url ?? '').replace('https://github.com/', '');
+
+    return Object.hasOwn(state.release_lines ?? {}, repository) ? state.release_lines[repository] : [];
+}
+
+/** Add versions and counters to a package of a NuGet family. */
+function familyPackage(member, icon, lines, facts) {
+    const key = member.label.toLowerCase();
+    const fact = facts.get(key);
+    const versions = lines.flatMap(({ frameworks, versions: known }) => Object.hasOwn(known ?? {}, key) ?
+        [{
+            version: known[key], target: `.NET ${frameworks.join(' / ')}`, note: '', frameworks,
+            url: member.url ? `${member.url.replace(/\/$/, '')}/${known[key]}/` : null,
+        }] : []);
+    const version = fact?.version ?? null;
+
+    return {
+        ...member, provider: 'nuget', icon, versions, version, downloads: fact?.total_downloads ?? null, metrics: [],
+        prerelease: !versions.length && Boolean(version?.includes('-')), status: version ? 'live' : 'missing',
+        counted: true,
+    };
+}
+
+/** A planned package of a NuGet family is no part of the graph. It gets the ID that it will have there. */
+const plannedPackage = ({ id, label, summary }, icon, owner) => ({
+    id: `package:${id}`, kind: 'package', name: label || id, label: id, text: summary ?? '', icon, parent: owner,
+    domain: owner.domain, provider: 'nuget', versions: [], version: null, downloads: null, metrics: [], url: null,
+    prerelease: false, status: 'planned', counted: false,
+});
+
+/** Planned packages count only while nothing else belongs to the family. */
+export function publishedPackages(packages) {
+    const published = packages.filter(member => member.counted);
+
+    return published.length ? published : packages;
+}
+
+/** Add up lifetime counters. Returns nothing if no package has one. */
+function sumDownloads(packages) {
+    const counted = packages.filter(member => member.provider === 'nuget' && member.downloads !== null);
+
+    return counted.length ? counted.reduce((sum, member) => sum + member.downloads, 0) : null;
 }
 
 /** Count technology relationships per owner and role, and keep the packages that they name. */
@@ -97,7 +161,7 @@ function technologyLinks(edges, owners) {
 /**
  * Build the scene model.
  * @param {object} state Snapshot that passed the browser's validation.
- * @returns {object} Domains, owners of satellites in list order, technologies and a lookup by ID.
+ * @returns {object} Domains, owners of satellites in list order, package families, technologies and a lookup by ID.
  */
 export function buildModel(state) {
     const edges = outgoing(state.edges);
@@ -115,33 +179,56 @@ export function buildModel(state) {
         ...project, components: linked(project.id, 'component'), packages: [], sections: [],
     }));
     const targets = new Map(projects.map(project => [project.id, { owner: project }]));
+    const facts = new Map((state.packages ?? []).map(fact => [fact.id.toLowerCase(), fact]));
+    const unowned = [];
     const families = [];
+    const aliases = [];
     const leading = new Map();
 
     for (const publication of nodes('publication')) {
         const project = familyProject(publication, projects);
         const owner = project ?? { ...publication, components: [], packages: [], sections: [] };
         const icons = publication.family_info?.package_icons ?? {};
-        const packages = linked(publication.id, 'publishes').map(member => ({
-            ...member, provider: 'nuget', icon: member.icon ?? (Object.hasOwn(icons, member.label) ? icons[member.label] : null),
-        }));
+        const lines = releaseLines(state, publication.url ?? owner.url);
+        const iconOf = id => Object.hasOwn(icons, id) ? icons[id] : null;
+        const packages = linked(publication.id, 'publishes').map(member =>
+            familyPackage(member, member.icon ?? iconOf(member.label), lines, facts));
+        const known = new Set(packages.map(member => member.label.toLowerCase()));
+        const planned = (publication.family_info?.planned ?? []).filter(plan => !known.has(plan.id.toLowerCase()))
+            .map(plan => plannedPackage(plan, iconOf(plan.id), owner));
 
         owner.icon ??= publication.icon;
         owner.packages.push(...packages);
+        owner.planned = planned;
         targets.set(publication.id, { owner });
-        if (!project) families.push(owner);
+        if (!project) unowned.push(owner);
+        else aliases.push([publication.id, project]);
+
+        families.push({
+            id: publication.id, provider: 'nuget', name: owner.name, icon: owner.icon, text: publication.text,
+            domain: owner.domain, owner, packages: [...packages, ...planned], lines,
+                badges: publication.family_info?.badges ?? [],
+        });
         if (!leading.has(owner.domain)) leading.set(owner.domain, owner);
     }
 
     for (const section of state.sections ?? []) {
-        const owner = targets.get(`project:${section.project}`)?.owner;
-        if (!section.project || !owner) continue;
+        const owner = section.project ? targets.get(`project:${section.project}`)?.owner ?? null : null;
+        const packages = sectionPackages(section, owner?.icon ?? null);
+
+        families.push({
+            id: `section:${section.id}`, provider: section.provider, name: section.label, icon: owner?.icon ?? null,
+            text: owner?.text ?? '', domain: section.domain, owner, packages, lines: [], badges: [],
+        });
+        if (!owner) continue;
 
         owner.sections.push(section);
-        owner.packages.push(...sectionPackages(section, owner.icon));
+        owner.packages.push(...packages);
     }
 
-    const owners = listOrder([...projects, ...families], domains, leading);
+    for (const family of families) family.downloads = sumDownloads(family.packages);
+
+    const owners = listOrder([...projects, ...unowned], domains, leading);
     let remaining = MAX_SATELLITES;
 
     for (const owner of owners) {
@@ -154,6 +241,7 @@ export function buildModel(state) {
         }
 
         owner.members = members;
+        owner.downloads = sumDownloads(owner.packages);
         owner.satellites = members.slice(0, count);
         remaining -= count;
     }
@@ -171,10 +259,16 @@ export function buildModel(state) {
         };
     }).sort((left, right) => left.layer - right.layer || left.name.localeCompare(right.name, 'en'));
 
-    const lookup = new Map([...domains, ...owners, ...owners.flatMap(owner => owner.members), ...technologies]
-        .map(item => [item.id, item]));
+    const interests = nodes('interest');
+    const lookup = new Map([
+        ...families.flatMap(family => family.packages), ...interests, ...domains, ...owners,
+        ...owners.flatMap(owner => owner.members), ...technologies,
+    ].map(item => [item.id, item]).concat(aliases));
 
-    return { domains, owners, technologies, byId: lookup };
+    return {
+        domains, owners, families, technologies, interests, byId: lookup,
+        downloads: sumDownloads(families.flatMap(family => family.packages)),
+    };
 }
 
 /** Order the owners of one domain from the top, so each keeps its side of the hub in the README artwork. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { readState, watchContext } from './artwork.mjs';
+import { moveHistory, openEntry, readState, watchContext } from './artwork.mjs';
 
 /**
  * Exercise keyboard, touch, responsive layout, history, and failure recovery in Chromium.
@@ -39,7 +39,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
         assert.equal(await page.locator('#motion-button').getAttribute('aria-pressed'), 'true');
         results.push({ check: 'pause survives a change of the reduced-motion preference' });
 
-        const projectButton = page.locator('#node-list button').first();
+        const projectButton = page.locator('.card').first();
         await checkKeyboardDetails(page);
         await checkKeyboardDismissal(page);
         await checkConnections(page, state, results);
@@ -48,7 +48,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
 
         await page.setViewportSize({ width: 390, height: 600 });
         await page.evaluate(async () => {
-            window.scrollTo(0, 0);
+            window.scrollTo({ top: 0, behavior: 'instant' });
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         });
         await page.screenshot({ path: join(output, 'browser-mobile-viewport.png') });
@@ -64,7 +64,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
         // Focus first because a locator click would scroll the header out of the overlap regression.
         await projectButton.focus();
         await page.evaluate(async () => {
-            window.scrollTo(0, 0);
+            window.scrollTo({ top: 0, behavior: 'instant' });
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         });
 
@@ -89,7 +89,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
         results.push({ check: 'mobile inspector close stays above header chrome and accepts pointer input' });
 
         await page.setViewportSize({ width: 1500, height: 1100 });
-        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
         const project = state.nodes.find(node => node.kind === 'project');
         const touch = await settledCenter(page, `#nodes [data-id="${project.id}"] .orb`);
         await page.touchscreen.tap(touch.x, touch.y);
@@ -131,22 +131,24 @@ export async function runInteractionChecks({ browser, base, output, results = []
         }));
 
         await history.goto(base);
-        await history.waitForFunction(() => document.querySelector('#history-select').options.length === 2);
+        await history.waitForFunction(() => document.querySelector('#history-range').max === '1');
         const owners = history.locator('#owners button');
         const filtered = await owners.count() > 1;
         if (filtered) await owners.first().click();
 
-        await history.locator('#history-select').selectOption(hash.toLowerCase());
-        await history.waitForFunction(() => document.querySelector('#state-label').textContent.toLowerCase().includes('abcd'));
+        await moveHistory(history, 0);
+        await history.waitForSelector('#archive:not([hidden])');
 
-        assert.equal(await history.locator('#archive').isVisible(), true);
-        assert.equal(await history.locator('#owners [aria-pressed="true"]').count(), 0);
+        assert.equal(await history.locator('#archive-label').textContent(), 'Viewing 1 Sept 2026');
+        // An owner that both states have stays the filter.
+        assert.equal(await history.locator('#owners [aria-pressed="true"]').count(), Number(filtered));
+        if (filtered) await owners.first().click();
         assert.ok((await history.locator('.node-project .tag b').allTextContents()).includes('Archived project'));
         await history.emulateMedia({ colorScheme: 'light' });
         await history.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
         await history.locator('#archive-close').click();
         await history.waitForFunction(() => document.querySelector('#archive').hidden);
-        assert.equal(await history.locator('#history-select').inputValue(), '');
+        assert.equal(await history.locator('#history-range').inputValue(), '1');
         await history.locator(`#nodes [data-id="${project.id}"]`).press('Enter');
         assert.equal(await history.locator('#detail-title').textContent(), project.label);
         await history.click('#detail-close');
@@ -158,12 +160,17 @@ export async function runInteractionChecks({ browser, base, output, results = []
             json: { ...current, canvas: { width: -1, height: 1680 } },
         }));
 
-        const countBeforeCorruptHistory = await history.locator('#node-list button').count();
-        await history.locator('#history-select').selectOption(hash.toLowerCase());
-        await history.waitForFunction(() => document.querySelector('#state-label').textContent
-            === 'SNAPSHOT UNAVAILABLE');
+        // The page keeps states that it has read, so only a new visit asks for the damaged file.
+        await history.reload();
+        await history.waitForFunction(() => document.querySelector('#history-range').max === '1');
+        const cards = await history.locator('.card').allTextContents();
+        await moveHistory(history, 0);
+        await history.waitForFunction(() => document.querySelector('#toast').textContent
+            === 'This earlier state could not be loaded');
 
-        assert.equal(await history.locator('#node-list button').count(), countBeforeCorruptHistory);
+        assert.equal(await history.locator('#history-range').inputValue(), '1');
+        assert.equal(await history.locator('#archive').isVisible(), false);
+        assert.deepEqual(await history.locator('.card').allTextContents(), cards);
         results.push({ check: 'corrupt historical canvas rejected without replacing active nodes' });
         await history.close();
 
@@ -191,13 +198,24 @@ export async function runInteractionChecks({ browser, base, output, results = []
             }));
 
             await generated.goto(base);
-            await generated.waitForFunction(() => document.querySelector('#history-select').options.length > 1);
-            await generated.locator('#history-select').selectOption(day);
-            await generated.waitForFunction(date => document.querySelector('#state-label').textContent
-                .startsWith(date), day);
+            await generated.waitForFunction(() => Number(document.querySelector('#history-range').max) > 0);
+            await generated.evaluate(date => {
+                const range = document.querySelector('#history-range');
+                const choose = position => {
+                    range.value = position;
+                    range.dispatchEvent(new Event('input'));
+                };
+                let position = 0;
+                choose(position);
+                while (!range.getAttribute('aria-valuetext').startsWith(date) && position < Number(range.max)) {
+                    choose(++position);
+                }
+            }, day);
+            await generated.waitForSelector('#archive:not([hidden])');
 
-            assert.equal(await generated.locator('#archive').isVisible(), true);
-            assert.equal(await generated.locator('#node-list button').count(), JSON.parse(archiveBytes).nodes.filter(node => node.kind !== 'domain').length);
+            assert.ok((await generated.locator('#history-range').getAttribute('aria-valuetext')).startsWith(day));
+            assert.equal(await generated.locator('.card').count(),
+                JSON.parse(archiveBytes).nodes.filter(node => node.kind === 'project').length);
             await generated.close();
             results.push({ check: 'real Rust producer history archive selected', hash: entry.hash });
         }
@@ -238,14 +256,14 @@ async function checkMobileStartup(context, base, state) {
 
         // Assert
         assert.equal(await motion.getAttribute('aria-pressed'), 'true');
-        const listed = await page.locator('#node-list button').count();
-        assert.equal(listed, state.nodes.filter(node => node.kind !== 'domain').length);
+        const listed = await page.locator('.card').count();
+        assert.equal(listed, state.nodes.filter(node => node.kind === 'project').length);
 
         const owner = page.locator('#owners button').first();
         if (await owner.isVisible()) {
             await owner.click();
             assert.equal(await owner.getAttribute('aria-pressed'), 'true');
-            assert.ok(await page.locator('#node-list button').count() < listed);
+            assert.ok(await page.locator('.card').count() < listed);
         }
 
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -273,27 +291,30 @@ export async function settledCenter(page, selector) {
     });
 }
 
-/** Open details by keyboard from the list, moving the focus into them. */
+/** Open details by keyboard from a card, moving the focus into them. */
 async function checkKeyboardDetails(page) {
-    await page.locator('#node-list button').first().focus();
+    await page.locator('.card').first().focus();
 
     await page.keyboard.press('Enter');
+    await page.waitForSelector('.detail-panel.is-open');
 
     assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false');
-    assert.equal(await page.locator('#detail-close').evaluate(element => document.activeElement === element), true);
+    assert.equal(await page.locator('#detail-title').evaluate(element => document.activeElement === element), true);
 }
 
-/** Every published node keeps its public destination in the details. */
+/** Every published node keeps its public destination in the details. A family opens its project. */
 async function checkLinks(page, state) {
-    const expected = state.nodes.filter(node => node.kind !== 'domain').map(node => [node.id, node.url ?? null]);
+    const projects = new Map(state.edges.filter(edge => edge.kind === 'publishes' && edge.from.startsWith('project:'))
+        .map(edge => [edge.to, state.nodes.find(node => node.id === edge.from)]));
 
-    const actual = await page.evaluate(() => [...document.querySelectorAll('#node-list button')].map(button => {
-        button.click();
+    for (const node of state.nodes.filter(candidate => candidate.kind !== 'domain')) {
+        const { label, url } = projects.get(node.id) ?? node;
+        await openEntry(page, node.id);
 
-        return [button.dataset.nodeId, document.querySelector('#detail-link').getAttribute('href')];
-    }));
+        assert.ok((await page.locator('#detail-title').textContent()).length > 0, label);
+        assert.equal(await page.locator('#detail-link').getAttribute('href'), url ?? null, node.id);
+    }
 
-    assert.deepEqual(new Map(actual), new Map(expected));
     await page.keyboard.press('Escape');
 }
 
@@ -304,26 +325,27 @@ async function checkConnections(page, state, results) {
     const edge = state.edges.find(candidate => candidate.purpose);
 
     // Act
-    const first = await page.locator('#node-list button').evaluateAll((buttons, count) =>
-        buttons.slice(0, count).map(button => button.dataset.nodeId), featured.length);
+    const first = await page.locator('.card').evaluateAll((cards, count) =>
+        cards.slice(0, count).map(card => card.dataset.open), featured.length);
 
     // Assert
     assert.deepEqual(first, featured);
     if (edge) {
-        await page.locator(`#node-list button[data-node-id="${edge.to}"]`).press('Enter');
+        await openEntry(page, edge.to);
         const technology = state.nodes.find(node => node.id === edge.from).label;
-        const details = await page.locator('#detail-list li').allTextContents();
-        assert.ok(details.includes(`Integrates ${technology}: ${edge.purpose}`), details.join(' / '));
+        const details = await page.locator('#detail-content li').allTextContents();
+        assert.ok(details.some(text => text === `${technology}${edge.purpose}`), details.join(' / '));
         await page.keyboard.press('Escape');
     }
 
-    results.push({ check: 'leading projects and technology purposes', featured: featured.length, purpose: Boolean(edge) });
+    results.push({ check: 'leading projects and technology purposes', featured: featured.length,
+        purpose: Boolean(edge) });
 }
 
 /** Verify Escape closes the inspector and restores focus to its initiating project button. */
 async function checkKeyboardDismissal(page) {
     // Arrange
-    const projectButton = page.locator('#node-list button').first();
+    const projectButton = page.locator('.card').first();
 
     // Act
     await page.keyboard.press('Escape');

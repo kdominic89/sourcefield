@@ -64,7 +64,8 @@ export async function serveDocs(directory) {
         /** Release keep-alive sockets as well as the listening endpoint. */
         async close() {
             server.closeAllConnections();
-            await new Promise((resolveClosed, reject) => server.close(error => error ? reject(error) : resolveClosed()));
+            await new Promise((resolveClosed, reject) =>
+                server.close(error => error ? reject(error) : resolveClosed()));
         },
     };
 }
@@ -115,7 +116,8 @@ async function run(settings) {
     try {
         playwright = await import(specifier);
     } catch (cause) {
-        throw new Error('Playwright is unavailable. Set --playwright-module to an installed library entry file.', { cause });
+        throw new Error('Playwright is unavailable. Set --playwright-module to an installed library entry file.',
+            { cause });
     }
 
     const chromium = playwright.chromium ?? playwright.default?.chromium;
@@ -138,6 +140,8 @@ async function run(settings) {
         const { runFieldChecks } = await import('../tests/integration/field.mjs');
         const { runIconChecks } = await import('../tests/integration/icons.mjs');
         const { runSceneChecks } = await import('../tests/integration/scene.mjs');
+        const { runHeaderChecks } = await import('../tests/integration/header.mjs');
+        const { runPageChecks } = await import('../tests/integration/page.mjs');
         const { runPublicationChecks } = await import('../tests/integration/publications.mjs');
         const context = { browser, base: server.url, output };
 
@@ -147,6 +151,10 @@ async function run(settings) {
         report.checks.publications = await runPublicationChecks(context);
         group = 'scene';
         report.checks.scene = await runSceneChecks(context);
+        group = 'header';
+        report.checks.header = await runHeaderChecks(context);
+        group = 'page';
+        report.checks.page = await runPageChecks(context);
         group = 'interactions';
         report.checks.interactions = await runInteractionChecks({ ...context, results });
         group = 'field';

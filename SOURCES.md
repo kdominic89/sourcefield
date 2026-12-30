@@ -417,3 +417,31 @@ the authorized repository, workflow and build commit.
   returned `public` anonymously and `private` with authentication.
 - The [NuGet service index](https://learn.microsoft.com/en-us/nuget/api/service-index)
   supplies resource URLs. The search endpoint supplies the package data.
+
+## Browser page
+
+Checked on 2026-12-30. The page writes installation commands only in the documented form of each
+provider. Open VSX and the MCP Registry have no single command, because it depends on the editor or
+client, so the page links to their entry instead.
+
+| Provider | Reference |
+| --- | --- |
+| NuGet | https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-package-add |
+| npm | https://docs.npmjs.com/cli/v11/commands/npm-install |
+| crates.io | https://doc.rust-lang.org/cargo/commands/cargo-add.html |
+| PyPI | https://pip.pypa.io/en/stable/user_guide/ |
+| Go modules | https://go.dev/ref/mod |
+| Packagist | https://getcomposer.org/doc/03-cli.md |
+| Hex | https://hex.pm/docs/usage |
+| opam | https://opam.ocaml.org/doc/Usage.html |
+| LuaRocks | https://github.com/luarocks/luarocks/blob/main/docs/namespaces.md |
+| Maven Central | https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html |
+| GitHub Releases | https://cli.github.com/manual/gh_release_download |
+| GitHub Container Registry | https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry |
+| Docker Hub | https://docs.docker.com/reference/cli/docker/image/pull/ |
+| VS Code Marketplace | https://code.visualstudio.com/docs/configure/command-line |
+| Homebrew | https://docs.brew.sh/Manpage |
+| WinGet | https://learn.microsoft.com/en-us/windows/package-manager/winget/install |
+
+The theme button uses the shape and timing of the `sun-moon` icon from Orthelia, which is
+available under MPL-2.0 like Sourcefield.

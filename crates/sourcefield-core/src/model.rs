@@ -916,6 +916,21 @@ pub struct HardwareConfig {
     pub label: String,
     /// Approved hardware configuration or usage note.
     pub detail: String,
+    /// Symbol beside the entry on the interactive page, which draws a chip without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<HardwareIcon>,
+}
+
+/// Symbols that the interactive page can draw beside a machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HardwareIcon {
+    /// A processor, for workstations and single components.
+    Chip,
+    /// A portable computer.
+    Laptop,
+    /// A server or virtualization host.
+    Server,
 }
 
 /// Completeness and provenance of one remote data source.

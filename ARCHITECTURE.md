@@ -39,7 +39,13 @@ push or deploy. Consumer automation publishes an already validated candidate.
 
 Browser source is authored in `runtime/` as plain modules:
 
-- `app.js` loads, validates and presents the current state and the history.
+- `app.js` starts the page and connects the state, the field, the sections and the details.
+- `state.js` and `history.js` validate published data and earlier states before anything is shown.
+- `playback.js` moves through earlier states and plays them.
+- `projects.js`, `packages.js`, `activity.js` and `setup.js` each draw one section below the field.
+- `details.js` describes one entry, `search.js` finds entries and commands.
+- `providers.js` names the registries and builds their install commands.
+- `dom.js` creates elements without markup strings. `theme.js` sets the theme before the first paint.
 - `model.js` derives owners, packages and technology relationships without access to the page.
 - `scene-layout.js` places these entries for each formation and fits the camera, also without the page.
 - `scene.js` moves the entries, handles input and keeps the accessible buttons above the canvas.
@@ -105,7 +111,7 @@ The release lock binds CLI, browser runtime, workflow source and artifact digest
 Technology relationships are graph edges with one of three roles. Plain references and authored
 connections produce the same edges, and a connection can add a purpose or point at a NuGet package.
 The core resolves package scopes after discovery and drops those without a published package. SVG
-routes ignore added edges. The browser shows all three roles in the inspector. The Python reader
+routes ignore added edges. The browser shows all three roles in the details. The Python reader
 compares every authored role and purpose with the edges.
 
 ## Distribution boundaries
@@ -118,7 +124,7 @@ The CLI checks replay inputs under the workspace lock before preparing projectio
 
 The shared section model contains exact links, availability, channel and grouping. It also carries
 the public project, a short member summary and provider counters with their periods. SVG and Markdown
-consume the link and grouping fields. The browser inspector also shows the project, summary and
+consume the link and grouping fields. The browser details also show the project, summary and
 counters. The browser and Python reader independently check destinations, counts and
 schema boundaries. New channels never add graph nodes or infer repository visibility. Only linked
 package or module identities contribute to the combined package count. An image or an extension has

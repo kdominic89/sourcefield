@@ -458,6 +458,26 @@ class StateSchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "family inventory"):
                 validator.validate_state(root, config)
 
+    def test_state_keeps_the_authored_hardware(self) -> None:
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, state = self.family_state(root)
+            machine = {"label": "Machine", "detail": "Details", "icon": "server"}
+            config["presentation"] = {**config.get("presentation", {}), "hardware": [machine]}
+            state["presentation"] = {**state.get("presentation", {}), "hardware": [machine]}
+            self.write_copies(root, state)
+
+            # Act
+            result = validator.validate_state(root, config)
+            state["presentation"]["hardware"] = [{**machine, "icon": "laptop"}]
+            self.write_copies(root, state)
+
+            # Assert
+            self.assertEqual(result["presentation"]["hardware"], [machine])
+            with self.assertRaisesRegex(AssertionError, "state hardware"):
+                validator.validate_state(root, config)
+
     def test_unapproved_plan_cannot_be_added(self) -> None:
         # Arrange
         with tempfile.TemporaryDirectory() as temporary:

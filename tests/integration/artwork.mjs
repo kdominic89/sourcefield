@@ -24,6 +24,26 @@ export async function readState(context, base) {
     return response.json();
 }
 
+/** Move the history slider like a pointer does. The first position is the earliest state. */
+export async function moveHistory(page, position) {
+    await page.locator('#history-range').evaluate((range, value) => {
+        range.value = value;
+        range.dispatchEvent(new Event('input', { bubbles: true }));
+    }, position);
+}
+
+/** Open an entry of the shown state by its address, without looking for a control. */
+export async function openEntry(page, id) {
+    await page.evaluate(async address => {
+        if (location.hash === address) return;
+
+        const changed = new Promise(resolve => window.addEventListener('hashchange', resolve, { once: true }));
+        location.hash = address;
+        await changed;
+    }, `#/${encodeURIComponent(id)}`);
+    await page.waitForSelector('.detail-panel.is-open');
+}
+
 /**
  * Show generated README artwork untouched in its own document, where its own style sheet animates it.
  * @param {import('playwright').BrowserContext} context Context with the wanted viewport and motion preference.

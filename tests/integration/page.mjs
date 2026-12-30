@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { moveHistory, openEntry, readState, watchContext } from './artwork.mjs';
+
+const DAYS = ['2026-09-01', '2026-09-02', '2026-09-04', '2026-09-05'];
+
+const pressed = (page, selector) => page.locator(`${selector}[aria-pressed="true"]`);
+const opened = page => page.waitForSelector('.detail-panel.is-open');
+const closed = page => page.waitForSelector('.detail-panel:not(.is-open)', { state: 'attached' });
+
+/** Four recorded days with one known gain, one release and one new project, and two full states. */
+function sampleHistory(state) {
+    const project = state.nodes.find(node => node.kind === 'project');
+    const hashes = ['1111111111111111', '2222222222222222'];
+    const add = (date, kind, change) => ({ date, kind, ...change });
+    const name = { provider: 'nuget', id: 'Sample.Package' };
+
+    return {
+        states: new Map(hashes.map((hash, index) => [hash, {
+            ...state, semantic_hash: hash, generated_at: `${DAYS[index * 3]}T08:00:00Z`,
+        }])),
+        index: {
+            schema_version: 4, timeline: 'timeline.json',
+            states: hashes.map((hash, index) => ({ hash, file: `${hash}.json`, state_schema: state.schema_version,
+                generated_at: `${DAYS[index * 3]}T08:00:00Z` })).reverse(),
+        },
+        timeline: {
+            schema_version: 1, dates: DAYS,
+            series: [{ ...name, kind: 'downloads', period: 'lifetime', values: [100, 140, 220, 1300] }],
+            changes: [
+                add(DAYS[0], 'package-added', name),
+                add(DAYS[0], 'baseline', { ...name, channel: 'latest', to: '1.0.0' }),
+                add(DAYS[2], 'version', { ...name, channel: 'latest', from: '1.0.0', to: '1.1.0' }),
+                add(DAYS[3], 'project-added', { id: project.id.replace('project:', ''), label: project.label }),
+            ],
+        },
+    };
+}
+
+/** Publish a year of contributions and the sample history in front of the generated site. */
+async function openSample(context, base, state) {
+    const page = await context.newPage();
+    const { index, timeline, states } = sampleHistory(state);
+    const activity = Array.from({ length: 365 }, (_, day) => {
+        const count = day % 5 * 3;
+
+        return { date: new Date(Date.UTC(2025, 8, 6 + day)).toISOString().slice(0, 10), count,
+            level: Math.min(4, day % 5) };
+    });
+    const answer = (path, json) => page.route(`**/${path}`, route => route.fulfill({ json }));
+    await answer('profile-state.json', { ...state, activity, generated_at: '2026-09-07T08:00:00Z' });
+    await answer('history/index.json', index);
+    await answer('history/timeline.json', timeline);
+    for (const [hash, archived] of states) await answer(`history/${hash}.json`, archived);
+
+    await page.goto(base);
+    await page.waitForSelector('.dock:not([inert])');
+    await page.waitForSelector('#time:not([hidden])');
+
+    return page;
+}
+
+/** Whatever the README drawing links, connects or names as a version is on the page as well. */
+async function checkReadme(page, state) {
+    const drawing = await page.evaluate(async () => {
+        const text = await (await fetch('./sourcefield.static.svg')).text();
+        const svg = new DOMParser().parseFromString(text, 'image/svg+xml');
+
+        return {
+            links: [...new Set([...svg.querySelectorAll('a')].map(link => link.getAttribute('href')))],
+            edges: [...svg.querySelectorAll('[data-from][data-to]')].map(edge => [edge.dataset.from, edge.dataset.to]),
+        };
+    });
+    const kinds = ['domain', 'project', 'package', 'publication'];
+    const links = new Set(await page.locator('a[href]').evaluateAll(items => items.map(link => link.href)));
+    const listed = new Map();
+    const commands = [];
+
+    for (const { id } of state.nodes.filter(node => kinds.includes(node.kind))) {
+        const known = await page.locator(`#nodes [data-id="${id}"]`).count();
+        if (!known) continue;
+
+        await openEntry(page, id);
+        const shown = await page.locator('#detail-panel').evaluate(panel => ({
+            links: [...panel.querySelectorAll('a[href]')].map(link => link.href),
+            entries: [...panel.querySelectorAll('[data-open]')].map(button => button.dataset.open),
+            commands: [...panel.querySelectorAll('[data-copy]')].map(button => button.dataset.copy),
+        }));
+
+        shown.links.forEach(link => links.add(link));
+        listed.set(id, shown.entries);
+        commands.push(...shown.commands);
+    }
+
+    assert.ok(drawing.links.length && drawing.edges.length);
+    assert.deepEqual(drawing.links.filter(link => !links.has(link)), [], 'the page misses links of the README');
+    assert.deepEqual(drawing.edges.filter(([from, to]) => to.startsWith('project:') &&
+        !listed.get(from)?.includes(to)), [], 'the page misses relationships of the README');
+
+    for (const command of commands) {
+        const [, name, version] = command.match(/^dotnet add package (\S+) --version (\S+)$/m) ?? [];
+        const prefix = `https://www.nuget.org/packages/${name}/`;
+        const versions = drawing.links.filter(link => link.startsWith(prefix) && link !== prefix);
+        if (versions.length) assert.ok(versions.includes(`${prefix}${version}/`), command);
+    }
+
+    await page.keyboard.press('Escape');
+    await closed(page);
+}
+
+/** Links lead only to sections that have content, and the bar marks the one in view. */
+async function checkNavigation(page) {
+    const links = await page.locator('#sections a').evaluateAll(items => items.map(link => ({
+        href: link.getAttribute('href'), shown: !link.hidden, target: !document.querySelector(link.hash).hidden,
+    })));
+
+    for (const { href, shown, target } of links) assert.equal(shown, target, href);
+
+    const visible = links.filter(link => link.shown).map(link => link.href);
+    assert.ok(visible.length >= 2);
+
+    for (const href of visible) {
+        await page.locator(`#sections a[href="${href}"]`).click();
+        await page.waitForFunction(selector =>
+            document.querySelector('#sections [aria-current]')?.getAttribute('href') === selector, href);
+    }
+
+    await page.locator('.identity').click();
+    await page.waitForFunction(() => window.scrollY === 0);
+
+    return visible;
+}
+
+/** Cards follow the text filter, the order and the owner, and offer a way out of an empty result. */
+async function checkProjects(page, state) {
+    const names = () => page.locator('.card .card-name').allTextContents();
+    const all = await names();
+    assert.equal(all.length, state.nodes.filter(node => node.kind === 'project').length);
+
+    await page.locator('#project-order').selectOption('name');
+    const sorted = await names();
+    assert.deepEqual(sorted, [...sorted].sort((left, right) => left.localeCompare(right, 'en')));
+
+    await page.locator('#project-query').fill('zzzz-no-such-project');
+    assert.deepEqual(await names(), []);
+    await page.locator('#cards .link').click();
+    assert.deepEqual(await names(), sorted);
+    await page.locator('#project-order').selectOption('curated');
+    assert.deepEqual(await names(), all);
+
+    const owners = page.locator('#project-owners button');
+    if (await owners.count() < 2) return;
+
+    await owners.last().click();
+    assert.ok((await names()).length < all.length);
+    assert.equal(await pressed(page, '#owners button').count(), 1, 'both legends show the filter');
+    await owners.last().click();
+    assert.deepEqual(await names(), all);
+}
+
+/** Every library offers a command for its target, and the copied text is the shown one. */
+async function checkBuilder(page) {
+    const libraries = page.locator('#builder .libraries label');
+    const count = await libraries.count();
+    if (!count) return 0;
+
+    for (let index = 0; index < count; index++) {
+        await libraries.nth(index).click();
+        assert.equal(await page.locator('#builder .libraries input').nth(index).isChecked(), true);
+        assert.ok((await page.locator('#builder pre').textContent()).trim());
+    }
+
+    const copy = page.locator('#builder [data-copy]:not([disabled])');
+
+    if (await copy.count()) {
+        await copy.click();
+        const text = await copy.getAttribute('data-copy');
+        assert.equal(await page.evaluate(() => globalThis.copied), text);
+        const shown = (await page.locator('#builder pre').textContent()).replaceAll('\u200b', '');
+        for (const line of text.split('\n')) assert.ok(shown.includes(line), line);
+        assert.match(await page.locator('#toast').textContent(), /copied/i);
+    }
+
+    return count;
+}
+
+/** Release lines unfold by keyboard, and a package opens its details. */
+async function checkReleaseLines(page) {
+    const release = page.locator('#board .release').first();
+    if (!await release.count()) return;
+
+    await release.locator('summary').press('Enter');
+    assert.equal(await release.evaluate(element => element.open), true);
+    const entry = release.locator('[data-open]').first();
+    const id = await entry.getAttribute('data-open');
+    await entry.press('Enter');
+    await opened(page);
+    assert.equal(await page.evaluate(() => decodeURIComponent(location.hash)), `#/${id}`);
+
+    await page.keyboard.press('Escape');
+    await closed(page);
+    assert.equal(await entry.evaluate(element => element === document.activeElement), true);
+}
+
+/** Contributions, daily downloads and the list of changes come from the published history. */
+async function checkActivity(page, state) {
+    const project = state.nodes.find(node => node.kind === 'project');
+    const personal = state.profile.variant === 'personal';
+    const title = personal ? '2,190 contributions' : 'Activity';
+    assert.equal(await page.locator('#activity-title').textContent(), title);
+    assert.equal(await page.locator('.skyline').isVisible(), personal, 'contributions belong to a person');
+    assert.equal(await page.locator('#rhythm').isVisible(), personal);
+    assert.equal(await page.locator('#skyline').evaluate(canvas => {
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+
+        return data.some(value => value);
+    }), personal);
+
+    const feed = page.locator('#feed li');
+    assert.equal(await feed.count(), 2, 'the first recorded day is no change');
+    assert.match(await feed.first().textContent(), /5 Sept?/);
+    assert.match(await feed.nth(1).textContent(), /Sample\.Package.*1\.0\.0.*1\.1\.0/);
+    await feed.first().locator('button').press('Enter');
+    await opened(page);
+    assert.equal(await page.locator('#detail-title').textContent(), project.label);
+    await page.keyboard.press('Escape');
+    await closed(page);
+}
+
+/** Every machine shows its own symbol, or a chip if it names none. */
+async function checkSetup(page, state) {
+    const { hardware = [] } = state.presentation ?? {};
+    const symbols = await page.locator('#gear .machine use').evaluateAll(items =>
+        items.map(item => item.getAttribute('href')));
+
+    assert.deepEqual(symbols, hardware.map(({ icon = 'chip' }) => `#i-${icon}`));
+}
+
+/** The slider reaches every recorded day, and the replay ends at the published state. */
+async function checkHistory(page) {
+    const range = page.locator('#history-range');
+    const label = page.locator('#archive-label');
+    assert.equal(await range.getAttribute('max'), String(DAYS.length));
+    assert.equal(await page.locator('#history-curve polyline').count(), 1);
+
+    await moveHistory(page, 1);
+    await page.waitForSelector('#archive:not([hidden])');
+    assert.equal(await label.textContent(), 'Viewing 2 Sept 2026, field from 1 Sept');
+    assert.match(await range.getAttribute('aria-valuetext'), /^2026-09-02 .*140 downloads/);
+
+    await page.locator('#archive-close').click();
+    await page.waitForSelector('#archive[hidden]', { state: 'attached' });
+    assert.equal(await range.inputValue(), String(DAYS.length));
+
+    await page.locator('#replay-button').click();
+    await page.waitForSelector('#archive:not([hidden])');
+    assert.equal(await page.locator('#replay-button').getAttribute('aria-label'), 'Stop replay');
+    await page.waitForFunction(() => document.querySelector('#replay-button').title === 'Replay history');
+    assert.equal(await range.inputValue(), String(DAYS.length));
+    assert.equal(await page.locator('#archive').isVisible(), false);
+}
+
+/** An address opens its entry. The way back leads through the entries opened since then. */
+async function checkAddress(context, base, state) {
+    const page = await context.newPage();
+    const [first, second = first] = state.nodes.filter(node => node.kind === 'project');
+    const title = page.locator('#detail-title');
+    await page.goto(new URL(`#/${encodeURIComponent(first.id)}`, base).href);
+    await opened(page);
+    assert.equal(await title.textContent(), first.label);
+    assert.equal(await page.locator('#detail-back').isVisible(), false);
+
+    if (second !== first) {
+        await page.evaluate(id => { location.hash = `#/${encodeURIComponent(id)}`; }, second.id);
+        await page.waitForSelector('#detail-back:not([hidden])');
+        assert.equal(await title.textContent(), second.label);
+        await page.locator('#detail-back').click();
+        assert.equal(await title.textContent(), first.label);
+    }
+
+    await page.locator('#detail-close').click();
+    assert.equal(await page.evaluate(() => location.hash), '');
+    await page.close();
+}
+
+/** The artwork follows the theme until a version is picked. */
+async function checkArtwork(page) {
+    const image = page.locator('#artwork-image');
+    const shown = () => pressed(page, '[data-artwork]').getAttribute('data-artwork');
+    assert.equal(await shown(), 'dark');
+    await page.locator('#theme-button').click();
+    assert.equal(await shown(), 'light');
+
+    await page.locator('[data-artwork="static"]').click();
+    await page.locator('#theme-button').click();
+    assert.equal(await shown(), 'static');
+    assert.equal(await page.locator('#artwork-link').getAttribute('href'), './sourcefield.static.svg');
+    await page.waitForFunction(() => {
+        const picture = document.querySelector('#artwork-image');
+
+        return picture.complete && picture.naturalWidth > 0 && picture.currentSrc.endsWith('.static.svg');
+    });
+    assert.ok(await image.isVisible());
+}
+
+/** No section may be wider than the window, and controls stay above the lowest edge of the page. */
+async function checkWidths(page, output) {
+    for (const width of [1440, 1024, 720, 390, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.waitForTimeout(150);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+            `overflow at ${width}`);
+        if (width === 390) await page.screenshot({ path: join(output, 'page-mobile.png'), fullPage: true });
+    }
+}
+
+/** A profile without packages, activity and setup shows neither their sections nor their links. */
+async function checkEmptySections(context, base, state) {
+    const page = await context.newPage();
+    const kept = state.nodes.filter(node => ['domain', 'project'].includes(node.kind));
+    const ids = new Set(kept.map(node => node.id));
+    const { sections, interests, learning, activity, ...rest } = state;
+    await page.route('**/profile-state.json', route => route.fulfill({ json: {
+        ...rest, schema_version: 3, stats: {}, nodes: kept, packages: [], release_lines: {},
+        presentation: { publication_layout: state.presentation?.publication_layout },
+        edges: state.edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)),
+    } }));
+    await page.goto(base);
+    await page.waitForSelector('.dock:not([inert])');
+
+    assert.deepEqual(await page.locator('#sections a:not([hidden])').evaluateAll(links =>
+        links.map(link => link.getAttribute('href'))), ['#stage', '#projects']);
+    for (const id of ['packages', 'activity', 'setup']) assert.equal(await page.locator(`#${id}`).isVisible(), false);
+    await page.close();
+}
+
+/**
+ * Check the sections below the field, the history replay and addresses of entries.
+ * @param {{browser: import('playwright').Browser, base: string, output: string}} options
+ * Browser, site and output directory.
+ * @returns {Promise<{sections: string[], libraries: number, history: boolean}>} What the page offered.
+ */
+export async function runPageChecks({ browser, base, output }) {
+    const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce',
+    });
+
+    try {
+        const errors = await watchContext(context);
+        // The system clipboard is shared, so another program could replace the text before it is compared.
+        await context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText: async text => { globalThis.copied = text; } },
+        }));
+        const state = await readState(context, base);
+        const page = await openSample(context, base, state);
+
+        const sections = await checkNavigation(page);
+        await checkReadme(page, state);
+        await checkProjects(page, state);
+        const libraries = await checkBuilder(page);
+        await checkReleaseLines(page);
+        await checkActivity(page, state);
+        await checkSetup(page, state);
+        await checkHistory(page);
+        await checkArtwork(page);
+        await checkAddress(context, base, state);
+        await checkEmptySections(context, base, state);
+        await checkWidths(page, output);
+        assert.deepEqual(errors, []);
+
+        return { sections, libraries, history: true };
+    } finally {
+        await context.close();
+    }
+}

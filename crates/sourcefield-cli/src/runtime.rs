@@ -12,13 +12,37 @@ use sourcefield_workspace::Transaction;
 const FILES: &[(&str, &[u8])] = &[
     ("index.html", include_bytes!("../../../runtime/index.html")),
     ("app.css", include_bytes!("../../../runtime/app.css")),
+    (
+        "activity.js",
+        include_bytes!("../../../runtime/activity.js"),
+    ),
     ("app.js", include_bytes!("../../../runtime/app.js")),
     (
         "builtin-icons.js",
         include_bytes!("../../../runtime/builtin-icons.js"),
     ),
+    ("details.js", include_bytes!("../../../runtime/details.js")),
+    ("dom.js", include_bytes!("../../../runtime/dom.js")),
+    ("history.js", include_bytes!("../../../runtime/history.js")),
     ("icons.js", include_bytes!("../../../runtime/icons.js")),
     ("model.js", include_bytes!("../../../runtime/model.js")),
+    (
+        "packages.js",
+        include_bytes!("../../../runtime/packages.js"),
+    ),
+    (
+        "playback.js",
+        include_bytes!("../../../runtime/playback.js"),
+    ),
+    (
+        "projects.js",
+        include_bytes!("../../../runtime/projects.js"),
+    ),
+    (
+        "providers.js",
+        include_bytes!("../../../runtime/providers.js"),
+    ),
+    ("scene.js", include_bytes!("../../../runtime/scene.js")),
     (
         "scene-layout.js",
         include_bytes!("../../../runtime/scene-layout.js"),
@@ -27,7 +51,10 @@ const FILES: &[(&str, &[u8])] = &[
         "scene-renderer.js",
         include_bytes!("../../../runtime/scene-renderer.js"),
     ),
-    ("scene.js", include_bytes!("../../../runtime/scene.js")),
+    ("search.js", include_bytes!("../../../runtime/search.js")),
+    ("setup.js", include_bytes!("../../../runtime/setup.js")),
+    ("state.js", include_bytes!("../../../runtime/state.js")),
+    ("theme.js", include_bytes!("../../../runtime/theme.js")),
     (
         "favicon.svg",
         include_bytes!("../../../runtime/favicon.svg"),
@@ -134,9 +161,9 @@ fn project_bundle(bundle: &mut [(String, Vec<u8>)], profile: &StateProfile) -> R
                 )?;
                 html = replace_once(
                     html,
-                    "<a class=\"identity\" href=\"#\"",
+                    "<a id=\"github-link\"",
                     &format!(
-                        "<a class=\"identity\" href=\"https://github.com/{}\"",
+                        "<a id=\"github-link\" href=\"https://github.com/{}\"",
                         sourcefield_render::escape_xml(handle)
                     ),
                 )?;
@@ -427,7 +454,8 @@ mod tests {
         assert!(html.contains("<title>SOURCEFIELD / example-labs</title>"));
         assert!(html.contains("data-profile-variant=\"organization\""));
         assert!(html.contains("content=\"example-labs: Libraries and developer tools.\""));
-        assert!(html.contains("href=\"https://github.com/example-labs\""));
+        assert!(html.contains("<a id=\"github-link\" href=\"https://github.com/example-labs\""));
+        assert!(html.contains("<span class=\"handle\">example-labs</span>"));
         assert!(favicon.contains("M32 22L41 27V37L32 42L23 37V27Z"));
         assert!(favicon.contains("stop-color=\"#FFB86B\""));
         assert!(!favicon.contains("r=\"6\""));

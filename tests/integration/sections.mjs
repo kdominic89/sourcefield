@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { openArtwork } from './artwork.mjs';
+import { moveHistory, openArtwork } from './artwork.mjs';
 
 /** An independent expected caption also catches mismatches between inspector, SVG and public destination. */
 function caption(provider, row) {
@@ -45,31 +45,52 @@ async function checkCards(page, sections) {
     assert.deepEqual(cards, expected);
 }
 
-/** The mobile alternative must keep independent selectors accessible in authored order. */
+/** The release lines list every package once, and its details keep each selector with its own link. */
 async function checkMembers(page, sections) {
-    const expected = sections.flatMap(section => section.rows.map(row => ({
-        name: caption(section.provider, row), url: row.url, layout: section.layout,
-    })));
-    const actual = await page.locator('#publication-sections li').evaluateAll(items => items.map(item => ({
-        name: item.querySelector('button').textContent, url: item.querySelector('a')?.getAttribute('href') ?? null,
-        layout: item.closest('section').dataset.layout,
-    })));
-
-    assert.deepEqual(actual, expected);
+    assert.equal(await page.locator('#board .release').count(), sections.length);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-    const buttons = page.locator('#publication-sections button');
+    for (const section of sections) {
+        const release = page.locator(`#board [data-family="section:${section.id}"]`);
+        const members = Map.groupBy(section.rows, row => row.name);
+        await release.locator('summary').click();
+        assert.deepEqual(await release.locator('.package').evaluateAll(items => items.map(item => item.dataset.open)),
+            [...members.keys()].map(name => `package:${section.provider}:${name}`));
 
-    for (const [index, item] of expected.entries()) {
-        const button = buttons.nth(index);
-        await button.press('Enter');
+        for (const [name, rows] of members) {
+            const button = release.locator(`[data-open="package:${section.provider}:${name}"]`);
+            const published = rows.filter(row => row.url);
+            await button.press('Enter');
+            await page.waitForSelector('.detail-panel.is-open');
 
-        assert.equal(await page.locator('#detail-summary').textContent(), item.name);
-        assert.equal(await page.locator('#detail-link').getAttribute('href'), item.url);
-        assert.equal(await page.locator('#detail-link').isVisible(), Boolean(item.url));
-        await page.keyboard.press('Escape');
-        assert.equal(await button.evaluate(element => document.activeElement === element), true);
+            assert.equal(await page.locator('#detail-title').textContent(), name);
+            assert.equal(await page.locator('#detail-link').getAttribute('href'), published[0]?.url ?? null);
+            assert.equal(await page.locator('#detail-link').isVisible(), published.length > 0);
+            assert.deepEqual(await page.locator('#detail-content .channels a').evaluateAll(links =>
+                links.map(link => [link.getAttribute('href'), link.querySelector('b').textContent,
+                    link.querySelector('span').textContent])),
+            published.map(row => [row.url, row.version, [row.selector, row.verified && 'verified',
+                row.deprecated && 'deprecated', row.status === 'fallback' && 'cached'].filter(Boolean).join(', ')]));
+            await page.keyboard.press('Escape');
+            assert.equal(await button.evaluate(element => document.activeElement === element), true);
+        }
     }
+}
+
+/** An authored name with markup stays text, and a planned package is found but offers no command. */
+async function checkAuthoredMarkup(page) {
+    await page.keyboard.press('Control+k');
+    await page.locator('#search input').fill('@example/planned');
+    await page.locator('#search-hits [role="option"]').first().click();
+    await page.waitForSelector('.detail-panel.is-open');
+    assert.equal(await page.locator('#detail-title').textContent(), '@example/planned');
+    assert.match(await page.locator('#detail-content').textContent(), /latest: planned/);
+    assert.equal(await page.locator('#detail-content [data-copy]').count(), 0);
+    await page.keyboard.press('Escape');
+
+    const builder = page.locator('#builder');
+    await builder.locator('.libraries label', { hasText: 'npm' }).click();
+    assert.equal(await builder.locator('label', { hasText: '<b>Plan</b>' }).count(), 1);
 }
 
 /** All registries can be exercised offline, even if the build under test displays only legacy families. */
@@ -142,40 +163,48 @@ export async function checkMixedHistory(page, base, fallback) {
     }
 
     await page.goto(base);
-    const select = page.locator('#history-select');
-    await page.waitForFunction(count => document.querySelector('#history-select').options.length === count,
-        entries.length + 1);
-    await select.selectOption(modern.semantic_hash);
-    await page.waitForSelector('#publication-sections button');
+    // The slider starts with the last entry of the index and ends at the published state.
+    const show = entry => moveHistory(page, entries.length - 1 - entries.indexOf(entry));
+    const positionOf = entry => String(entries.length - 1 - entries.indexOf(entry));
+    const [legacyEntry, modernEntry, ...rejected] = entries;
+    const packages = page.locator('#packages');
+    await page.waitForFunction(count => document.querySelector('#history-range').max === String(count), entries.length);
+    await show(modernEntry);
+    await page.waitForSelector('#board [data-family="section:npm"]');
     assert.equal(await page.locator('#engine-label').textContent(), fallback ? 'Canvas 2D' : 'WebGL2');
     await checkMembers(page, modern.sections);
-    assert.match(await page.locator('#metrics').textContent(), /PACKAGES 12/);
-    assert.equal(await page.locator('#publication-sections b').count(), 0);
+    assert.match(await page.locator('#figures').textContent(), /Packages12/);
 
-    const button = page.locator('#publication-sections button').first();
+    await checkAuthoredMarkup(page);
+
+    const [section] = modern.sections;
+    const button = page.locator(`#board [data-family="section:${section.id}"] .package`).first();
     await button.tap();
+    await page.waitForSelector('.detail-panel.is-open');
 
-    for (const entry of entries.slice(2)) {
-        await select.selectOption(entry.hash);
-        await page.waitForFunction(hash => document.querySelector('#history-select').value === hash,
-            modern.semantic_hash);
-        assert.equal(await page.locator('#state-label').textContent(), 'SNAPSHOT UNAVAILABLE');
+    for (const entry of rejected) {
+        await show(entry);
+        await page.waitForFunction(position => document.querySelector('#history-range').value === position,
+            positionOf(modernEntry));
+        assert.equal(await page.locator('#toast').textContent(), 'This earlier state could not be loaded');
         assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false');
-        assert.equal(await page.locator('#detail-link').getAttribute('href'), modern.sections[0].rows[0].url);
+        assert.equal(await page.locator('#detail-link').getAttribute('href'), section.rows[0].url);
     }
 
     await page.keyboard.press('Escape');
     assert.equal(await button.evaluate(element => document.activeElement === element), true);
 
-    await select.selectOption(legacy.semantic_hash);
-    await page.waitForSelector('#publication-sections button', { state: 'detached' });
-    assert.equal(await page.locator('#node-list button').textContent(), 'Archive');
-    await page.locator('#node-list button').press('Enter');
+    await show(legacyEntry);
+    await packages.waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.locator('.card-name').allTextContents(), ['Archive']);
+    await page.locator('.card').press('Enter');
+    await page.waitForSelector('.detail-panel.is-open');
     assert.equal(await page.locator('#detail-link').getAttribute('href'), legacy.nodes[1].url);
-    await select.selectOption(modern.semantic_hash);
-    await page.waitForSelector('#publication-sections button');
+    await page.keyboard.press('Escape');
+    await show(modernEntry);
+    await page.waitForSelector('#board [data-family="section:npm"]');
 
-    assert.equal(await page.locator('#publication-sections section').count(), 18);
+    assert.equal(await page.locator('#board .release').count(), 18);
     assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'true');
     assert.equal(await page.locator('#detail-link').getAttribute('href'), null);
 }

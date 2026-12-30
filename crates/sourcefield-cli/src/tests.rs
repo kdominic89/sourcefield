@@ -513,7 +513,7 @@ async fn locked_offline_replay_preserves_all_owned_bytes() {
         before
     );
     assert!(directory.0.join("docs/app.js").is_file());
-    assert!(directory.0.join("docs/simulation-fallback.js").is_file());
+    assert!(directory.0.join("docs/scene.js").is_file());
 }
 
 #[tokio::test]

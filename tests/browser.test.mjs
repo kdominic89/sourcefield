@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import { Simulator } from '../runtime/simulation-fallback.js';
+import { BUILTIN_ICONS } from '../runtime/builtin-icons.js';
+import { drawIcon } from '../runtime/icons.js';
+import { buildModel } from '../runtime/model.js';
+import { svgDocument } from './support/svg-document.mjs';
+
+globalThis.document = svgDocument;
 import * as field from './integration/field.mjs';
 
 test('one project occupies a full turn between successive connection ports', () => {
@@ -29,12 +34,39 @@ test('an overlapping port cannot masquerade as a complete turn', () => {
     assert.throws(measure, /Uneven private connection spacing/);
 });
 
+/** Record what the page asks of the scene. The real one needs a canvas and has its own checks. */
+class SceneProbe {
+    constructor({ reduced = false } = {}) {
+        Object.assign(this, {
+            reduced, running: !reduced, immersive: false, zoom: 1, engine: 'WebGL2', model: null, themes: [], bursts: 0,
+            view: { form: 'field', domain: null, role: 'all', focus: null },
+        });
+    }
+
+    setModel(model) { this.model = model; }
+    setTheme(light) { this.themes.push(light); }
+    set(change) { Object.assign(this.view, change); }
+    setMotion({ running = this.running, reduced = this.reduced }) {
+        this.reduced = reduced;
+        this.running = running && !reduced;
+    }
+    reset() { this.zoom = 1; }
+    resize() {}
+    zoomBy(factor) { this.zoom *= factor; }
+    pan(...step) { this.panned = step; }
+    burst() { this.bursts++; }
+    canBurst() { return true; }
+    bursting() { return []; }
+    ownerColor(domain) { return `color-${domain}`; }
+}
+
 /** Load browser helpers in a minimal host without starting I/O or animation. */
 async function browserHarness({ reducedMotion = false } = {}) {
     const makeElement = () => ({
         children: [],
         textContent: '',
         dataset: {},
+        style: { setProperty() {} },
         setAttribute(name, value) { this[name] = value; },
         removeAttribute(name) { delete this[name]; },
         addEventListener() {},
@@ -49,17 +81,19 @@ async function browserHarness({ reducedMotion = false } = {}) {
                 ...makeElement(),
                 addEventListener: (event, handler) => handlers.set(`${selector}:${event}`, handler),
                 classList: { add() {}, remove() {}, toggle() {} },
-                setAttribute() {}, focus() {}, contains() {return false;}, isConnected:true,
+                focus() {}, contains() {return false;}, isConnected:true, toggleAttribute() {}, click() {},
+                dispatchEvent(event) { return handlers.get(`${selector}:${event.type}`)?.(event); },
                 getBoundingClientRect: () => ({ left: 20, top: 30 }),
                 setPointerCapture() {}, releasePointerCapture() {},
-                querySelector: () => null,
+                querySelector: child => element(`${selector} ${child}`),
+                closest: () => null,
             });
         }
 
         return elements.get(selector);
     };
     const source = (await readFile(new URL('../runtime/app.js', import.meta.url), 'utf8'))
-        .replace(/^import .*;\n/m, '')
+        .replace(/^import .*;\n/gm, '')
         .replace(/boot\(\)\.catch\([\s\S]*$/, '');
     const context = vm.createContext({
         window: {
@@ -68,95 +102,27 @@ async function browserHarness({ reducedMotion = false } = {}) {
                 addEventListener: (event, handler) => handlers.set(`${query}:${event}`, handler),
             }),
             addEventListener: (event, handler) => handlers.set(`window:${event}`, handler),
+            scrollTo() {},
         },
         document: Object.assign(new EventTarget(), {
             querySelector: element, querySelectorAll: () => [],
             createElement: makeElement, body: element('body'), documentElement: element('html'),
         }),
-        performance: { now: () => 0 }, URL, TextEncoder,
+        URL, TextEncoder, Event, BUILTIN_ICONS, buildModel, SceneProbe,
+        drawIcon,
     });
     vm.runInContext(source, context);
-    vm.runInContext('bindEvents()', context);
+    vm.runInContext(`app.scene = new SceneProbe({ reduced: ${reducedMotion} }); bindEvents();`, context);
 
     return { context, handlers, elements, evaluate: code => vm.runInContext(code, context) };
 }
 
-test('fallback motion remains deterministic and bounded', () => {
-    const anchors = [0, 0, 2200, 1900];
-    const left = new Simulator(anchors, anchors, [0, 1], [1], 42, 2200, 1900);
-    const right = new Simulator(anchors, anchors, [0, 1], [1], 42, 2200, 1900);
-    let bounded = true;
-
-    for (let iteration = 0; iteration < 1000; iteration++) {
-        left.advance(.05);
-        right.advance(.05);
-        bounded &&= left.positionData.every((value, index) => value >= 0 && value <= (index % 2 ? 1900 : 2200));
-    }
-
-    assert.deepEqual(left.positions(), right.positions());
-    assert.ok(bounded);
-});
-
-test('fallback reset restores anchors after motion', () => {
-    const anchors = [10,20];
-    const simulator = new Simulator(anchors,anchors,[],[]);
-    simulator.advance(.05);
-
-    const reset = simulator.reset();
-
-    assert.deepEqual([...reset], anchors);
-    assert.equal(simulator.elapsed,0);
-});
-
-test('fallback rejects malformed inputs and ignores nonfinite time', () => {
-    const anchors = [100, 100];
-    const simulator = new Simulator(anchors, anchors, [], []);
-
-    const unchanged = simulator.tick(Number.NaN);
-
-    assert.deepEqual([...unchanged], anchors);
-    assert.throws(() => new Simulator([NaN, 0], anchors, [], []), RangeError);
-    assert.throws(() => new Simulator(anchors, anchors, [0, 1], [1]), RangeError);
-    assert.throws(() => new Simulator(anchors, anchors, [], [], 1, -1, 100), RangeError);
-    assert.throws(() => new Simulator(anchors, [0], [], []), RangeError);
-});
-
-test('a tap updates its coordinates without any pointermove', async () => {
-    const harness = await browserHarness();
-    harness.evaluate(`app.layer = 'systems'; app.size = {width:1800,height:1680,fit:1};
-        app.nodes = []; app.positions = [];`);
-    const event = { clientX: 220, clientY: 330, pointerId: 1, target: { closest: () => null } };
-
-    harness.handlers.get('#stage:pointerdown')(event);
-    const x = harness.evaluate('app.pointer.x');
-    const y = harness.evaluate('app.pointer.y');
-    harness.handlers.get('#stage:pointerup')(event);
-
-    assert.equal(x, 200);
-    assert.equal(y, 300);
-    assert.equal(harness.evaluate('app.pointer.down'), false);
-});
-
-test('canceled gestures and panel controls cannot select a node', async () => {
-    const harness = await browserHarness();
-    harness.evaluate("app.layer = 'systems'");
-    const event = { clientX: 100, clientY: 100, pointerId: 1, target: { closest: () => null } };
-
-    harness.handlers.get('#stage:pointerdown')(event);
-    harness.handlers.get('#stage:pointercancel')(event);
-    harness.handlers.get('#stage:pointerup')(event);
-    harness.handlers.get('#stage:pointerdown')({ ...event, target: { closest: () => ({}) } });
-
-    assert.equal(harness.evaluate('app.pointer.down'), false);
-    assert.equal(harness.evaluate('app.selected'), null);
-});
-
 test('reduced motion overrides resume and unsafe public links are rejected', async () => {
     const harness = await browserHarness();
 
-    harness.evaluate('app.running = true; app.reducedMotion = true; updateMotionButton()');
+    harness.evaluate('app.scene.setMotion({ running: true, reduced: true }); updateMotionButton()');
 
-    assert.equal(harness.evaluate('app.running'), false);
+    assert.equal(harness.evaluate('app.scene.running'), false);
     assert.equal(harness.evaluate("safePublicUrl('https://www.nuget.org/packages/example')"), true);
     assert.equal(harness.evaluate("safePublicUrl('javascript:alert(1)')"), false);
     assert.equal(harness.evaluate("safePublicUrl('https://user:password@example.com')"), false);
@@ -181,7 +147,6 @@ test('snapshot validation rejects corrupt geometry before active-state mutation'
     assert.equal(harness.evaluate('app.state'), null);
 });
 
-
 for (const value of [0, null, undefined]) {
     test(`private metric preserves availability: ${value}`, async () => {
         const harness = await browserHarness();
@@ -205,178 +170,10 @@ for (const reducedMotion of [false,true]) {
 
         harness.handlers.get('window:keydown')(event);
 
-        assert.equal(harness.evaluate('app.running'), false);
+        assert.equal(harness.evaluate('app.scene.running'), false);
         assert.equal(harness.evaluate('app.userPaused'), !reducedMotion);
     });
 }
-
-test('profile animation timing preserves scan speed and safe signal phases', async () => {
-    const harness = await browserHarness();
-    const timings = [];
-    const fixtures = [
-        ['orbit', '', false], ['orbit', '', true], ['flow', '', false],
-        ['signal', '-0.8', false], ['signal', '0', false],
-        ['signal', 'url(https://example.com)', false], ['signal', 'Infinity', false],
-        ['signal', '1', false], ['signal', '-1e309', false], ['signal', '', false],
-    ];
-    harness.context.svg = {
-        getAnimations: () => fixtures.map(([animationName, signalDelay, scan]) => ({
-            animationName,
-            effect: {
-                target: { dataset: { signalDelay }, classList: { contains: value => value === 'scan' && scan } },
-                updateTiming: timing => timings.push({ ...timing }),
-            },
-        })),
-    };
-
-    harness.evaluate('configureProfileAnimations(svg, 32)');
-
-    assert.deepEqual(timings.slice(0, 5), [
-        { duration: 58000 }, { duration: 24000 }, { duration: 32000 },
-        { duration: 3600, delay: -800 }, { duration: 3600, delay: 0 },
-    ]);
-    assert.ok(timings.slice(5).every(timing => timing.duration === 3600 && timing.delay === 0));
-});
-
-for (const { name, hidden, reducedMotion, paused } of [
-    { name: 'visible running', hidden: false, reducedMotion: false, paused: false },
-    { name: 'visible paused', hidden: false, reducedMotion: false, paused: true },
-    { name: 'hidden', hidden: true, reducedMotion: false, paused: false },
-    { name: 'reduced motion', hidden: false, reducedMotion: true, paused: false },
-]) {
-    test(`direct document visibility event respects ${name} state`, async () => {
-        const harness = await browserHarness({ reducedMotion });
-        const timing = { duration: 7777, delay: 137 };
-        const svg = harness.context.document.querySelector('#profile-view svg');
-        const running = !reducedMotion && !paused;
-        svg.getAnimations = () => [{
-            animationName: 'icon-signal',
-            effect: {
-                target: { classList: { contains: value => value === 'icon-signal-phase-2' } },
-                updateTiming: update => Object.assign(timing, update),
-            },
-        }];
-        harness.context.document.hidden = hidden;
-        harness.context.initialVisibility = { running, paused };
-        harness.evaluate(`app.state = { canvas: { motion_seconds: 32 } };
-            app.running = initialVisibility.running; app.userPaused = initialVisibility.paused;`);
-
-        harness.context.document.dispatchEvent(new Event('visibilitychange'));
-
-        assert.deepEqual(timing, hidden || reducedMotion
-            ? { duration: 7777, delay: 137 } : { duration: 5400, delay: -3600 });
-        assert.equal(harness.evaluate('app.running'), running);
-        assert.equal(harness.evaluate('app.userPaused'), paused);
-    });
-}
-
-for (const layer of ['overview','systems']) {
- test(`frame simulation follows active layer: ${layer}`, async () => {
-    const harness = await browserHarness();
-    let ticks = 0;
-    let renders = 0;
-    let decorationMoves = 0;
-    harness.context.document.querySelectorAll = () => [{
-        dataset: { nodeId: 'project:sample' },
-        querySelector: () => ({ setAttribute: () => { decorationMoves++; } }),
-    }];
-    harness.context.requestAnimationFrame = () => {};
-    harness.context.simulator = { advance: () => { ticks++; }, coordinate: index => [50,60][index] };
-    harness.context.renderer = { render: () => { renders++; } };
-    harness.evaluate(`app.simulator = simulator; app.renderer = renderer;
-        readPalette = () => ({}); buildVisualFrame = () => ({}); drawOverlay = () => {};
-        app.positions = [10, 20];
-        app.nodeById = new Map([['project:sample', {index:0, node:{x:5, y:5}}]]);`);
-
-    harness.context.layer = layer;
-    harness.evaluate('app.layer = layer');
-
-    harness.evaluate('frame(16)');
-
-    assert.equal(ticks, layer === 'overview' ? 0 : 1);
-    assert.equal(renders, layer === 'overview' ? 0 : 1);
-    assert.equal(decorationMoves, 0);
-    assert.deepEqual([...harness.evaluate('app.positions')], layer === 'overview' ? [10,20] : [50,60]);
- });
-}
-
-test('leaving reduced motion reapplies phases to recreated animations without overriding user pause', async () => {
-    for (const initiallyReduced of [false, true]) {
-        const harness = await browserHarness({ reducedMotion: initiallyReduced });
-        const timings = [];
-        const svg = harness.context.document.querySelector('#profile-view svg');
-        svg.getAnimations = () => [{
-            animationName: 'signal',
-            effect: {
-                target: { dataset: { signalDelay: '-1.6' } },
-                updateTiming: timing => timings.push({ ...timing }),
-            },
-        }];
-        harness.evaluate('app.state = {canvas:{motion_seconds:48}}; app.userPaused = true');
-        const change = harness.handlers.get('(prefers-reduced-motion: reduce):change');
-
-        change({ matches: true });
-        change({ matches: false });
-
-        assert.deepEqual(timings, [{ duration: 3600, delay: -1600 }]);
-        assert.equal(harness.evaluate('app.running'), false);
-        assert.equal(harness.evaluate('app.userPaused'), true);
-    }
-});
-
-test('resume and resize restore timing on newly created profile effects', async () => {
-    const harness = await browserHarness();
-    const timings = [];
-    const svg = harness.context.document.querySelector('#profile-view svg');
-    svg.getAnimations = () => [{
-        animationName: 'signal',
-        effect: {
-            target: { dataset: { signalDelay: '-0.65' } },
-            updateTiming: timing => timings.push({ ...timing }),
-        },
-    }];
-    harness.evaluate('app.state = {canvas:{motion_seconds:32}}; app.renderer = {resize() {}}; app.running = false');
-
-    harness.handlers.get('#motion-button:click')();
-    harness.handlers.get('window:resize')();
-
-    assert.deepEqual(timings, [
-        { duration: 3600, delay: -650 },
-        { duration: 3600, delay: -650 },
-    ]);
-    assert.equal(harness.evaluate('app.running'), true);
-});
-
-
-test('fallback advance retains storage and matches snapshot stepping', () => {
-    const anchors = [100, 100, 200, 100];
-    const buffered = new Simulator(anchors, anchors, [0, 1], [.8], 42);
-    const snapshots = new Simulator(anchors, anchors, [0, 1], [.8], 42);
-    const positions = buffered.positionData;
-    const forces = buffered.forceData;
-
-    for (let frame = 0; frame < 1000; frame++) {
-        buffered.advance(.016);
-        snapshots.tick(.016);
-    }
-
-    assert.strictEqual(buffered.positionData, positions);
-    assert.strictEqual(buffered.forceData, forces);
-    assert.deepEqual(buffered.positions(), snapshots.positions());
-    assert.ok(Number.isNaN(buffered.coordinate(100)));
-});
-
-test('fallback rejects node and edge resource exhaustion', () => {
-    const nodes = new Array(1026).fill(0);
-    const pairs = new Array(8193 * 2).fill(0);
-    const weights = new Array(8193).fill(.5);
-
-    const excessiveNodes = () => new Simulator(nodes, nodes, [], []);
-    const excessiveEdges = () => new Simulator([0,0], [0,0], pairs, weights);
-
-    assert.throws(excessiveNodes, RangeError);
-    assert.throws(excessiveEdges, RangeError);
-});
 
 test('organization state rejects personal data before display', async () => {
     const harness = await browserHarness();
@@ -397,26 +194,10 @@ test('organization state rejects personal data before display', async () => {
     assert.throws(legacy, /Invalid state/);
 });
 
-test('visual frames reuse object storage and preserve camera projection', async () => {
-    const harness = await browserHarness();
-    harness.evaluate(`app.nodes = [{id:'sample',kind:'project',label:'Sample',x:100,y:100}];
-        app.edges = []; app.positions = [100,100]; app.state = {semantic_hash:'0123456789abcdef'};
-        app.size = {fit:1,width:1800,height:1680}; app.camera = {x:15,y:-5,zoom:2};
-        globalThis.palette = {personal:'#ffffff'};
-        globalThis.first = buildVisualFrame(0,palette); globalThis.item = first.nodes[0];`);
-
-    const result = harness.evaluate(`(() => {const next = buildVisualFrame(1,palette);
-        const expected = logicalToScreen(100,100);
-        return [next === first,next.nodes[0] === item,item.x === expected.x,item.y === expected.y];})()`);
-
-    assert.deepEqual([...result], [true,true,true,true]);
-});
-
 test('organization identity links maintainer and derives namespaces from state', async () => {
     const harness = await browserHarness();
     const identity = harness.context.document.querySelector('.identity');
-    const label = {textContent:''};
-    identity.querySelector = () => label;
+    const label = identity.querySelector('.handle');
     harness.evaluate(`globalThis.organization = {
         profile:{variant:'organization',organization:'example-org',username:'unused',
             source_url:'https://github.com/example-org/.github',tagline:'Example',
@@ -429,18 +210,14 @@ test('organization identity links maintainer and derives namespaces from state',
     const links = harness.elements.get('.footer-links').children;
 
     assert.equal(identity.href,'https://github.com/example-org');
-    assert.equal(label.textContent,'/ example-org');
+    assert.equal(label.textContent,'example-org');
     assert.ok(links.some(link => link.href === 'https://github.com/maintainer'));
-    assert.deepEqual([...harness.evaluate('app.domainCycle')], [null,'example-org','second']);
-    assert.equal(harness.evaluate("app.organizationDomains.has('second')"),true);
 });
 
 for (const variant of ['personal', 'organization']) {
     test(`profile chrome derives ${variant} styling from the variant with arbitrary owners`, async () => {
         // Arrange
         const harness = await browserHarness();
-        const identity = harness.context.document.querySelector('.identity');
-        identity.querySelector = () => ({ textContent: '' });
         harness.context.identityState = {
             profile: { variant, username: 'independent-person', organization: 'independent-labs',
                 source_url: 'https://github.com/independent-person/profile', tagline: 'Profile' },
@@ -457,121 +234,31 @@ for (const variant of ['personal', 'organization']) {
     });
 }
 
-test('fallback rejects canvas sizes that overflow force calculations', () => {
-    const anchors = [10,20];
-
-    const construct = () => new Simulator(anchors,anchors,[],[],1,Number.MAX_VALUE,100);
-
-    assert.throws(construct,RangeError);
-});
-
-test('out-of-order history completion cannot replace the newest state or engine', async () => {
+test('out-of-order history completion cannot replace the newest state', async () => {
     const harness = await browserHarness();
     const hashes = ['1111111111111111','2222222222222222'];
-    const base = {schema_version:3,profile:{variant:'personal'},stats:{},mode:'preview',
+    const base = {schema_version:3,profile:{variant:'personal',username:'owner'},stats:{},mode:'preview',
         canvas:{width:100,height:100},nodes:[{id:'sample',label:'Sample',x:10,y:20}],edges:[]};
     const waiting = new Map();
-    const freed = [];
-    harness.context.fetch = async path => ({ok:true,json:async () => path.endsWith('index.json')
-        ? {schema_version:3,states:hashes.map(hash => ({hash,file:`${hash}.json`}))}
-        : {...base,semantic_hash:path.includes(hashes[0]) ? hashes[0] : hashes[1]}});
-    harness.context.pending = state => new Promise(resolve => waiting.set(state.semantic_hash,resolve));
-    harness.evaluate(`createSimulator = pending; configureIdentity = () => {}; renderMetrics = () => {};
-        renderNavigation = () => {}; resetView = () => {}; updateLayer = () => {};
-        app.simulator = {free() {}}; app.renderer = {name:'test'};`);
+    harness.context.fetch = async path => path.endsWith('index.json')
+        ? {ok:true,json:async () => ({schema_version:3,states:hashes.map(hash => ({hash,file:`${hash}.json`}))})}
+        : new Promise(resolve => waiting.set(path,() => resolve({ok:true,json:async () =>
+            ({...base,semantic_hash:hashes.find(hash => path.includes(hash))})})));
     await harness.evaluate('loadHistory()');
     const select = harness.elements.get('#history-select');
     const change = harness.handlers.get('#history-select:change');
 
     select.value = hashes[0];
     const first = change();
-    await new Promise(resolve => setImmediate(resolve));
     select.value = hashes[1];
     const second = change();
-    await new Promise(resolve => setImmediate(resolve));
-    waiting.get(hashes[1])({engineLabel:'newest',free() {freed.push('newest');}});
+    waiting.get(`./history/${hashes[1]}.json`)();
     await second;
-    waiting.get(hashes[0])({engineLabel:'stale',free() {freed.push('stale');}});
+    waiting.get(`./history/${hashes[0]}.json`)();
     await first;
 
     assert.equal(harness.evaluate('app.state.semantic_hash'),hashes[1]);
-    assert.equal(harness.evaluate('app.engine'),'newest');
-    assert.deepEqual(freed,['stale']);
-});
-
-
-test('paused exploration redraws only when interaction invalidates the frame', async () => {
-    const harness = await browserHarness();
-    let renders = 0;
-    harness.context.requestAnimationFrame = () => {};
-    harness.context.renderer = {render() {renders++;}};
-    harness.evaluate(`app.layer='systems'; app.running=false; app.renderer=renderer;
-        app.positions=[]; readPalette=() => ({}); buildVisualFrame=() => ({}); drawOverlay=() => {};`);
-
-    harness.evaluate('frame(16); frame(32); frame(48)');
-
-    assert.equal(renders,1);
-    assert.equal(harness.evaluate('app.dirty'),false);
-});
-
-
-for (const reducedMotion of [false, true]) {
-    test(`hover exit paints once without simulation: ${reducedMotion ? 'reduced-motion' : 'paused'}`, async () => {
-        // Arrange
-        const harness = await browserHarness({ reducedMotion });
-        let renders = 0;
-        let advances = 0;
-        harness.context.requestAnimationFrame = () => {};
-        harness.context.renderer = { render() { renders++; } };
-        harness.context.simulator = { advance() { advances++; } };
-        harness.evaluate(`app.layer = 'systems'; app.running = false; app.renderer = renderer;
-            app.simulator = simulator; app.positions = []; app.hovered = { id: 'project:sample' };
-            app.dirty = false; buildVisualFrame = () => ({}); drawOverlay = () => {}; app.palette = {};`);
-
-        // Act
-        harness.handlers.get('#stage:pointerleave')();
-        harness.evaluate('frame(16); frame(32); frame(48)');
-
-        // Assert
-        assert.equal(harness.evaluate('app.hovered'), null);
-        assert.equal(renders, 1);
-        assert.equal(advances, 0);
-        assert.equal(harness.evaluate('app.running'), false);
-        assert.equal(harness.evaluate('app.dirty'), false);
-    });
-}
-
-test('leaving an unhovered paused field does not repaint', async () => {
-    // Arrange
-    const harness = await browserHarness();
-    let renders = 0;
-    harness.context.requestAnimationFrame = () => {};
-    harness.context.renderer = { render() { renders++; } };
-    harness.evaluate(`app.layer = 'systems'; app.running = false; app.renderer = renderer;
-        app.positions = []; app.dirty = false; app.palette = {};
-        buildVisualFrame = () => ({}); drawOverlay = () => {};`);
-
-    // Act
-    harness.handlers.get('#stage:pointerleave')();
-    harness.evaluate('frame(16); frame(32)');
-
-    // Assert
-    assert.equal(renders, 0);
-    assert.equal(harness.evaluate('app.dirty'), false);
-});
-
-test('leaving during a captured gesture preserves hover and paused idle state', async () => {
-    // Arrange
-    const harness = await browserHarness();
-    harness.evaluate(`app.running = false; app.pointer.down = true; app.dirty = false;
-        app.hovered = { id: 'project:sample' };`);
-
-    // Act
-    harness.handlers.get('#stage:pointerleave')();
-
-    // Assert
-    assert.equal(harness.evaluate('app.hovered.id'), 'project:sample');
-    assert.equal(harness.evaluate('app.dirty'), false);
+    assert.equal(harness.evaluate('app.archive'),hashes[1]);
 });
 
 test('organization inspector exposes approved maintainer attribution', async () => {
@@ -741,11 +428,11 @@ test('closing details restores a connected initiator and clears its reference', 
     assert.equal(harness.evaluate('app.detailsOpen'),false);
 });
 
-test('detached inspector initiator falls back to an available layer control', async () => {
+test('detached inspector initiator falls back to an available formation control', async () => {
     const harness=await browserHarness();
     let focused=0;
     let detachedFocus=0;
-    harness.context.document.querySelector('[data-layer="systems"]').focus=() => {focused++;};
+    harness.context.document.querySelector('button[data-form="field"]').focus=() => {focused++;};
     harness.context.initiator={isConnected:false,focus() {detachedFocus++;}};
     harness.evaluate('app.detailsOpen=true; app.returnFocus=initiator');
 
@@ -769,19 +456,17 @@ test('switching inspector content preserves its original external initiator', as
 
 test('personal ownership uses domain scope with arbitrary identifiers', async () => {
     const harness=await browserHarness();
-    harness.context.document.querySelector('.identity').querySelector=() => ({textContent:''});
     harness.evaluate(`globalThis.state={profile:{variant:'personal',username:'person',source_url:'https://github.com/person/person'},
         nodes:[{id:'domain:my-space',kind:'domain',domain:'my-space',scope:'personal',label:'Person',url:'https://github.com/person'},
             {id:'domain:first',kind:'domain',domain:'first',scope:'organization',label:'First',url:'https://github.com/first'},
             {id:'domain:second',kind:'domain',domain:'second',scope:'organization',label:'Second',url:'https://github.com/second'}],edges:[]};`);
 
-    harness.evaluate('configureIdentity(state)');
+    harness.evaluate('app.state=state; showState({...state,semantic_hash:"0123456789abcdef",mode:"preview",stats:{}})');
     const links=harness.elements.get('.footer-links').children;
 
     assert.equal(links.filter(link => link.href==='https://github.com/person').length,1);
-    assert.deepEqual([...harness.evaluate('app.domainCycle')],[null,'my-space','first','second']);
-    assert.deepEqual([...harness.evaluate('app.organizationDomains')],['first','second']);
-    assert.equal(harness.evaluate('app.domainNodes.length'),3);
+    assert.deepEqual(harness.elements.get('#owners').children.map(button => button.dataset.owner),
+        ['my-space','first','second']);
 });
 
 test('organization metrics preserve known zero downloads and available followers', async () => {
@@ -793,23 +478,6 @@ test('organization metrics preserve known zero downloads and available followers
 
     assert.equal(signals.find(item => item.children[0]==='DOWNLOADS ').children[1].textContent,'0');
     assert.equal(signals.find(item => item.children[0]==='FOLLOWERS ').children[1].textContent,'0');
-});
-
-test('theme transitions refresh cached font and color tokens exactly once', async () => {
-    const harness=await browserHarness();
-    let reads=0;
-    let theme='dark';
-    harness.context.getComputedStyle=() => {reads++; return {getPropertyValue:key => `${theme}-${key}`};};
-    harness.evaluate('app.palette=readPalette(); loadProfile=() => {};');
-    const initial=harness.evaluate('app.palette.mono');
-
-    theme='light';
-    harness.handlers.get('(prefers-color-scheme: light):change')();
-
-    assert.equal(reads,2);
-    assert.equal(initial,'dark---mono');
-    assert.equal(harness.evaluate('app.palette.mono'),'light---mono');
-    assert.equal(harness.evaluate('app.palette.text'),'light---text');
 });
 
 test('history rejects a different archive identity before replacing current state', async () => {
@@ -850,143 +518,6 @@ test('history rejects a forged selection without requesting its path', async () 
     assert.equal(harness.elements.get('#state-label').textContent, 'SNAPSHOT UNAVAILABLE');
 });
 
-/** Observe the XML parser boundary without treating the stub as SVG validation. */
-async function profileHarness(source) {
-    const harness = await browserHarness();
-    const parses = [];
-    const svg = { localName: 'svg', attributes: [], querySelectorAll: () => [] };
-    harness.context.source = source;
-    harness.context.DOMParser = class {
-        parseFromString(markup, type) {
-            parses.push({ markup, type });
-            return { documentElement: svg, querySelector: () => null };
-        }
-    };
-    harness.context.document.importNode = node => node;
-
-    return { ...harness, parses, svg };
-}
-
-for (const [name, source, expected] of [
-    ['ordinary geometry', '<svg><rect width="4" /></svg>', '<svg><rect width="4" /></svg>'],
-    ['generated CSS', '<svg><style>rect { fill: red; }</style><rect /></svg>', '<svg><rect /></svg>'],
-    ['multiple CSS blocks', '<svg><style type="text/css">a {}</style><STYLE>rect {}</STYLE></svg>', '<svg></svg>'],
-    ['CSS CDATA', '<svg><style><![CDATA[rect { fill: red; }]]></style><rect /></svg>', '<svg><rect /></svg>'],
-    ['text mentioning style', '<svg><text> style=example </text></svg>', '<svg><text> style=example </text></svg>'],
-    ['quoted metadata', '<svg data-note=" > style=example" />', '<svg data-note=" > style=example" />'],
-    ['quoted event metadata', '<svg data-note=" > onload=example"><text> onclick=example </text></svg>',
-        '<svg data-note=" > onload=example"><text> onclick=example </text></svg>'],
-    ['entity-quoted event metadata', '<svg data-note="&quot; onclick=example" />',
-        '<svg data-note="&quot; onclick=example" />'],
-]) {
-    test(`profile preprocessing preserves ${name} with one XML parse`, async () => {
-        // Arrange
-        const harness = await profileHarness(source);
-
-        // Act
-        const svg = harness.evaluate('parseProfileSvg(source)');
-
-        // Assert
-        assert.equal(svg, harness.svg);
-        assert.deepEqual(harness.parses, [{ markup: expected, type: 'image/svg+xml' }]);
-    });
-}
-
-for (const [name, body] of [
-    ['recreated style tag', '<sty<style>discard</style>le>rect { fill: red; }</sty<style>discard</style>le>'],
-    ['nested style tag', '<style><style>discard</style>rect { fill: red; }</style>'],
-    ['unclosed style tag', '<style>rect { fill: red; }'],
-    ['unpaired closing style tag', '</style>'],
-    ['Unicode-qualified style tag', '<\u03c0:style>rect {}</\u03c0:style>'],
-    ['self-closing style tag', '<style />'],
-    ['qualified style tag', '<s:style xmlns:s="http://www.w3.org/2000/svg">rect {}</s:style>'],
-    ['qualified uppercase style tag', '<s:STYLE xmlns:s="http://www.w3.org/2000/svg">rect {}</s:STYLE>'],
-    ['stylesheet instruction', '<?xml-stylesheet type="text/css" href="https://example.invalid/probe.css"?>'],
-    ['inline style attribute', '<rect style="fill: red" />'],
-    ['qualified style attribute', '<rect s:style="fill: red" xmlns:s="http://www.w3.org/2000/svg" />'],
-    ['style attribute after a quoted angle', '<rect data-note=">" style="fill: red" />'],
-    ['single-quoted style attribute', "<rect style='fill: red' />"],
-    ['multiline style attribute', '<rect\nstyle\t=\n"fill: red" />'],
-    ['event attribute', '<g onload="globalThis.svgProbeExecuted = true" />'],
-    ['recreated event attribute', '<g o<style>discard</style>nload="alert(1)" />'],
-    ['uppercase event attribute', '<g ONLOAD="globalThis.svgProbeExecuted = true" />'],
-    ['qualified event attribute', '<g s:onclick="alert(1)" xmlns:s="http://www.w3.org/2000/svg" />'],
-    ['event attribute after quoted metadata', '<g data-note=" onload=example" onclick="alert(1)" />'],
-    ['multiline event attribute', "<g data-note='>'\nOnClIcK\t=\n'alert(1)' />"],
-    ['bare event prefix attribute', '<g on="alert(1)" />'],
-]) {
-    test(`profile preprocessing rejects ${name} before XML parsing`, async () => {
-        // Arrange
-        const harness = await profileHarness(`<svg>${body}</svg>`);
-        let failure;
-
-        // Act
-        try {
-            harness.evaluate('parseProfileSvg(source)');
-        } catch (error) {
-            failure = error.message;
-        }
-
-        // Assert
-        assert.equal(failure, 'Invalid profile SVG');
-        assert.deepEqual(harness.parses, []);
-    });
-}
-
-test('profile preprocessing rejects entity declarations before XML parsing', async () => {
-    const harness = await profileHarness(
-        '<!DOCTYPE svg [<!ENTITY css "&#60;style&#62;rect {}&#60;/style&#62;">]><svg>&css;</svg>',
-    );
-    let failure;
-
-    try {
-        harness.evaluate('parseProfileSvg(source)');
-    } catch (error) {
-        failure = error.message;
-    }
-
-    assert.equal(failure, 'Invalid profile SVG');
-    assert.deepEqual(harness.parses, []);
-});
-
-for (const [name, body] of [
-    ['unclosed tags', '<style>'.repeat(50000)], ['unterminated tags', '<style '.repeat(50000)],
-]) {
-    test(`profile preprocessing rejects 50000 ${name} before parsing`, async () => {
-        const harness = await profileHarness(`<svg>${body}</svg>`);
-        let failure;
-
-        try {
-            harness.evaluate('parseProfileSvg(source)');
-        } catch (error) {
-            failure = error.message;
-        }
-
-        assert.equal(failure, 'Invalid profile SVG');
-        assert.deepEqual(harness.parses, []);
-    });
-}
-
-test('profile preprocessing preserves geometry across 10000 independent CSS blocks', async () => {
-    const harness = await profileHarness(`<svg>${'<style>rect {}</style><rect />'.repeat(10000)}</svg>`);
-
-    harness.evaluate('parseProfileSvg(source)');
-
-    assert.equal(harness.parses.length, 1);
-    assert.equal(harness.parses[0].markup, `<svg>${'<rect />'.repeat(10000)}</svg>`);
-});
-
-for (const body of ['<stylesheet />', '<styleable />', '<s:stylesheet xmlns:s="http://www.w3.org/2000/svg" />']) {
-    test(`profile preprocessing preserves non-style XML names: ${body}`, async () => {
-        const source = `<svg>${body}</svg>`;
-        const harness = await profileHarness(source);
-
-        harness.evaluate('parseProfileSvg(source)');
-
-        assert.deepEqual(harness.parses, [{ markup: source, type: 'image/svg+xml' }]);
-    });
-}
-
 /** Prepare an active, previously filtered graph with one selectable archive. */
 async function historyHarness(overrides, indexSchema = 3, stateSchema) {
     const harness = await browserHarness();
@@ -1000,21 +531,13 @@ async function historyHarness(overrides, indexSchema = 3, stateSchema) {
     harness.context.fetch = async path => ({ ok: true, json: async () => path.endsWith('index.json')
         ? { schema_version: indexSchema, states: [{ hash, file: `${hash}.json`, state_schema: stateSchema }] }
         : state });
-    harness.context.document.querySelector('.identity').querySelector = () => ({});
     harness.context.document.querySelector('#node-list').append('previous');
-    const dimmed = { dataset: { domain: 'other' }, classList: { toggle(_, active) { dimmed.active = active; } },
-        active: true };
-
-    harness.context.document.querySelectorAll = selector => selector === '#profile-view [data-domain]' ? [dimmed] : [];
-    harness.evaluate(`globalThis.released = false; app.simulator = {free() { released = true; }};
-        createSimulator = async () => ({ engineLabel: 'new', reset: () => [] });
-        app.renderer = { name: 'test', resize() {} }; app.domain = 'first'; app.state = { semantic_hash: 'current' };
-        renderMetrics = () => {}; updateLayer = () => {}; resetView = () => {};`);
+    harness.evaluate("app.domain = 'first'; app.state = { semantic_hash: 'current' }");
     await harness.evaluate('loadHistory()');
     const select = harness.elements.get('#history-select');
     select.value = hash;
 
-    return { harness, select, dimmed, change: harness.handlers.get('#history-select:change') };
+    return { harness, select, change: harness.handlers.get('#history-select:change') };
 }
 
 test('a mixed history index admits legacy state only under its declared schema', async () => {
@@ -1023,18 +546,18 @@ test('a mixed history index admits legacy state only under its declared schema',
     await change();
 
     assert.equal(harness.evaluate('app.state.schema_version'), 3);
-    assert.equal(harness.evaluate('released'), true);
+    assert.equal(harness.evaluate('app.scene.model.byId.size'), 0);
 });
 
 for (const [schema, recorded] of [[4, 3], [3, 4], [5, 4]]) {
     test(`history keeps the active inspector when schema ${schema} disagrees with ${recorded}`, async () => {
         const { harness, change, select } = await historyHarness({ schema_version: schema }, 4, recorded);
-        harness.evaluate("app.selected = { id: 'keep' }; app.detailsOpen = true");
+        harness.evaluate("app.detailsOpen = true");
 
         await change();
 
-        assert.equal(harness.evaluate('released'), false);
-        assert.equal(harness.evaluate('app.selected.id'), 'keep');
+        assert.equal(harness.evaluate('app.scene.model'), null);
+        assert.equal(harness.evaluate('app.state.semantic_hash'), 'current');
         assert.equal(harness.evaluate('app.detailsOpen'), true);
         assert.equal(select.value, '');
     });
@@ -1058,8 +581,9 @@ for (const [field, overrides] of [
     ['main stack', { presentation: { main_stack: {} } }],
     ['membership', { learning: [null] }],
     ['interest', { interests: {} }],
+    ['icon', { icons: { broken: { radius: 10 } } }],
 ]) {
-    test(`malformed archived ${field} preserves the previous graph and engine`, async () => {
+    test(`malformed archived ${field} preserves the previous field`, async () => {
         // Arrange
         const { harness, change, select } = await historyHarness(overrides);
 
@@ -1067,7 +591,7 @@ for (const [field, overrides] of [
         await change();
 
         // Assert
-        assert.equal(harness.evaluate('released'), false);
+        assert.equal(harness.evaluate('app.scene.model'), null);
         assert.equal(harness.evaluate('app.state.semantic_hash'), 'current');
         assert.equal(harness.elements.get('#state-label').textContent, 'SNAPSHOT UNAVAILABLE');
         assert.deepEqual(harness.elements.get('#node-list').children, ['previous']);
@@ -1075,115 +599,97 @@ for (const [field, overrides] of [
     });
 }
 
-test('returning to Current clears dimming from a previous namespace', async () => {
+test('returning to Current shows every owner again', async () => {
     // Arrange
-    const { harness, change, select, dimmed } = await historyHarness();
+    const { harness, change, select } = await historyHarness();
     await change();
+    assert.equal(harness.elements.get('#archive').hidden, false);
+    harness.evaluate("filterOwner('other')");
     select.value = '';
-    dimmed.active = true;
 
     // Act
     await change();
 
     // Assert
-    assert.equal(harness.elements.get('#domain-label').textContent, 'All namespaces');
+    assert.equal(harness.evaluate('app.domain'), null);
+    assert.equal(harness.evaluate('app.scene.view.domain'), null);
     assert.equal(harness.elements.get('#node-list').children.length, 1);
-    assert.equal(dimmed.active, false);
+    assert.equal(harness.elements.get('#archive').hidden, true);
 });
 
-for (const reducedMotion of [true, false]) {
-    test(`changing namespace repaints once while paused, reduced motion ${reducedMotion}`, async () => {
-        // Arrange
-        const harness = await browserHarness({ reducedMotion });
-        let draws = 0;
-        harness.context.requestAnimationFrame = () => {};
-        harness.context.renderer = { render() { draws++; } };
-        harness.evaluate(`app.renderer = renderer; app.layer = 'systems'; app.running = false; app.dirty = false;
-            app.domainCycle.push('first'); app.state = {profile: {variant: 'personal'}}; app.palette = {};
-            buildVisualFrame = () => ({}); drawOverlay = () => {};`);
-
-        // Act
-        harness.handlers.get('#domain-button:click')();
-        harness.evaluate('frame(16); frame(32); frame(48)');
-
-        // Assert
-        assert.equal(draws, 1);
-        assert.equal(harness.evaluate('app.running'), false);
-    });
-}
-
-test('a domain named all can be selected and does not trap the filter', async () => {
-    // Arrange
+/** Two owners with one project each. The first uses a name that the page must not treat as a command. */
+async function ownerHarness() {
     const harness = await browserHarness();
-    const labels = [];
-    harness.context.document.querySelector('.identity').querySelector = () => ({});
-    harness.elements.get('#domain-button').setAttribute = (key, value) => {
-        if (key === 'aria-label') labels.push(value);
+    harness.context.owners = {
+        schema_version: 3, profile: { variant: 'personal', username: 'owner' }, stats: {}, mode: 'preview',
+        semantic_hash: '0123456789abcdef', edges: [], nodes: ['all', 'other'].flatMap(domain => [
+            { id: `domain:${domain}`, kind: 'domain', label: domain, domain, x: 1, y: 1 },
+            { id: `project:${domain}`, kind: 'project', label: `Project ${domain}`, domain, x: 2, y: 2 },
+        ]),
     };
-    harness.evaluate(`app.state = {profile: {variant:'personal', username:'owner'}, edges: [], nodes: [
-        {kind:'domain', label:'First', domain:'all'}, {kind:'domain', label:'Second', domain:'other'}
-    ]}; configureIdentity(app.state);`);
+    harness.evaluate('showState(owners)');
+    const buttons = harness.elements.get('#owners').children;
+    for (const button of buttons) button.click = () => harness.evaluate('filterOwner')(
+        harness.evaluate('app.domain') === button.dataset.owner ? null : button.dataset.owner);
 
-    // Act
-    for (let index = 0; index < 3; index++) harness.handlers.get('#domain-button:click')();
-
-    // Assert
-    assert.deepEqual(labels, ['All namespaces', 'First', 'Second', 'All namespaces']
-        .map(label => `Change namespace filter, current selection ${label}`));
-});
-
-for (const ok of [true, false]) {
-    test(`stale light response cannot replace a newer dark SVG, success ${ok}`, async () => {
-        // Arrange
-        const harness = await browserHarness();
-        const light = Promise.withResolvers();
-        harness.context.fetch = path => path.includes('light') ? light.promise : { ok: true, text: () => 'dark' };
-        harness.evaluate(`app.renderer = {}; mediaLight.matches = true; updateMotionButton = () => {};
-            parseProfileSvg = name => ({ name, setAttribute() {}, querySelectorAll: () => [] });
-            updateLayer = () => {};`);
-        const first = harness.evaluate('loadProfile()');
-        await harness.evaluate('mediaLight.matches = false; loadProfile()');
-
-        // Act
-        light.resolve({ ok, text: () => 'light' });
-        await first;
-
-        // Assert
-        assert.equal(harness.elements.get('#profile-view').children[0].name, 'dark');
-        assert.equal(harness.elements.get('#profile-view').textContent, '');
-    });
+    return { harness, buttons };
 }
 
-test('resizing the overview leaves hidden canvas backing stores untouched', async () => {
+test('a domain named all can be selected, and a second click shows everything again', async () => {
+    // Arrange
+    const { harness, buttons } = await ownerHarness();
+    const listed = () => harness.elements.get('#node-list').children.length;
+    const seen = [listed()];
+
+    // Act
+    for (let click = 0; click < 2; click++) {
+        buttons[0].click();
+        seen.push(listed(), harness.evaluate('app.scene.view.domain'), buttons[0]['aria-pressed'], buttons[0].title);
+    }
+
+    // Assert
+    assert.deepEqual(seen, [2, 1, 'all', 'true', 'Show all owners', 2, null, 'false', 'Show only all']);
+});
+
+test('shortcuts change the formation only when no control has the focus', async () => {
     // Arrange
     const harness = await browserHarness();
-    harness.evaluate(`app.renderer = { resize() { throw Error('hidden resize'); } };
-        stage.getBoundingClientRect = () => ({ width: 900, height: 700 });`);
+    const clicks = [];
+    for (const form of ['field', 'systems', 'capabilities']) {
+        harness.context.document.querySelector(`button[data-form="${form}"]`).click = () => clicks.push(form);
+    }
+
+    const press = (key, target = harness.elements.get('body'), modifiers = {}) =>
+        harness.handlers.get('window:keydown')({ key, target, preventDefault() {}, ...modifiers });
 
     // Act
-    harness.evaluate('resize()');
+    for (const key of ['1', '2', '3']) press(key);
+    press('2', { closest: () => null });
+    press('2', undefined, { metaKey: true });
+    press('+');
+    press('f');
 
     // Assert
-    assert.equal(harness.elements.get('#gl-canvas').width, undefined);
-    assert.equal(harness.elements.get('#label-canvas').height, undefined);
+    assert.deepEqual(clicks, ['field', 'systems', 'capabilities']);
+    assert.equal(harness.evaluate('app.scene.zoom'), 1.25);
+    assert.equal(harness.evaluate('app.scene.immersive'), true);
+    press('Escape');
+    assert.equal(harness.evaluate('app.scene.immersive'), false);
 });
 
-for (const [offset, expected] of [[0, 'near'], [13, 'near'], [14, undefined]]) {
-    test(`panned and zoomed hit targets retain their minimum screen radius at offset ${offset}`, async () => {
-        // Arrange
-        const harness = await browserHarness();
-        harness.evaluate(`app.layer = 'systems'; app.size = { width: 900, height: 840, fit: .5 };
-            app.camera = { x: 30, y: 40, zoom: 2 };
-            app.nodes = [{ kind: 'component', id: 'far' }, { kind: 'component', id: 'near' }];
-            app.positions = [894, 840, 900, 840];`);
+test('headline numbers leave out what the state does not know', async () => {
+    const harness = await browserHarness();
+    const read = () => harness.elements.get('#figures').children.map(item =>
+        item.children.map(part => part.textContent));
+    harness.evaluate(`app.state = { nodes: [{ kind: 'project' }, { kind: 'domain' }],
+        stats: { package_count: 3, package_downloads: 12345, contribution_total: null } }; renderFigures();`);
 
-        // Act
-        const hit = harness.evaluate(`hitTest(${480 + offset}, 460)`);
+    assert.deepEqual(read(), [['Projects', '1'], ['Packages', '3'], ['Downloads', '12,345']]);
 
-        // Assert
-        assert.equal(hit?.id, expected);
-    });
-}
+    harness.evaluate("app.state.sections = [{ provider: 'npm', rows: [{ name: 'a', url: 'x' }], count: 1 }]; renderFigures()");
+
+    assert.equal(read().at(-1)[0], 'NuGet downloads');
+});
 
 for (const layout of [undefined, 'legacy', 'compact', 'detailed']) {
     test(`publication layout accepts ${layout ?? 'legacy missing'}`, async () => {
@@ -1213,115 +719,30 @@ for (const layout of [null, '', 'expanded', true, 1, {}]) {
     });
 }
 
-test('canvas node radius is consumed while legacy nodes retain their kind default', async () => {
-    const harness = await browserHarness();
-
-    const full = harness.evaluate("nodeSize({kind:'domain',radius:64})");
-    const legacy = harness.evaluate("nodeSize({kind:'project'})");
-
-    assert.equal(full, 64);
-    assert.equal(legacy, 25);
-});
-
-/** Put the package first to catch ambiguous hit tests at a shared family anchor. */
+/** One family with a package that shares its anchor. */
 async function familyHarness(layout) {
     const harness = await browserHarness({ reducedMotion: true });
     harness.context.layout = layout;
     harness.evaluate(`
         app.state = { presentation: { publication_layout: layout } };
-        app.layer = 'systems';
-        app.nodes = [
+        globalThis.nodes = [
             { id: 'package:Core', kind: 'package', label: 'Core' },
             { id: 'publication:core', kind: 'publication', label: 'Family', details: ['Core'] },
         ];
-        app.nodeById = new Map(app.nodes.map((node, index) => [node.id, { node, index }]));
-        app.positions = [300, 400, 300, 400];
-        app.size = { fit: 1, width: 1800, height: 1680 };
+        app.nodeById = new Map(nodes.map((node, index) => [node.id, { node, index }]));
     `);
 
     return harness;
-}
-
-test('compact Systems draws only the family at a shared package anchor', async () => {
-    const harness = await familyHarness('compact');
-
-    const ids = harness.evaluate('buildVisualFrame(0, {}).nodes.map(item => item.node.id)');
-
-    assert.deepEqual([...ids], ['publication:core']);
-});
-
-test('compact hit testing reaches the family regardless of package order', async () => {
-    const harness = await familyHarness('compact');
-
-    const hit = harness.evaluate('hitTest(...Object.values(logicalToScreen(300, 400)))');
-
-    assert.equal(hit.id, 'publication:core');
-});
-
-for (const layout of ['detailed', 'legacy', undefined]) {
-    test(`Systems retains individual packages for ${layout ?? 'unversioned'} profiles`, async () => {
-        const harness = await familyHarness(layout);
-
-        const ids = harness.evaluate('buildVisualFrame(0, {}).nodes.map(item => item.node.id)');
-
-        assert.deepEqual([...ids], ['package:Core', 'publication:core']);
-    });
 }
 
 test('a matching package name outside the family stays plain text', async () => {
     const harness = await familyHarness('compact');
     harness.evaluate("app.neighbors = new Map([['publication:core', new Set()]])");
 
-    const item = harness.evaluate("detailItem(app.nodes[1], 'Core')");
+    const item = harness.evaluate("detailItem(nodes[1], 'Core')");
 
     assert.equal(item.textContent, 'Core');
     assert.equal(item.children.length, 0);
-});
-
-test('a versioned NuGet anchor retains native navigation inside its publication group', async () => {
-    // Arrange
-    const href = 'https://www.nuget.org/packages/Example.Core/10.7.2/';
-    const source = `<svg><g data-node-id="family"><a href="${href}">10.7.2</a></g></svg>`;
-    const harness = await profileHarness(source);
-    const anchor = { localName: 'a', attributes: [{ localName: 'href', value: href }] };
-    const handlers = [];
-    const family = {
-        localName: 'g', attributes: [], dataset: { nodeId: 'family' },
-        querySelector: selector => selector === 'a' ? anchor : null,
-        setAttribute() {},
-        addEventListener: name => handlers.push(name),
-    };
-
-    harness.svg.setAttribute = () => {};
-    harness.svg.querySelectorAll = selector => selector === '*' ? [family, anchor] : [family];
-    harness.context.fetch = async () => ({ ok: true, text: async () => source });
-    harness.evaluate(`app.renderer = {};
-        app.nodeById.set('family', { node: { kind: 'publication' } });
-        updateMotionButton = () => {};
-        updateLayer = () => {};`);
-
-    // Act
-    await harness.evaluate('loadProfile()');
-
-    // Assert
-    const host = harness.elements.get('#profile-view');
-    assert.equal(host.textContent, '');
-    assert.equal(host.children[0], harness.svg);
-    assert.deepEqual(handlers, []);
-    assert.equal(anchor.attributes[0].value, href);
-});
-
-test('the SVG link guard rejects credentials on a versioned package URL', async () => {
-    // Arrange
-    const href = 'https://user@www.nuget.org/packages/Example.Core/10.7.2/';
-    const harness = await profileHarness(`<svg><a href="${href}">10.7.2</a></svg>`);
-    harness.svg.querySelectorAll = () => [{ localName: 'a', attributes: [{ localName: 'href', value: href }] }];
-
-    // Act
-    const parse = () => harness.evaluate('parseProfileSvg(source)');
-
-    // Assert
-    assert.throws(parse, /Invalid profile link/);
 });
 
 test('the package inspector preserves release lines as separate plain text details', async () => {
@@ -1329,10 +750,10 @@ test('the package inspector preserves release lines as separate plain text detai
     const harness = await familyHarness('compact');
     const details = ['11.0.2 / .NET 11', '10.7.2 / .NET 10'];
     harness.context.details = details;
-    harness.evaluate('app.nodes[0].details = details');
+    harness.evaluate('nodes[0].details = details');
 
     // Act
-    harness.evaluate('openDetails(app.nodes[0])');
+    harness.evaluate('openDetails(nodes[0])');
 
     // Assert
     const items = harness.elements.get('#detail-list').children;
@@ -1455,56 +876,6 @@ for (const [field, tamper] of [
 
         assert.throws(validate, /publication/);
         assert.equal(harness.evaluate('app.state'), null);
-    });
-}
-
-/** One detached row with independently mutable markup and link attributes. */
-function publicationCard() {
-    const [section] = publicationState().sections;
-    const [row] = section.rows;
-    const text = ['Toolkit', '@kit/core', 'latest / 2.0.0', 'live / verified'];
-    const lines = text.map(textContent => ({ textContent }));
-    const name = ['npm', ...text].join(' / ');
-    const anchor = {
-        href: row.url,
-        label: name,
-        getAttribute(field) { return field === 'href' ? this.href : this.label; },
-        querySelector: field => field === 'rect',
-        contains: element => lines.includes(element),
-    };
-    const card = {
-        dataset: { member: row.name, selector: row.selector, status: row.status },
-        getAttribute: () => name,
-        querySelectorAll: selector => selector === 'a' ? [anchor] : lines,
-    };
-
-    return { card, section, row, anchor, lines };
-}
-
-test('published SVG text, selector, accessible name and URL must share an anchor', async () => {
-    const harness = await browserHarness();
-    const { card, section, row } = publicationCard();
-
-    const check = () => harness.evaluate('bindPublicationCard')(card, section, row);
-
-    assert.doesNotThrow(check);
-});
-
-for (const [field, tamper] of [
-    ['swapped URL', ({ anchor, section }) => { anchor.href = section.rows[1].url; }],
-    ['wrong selector', ({ card }) => { card.dataset.selector = 'next'; }],
-    ['wrong accessible name', ({ anchor }) => { anchor.label = 'other'; }],
-    ['inconsistent visible version', ({ lines }) => { lines[2].textContent = 'latest / 3.0.0'; }],
-    ['detached text', ({ anchor }) => { anchor.contains = () => false; }],
-]) {
-    test(`SVG publication admission rejects ${field}`, async () => {
-        const harness = await browserHarness();
-        const fixture = publicationCard();
-        tamper(fixture);
-
-        const check = () => harness.evaluate('bindPublicationCard')(fixture.card, fixture.section, fixture.row);
-
-        assert.throws(check, /publication card/);
     });
 }
 

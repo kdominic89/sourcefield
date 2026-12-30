@@ -278,8 +278,8 @@ must still fit the interactive graph. Hidden publication families occupy no visi
   label, falling back to the first published member. By default, it shows a version only when every published
   member reports the same value. Different known versions yield `Mixed versions`. Missing observations
   leave the counts alone. A family with plans only gets a planned count and no registry link.
-  In Systems, select the family to open a list of its published packages. Each package opens
-  its own details. The accessible list also keeps individual package entries.
+  On the interactive page, Systems shows each published package beside its project. The accessible
+  list also contains the family with links to its packages.
   Provider badges wrap before the edge of the column. The next row clears the tallest card.
   The layout reserves 15% above the estimated text width for font differences. Badge spacing
   uses that reserve, so short provider names keep their natural width. When a badge or summary

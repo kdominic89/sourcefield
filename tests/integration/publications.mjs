@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
+import { openArtwork, readState, watchContext } from './artwork.mjs';
 import { checkDistributionSections } from './sections.mjs';
 
 /** Exercise canonical publication layouts and their native keyboard links without navigating away. */
 export async function runPublicationChecks({ browser, base }) {
-    const page = await browser.newPage({
-        viewport: { width: 1500, height: 1100 }, reducedMotion: 'reduce', colorScheme: 'dark',
-    });
+    const context = await browser.newContext({ viewport: { width: 1500, height: 1100 }, reducedMotion: 'reduce' });
 
     try {
-        await page.goto(base);
-        await page.waitForSelector('#profile-view svg');
-        const state = await (await page.request.get(new URL('profile-state.json', base).href)).json();
-        const panel = page.locator('#profile-view [data-module="publications"]');
-        const distributions = await checkDistributionSections(browser, page, base, state.sections);
+        const errors = await watchContext(context);
+        const state = await readState(context, base);
+        const page = await openArtwork(context, base, 'dark');
+        const panel = page.locator('#artwork [data-module="publications"]');
+        await checkPackageLinks(page, state);
+        await checkFamilySelection(context, base, state);
+        const distributions = await checkDistributionSections(browser, context, base, state.sections);
+        assert.deepEqual(errors, []);
 
         if (await panel.count() === 0) return { present: Boolean(state.sections?.length), distributions };
 
@@ -60,22 +62,27 @@ export async function runPublicationChecks({ browser, base }) {
             assert.equal(await link.evaluate(element => document.activeElement === element), true);
         }
 
-        // Measure the loaded SVG before Systems replaces it with the interactive canvas.
         const text = await panel.evaluate(measurePublicationText);
         const bounds = await panel.evaluate(measureReleaseBounds);
         const releaseLines = ['compact', 'detailed'].includes(layout) ? await checkReleaseLines(panel, state) : {};
 
-        if (layout === 'compact') await checkFamilySelection(page, state);
-
-        if (layout === 'detailed' && packages.length && await page.locator('#domain-button').isVisible()) {
-            await checkPackageOpacity(page, panel);
-        }
-
         return { present: true, layout: layout ?? 'legacy', families, packages: packages.length,
             planned: planned.length, keyboardLinks: count, releaseLines, distributions, ...text, ...bounds };
     } finally {
-        await page.close();
+        await context.close();
     }
+}
+
+/** Every published member and nothing else is a link of the artwork. */
+async function checkPackageLinks(page, state) {
+    const expected = expectedPackageLinks(state);
+    const members = (state.sections ?? []).flatMap(section => section.rows.map(row => row.url)).filter(Boolean);
+    const origins = [...new Set(expected.map(url => new URL(url).origin))];
+    const links = await page.locator('#artwork a[href]').evaluateAll((links, origins) => links.filter(link =>
+        link.closest('[data-module="distribution"]') || origins.includes(new URL(link.getAttribute('href')).origin))
+        .map(link => link.getAttribute('href')), origins);
+
+    assert.deepEqual([...links].sort(), [...expected, ...members].sort());
 }
 
 /** Check actual font metrics in SVG coordinates and neighboring targets in viewport coordinates. */
@@ -133,55 +140,34 @@ export async function measurePublicationText(panel) {
     return { summaries: summaries.length, badgePairs };
 }
 
-/** Select a shared anchor, then open a non-primary package without following an external link. */
-async function checkFamilySelection(page, state) {
+/** Open a package family in Systems, then a member that is not its first package. */
+async function checkFamilySelection(context, base, state) {
     const family = state.nodes.find(node =>
-        node.kind === 'publication' && node.show_in_readme && node.details.length > 1);
+        node.kind === 'publication' && node.show_in_readme && node.details?.length > 1);
 
     if (!family) return;
 
-    await page.click('[data-layer="systems"]');
-    const stage = await page.locator('.stage').boundingBox();
-    const { width, height } = state.canvas;
-    const fit = Math.min(stage.width / width, stage.height / height) * 1.08;
-
-    await page.mouse.click(stage.x + stage.width / 2 + (family.x - width / 2) * fit,
-        stage.y + stage.height / 2 + (family.y - height / 2) * fit);
-
-    assert.equal(await page.locator('#detail-title').textContent(), family.label);
-    const buttons = page.locator('#detail-list button');
-
-    assert.deepEqual(await buttons.allTextContents(), family.details);
-    await buttons.nth(1).press('Enter');
-
+    const page = await context.newPage();
     const member = state.nodes.find(node => node.kind === 'package' && node.label === family.details[1]);
+    await page.goto(base);
+    await page.waitForSelector('.dock:not([inert])');
+    await page.click('button[data-form="systems"]');
+    await page.locator(`#nodes [data-id="${member.id}"] .orb`).click();
 
     assert.equal(await page.locator('#detail-title').textContent(), member.label);
     assert.equal(await page.locator('#detail-link').getAttribute('href'), member.url);
-}
+    await page.keyboard.press('Escape');
 
-/** Nested SVG groups multiply opacity, so inspect the complete path from a row to the root. */
-async function checkPackageOpacity(page, panel) {
-    const row = panel.locator('[data-node-kind="package"]').first();
-    const button = page.locator('#domain-button');
-
-    await button.click();
-
-    if (!await row.evaluate(element => Boolean(element.closest('.is-filtered')))) {
-        await button.click();
+    if (state.presentation?.publication_layout === 'compact') {
+        await page.locator(`#node-list button[data-node-id="${family.id}"]`).press('Enter');
+        assert.equal(await page.locator('#detail-title').textContent(), family.label);
+        const buttons = page.locator('#detail-list button');
+        assert.deepEqual(await buttons.allTextContents(), family.details);
+        await buttons.nth(1).press('Enter');
+        assert.equal(await page.locator('#detail-title').textContent(), member.label);
     }
 
-    const opacity = await row.evaluate(element => {
-        let opacity = 1;
-
-        for (let group = element; group; group = group.parentElement) {
-            opacity *= Number(getComputedStyle(group).opacity);
-        }
-
-        return opacity;
-    });
-
-    assert.equal(opacity, .12);
+    await page.close();
 }
 
 /** Derive the link contract from published membership, excluding planned-only badge targets. */

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { openArtwork } from './artwork.mjs';
 
 /** An independent expected caption also catches mismatches between inspector, SVG and public destination. */
 function caption(provider, row) {
@@ -112,6 +113,14 @@ async function archiveFixtures() {
     return [legacy, modern, broken];
 }
 
+/** Behave like a browser without WebGL2, which draws the field with the 2D canvas instead. */
+export function withoutWebGL() {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...options) {
+        return type === 'webgl2' ? null : getContext.call(this, type, ...options);
+    };
+}
+
 /** Assert that mixed history works in both directions and rejects a plausible same-host link swap. */
 export async function checkMixedHistory(page, base, fallback) {
     const [legacy, modern, broken] = await archiveFixtures();
@@ -124,7 +133,7 @@ export async function checkMixedHistory(page, base, fallback) {
     const entries = archives.map(({ state, schema = state.schema_version, hash = state.semantic_hash }) =>
         ({ state_schema: schema, hash, file: hash + '.json' }));
 
-    if (fallback) await page.route('**/pkg/sourcefield_wasm.js', route => route.abort());
+    if (fallback) await page.addInitScript(withoutWebGL);
 
     await page.route('**/history/index.json', route => route.fulfill({ json: { schema_version: 4, states: entries } }));
 
@@ -138,7 +147,7 @@ export async function checkMixedHistory(page, base, fallback) {
         entries.length + 1);
     await select.selectOption(modern.semantic_hash);
     await page.waitForSelector('#publication-sections button');
-    assert.ok((await page.locator('#engine-label').textContent()).includes(fallback ? 'JAVASCRIPT' : 'RUST/WASM'));
+    assert.equal(await page.locator('#engine-label').textContent(), fallback ? 'Canvas 2D' : 'WebGL2');
     await checkMembers(page, modern.sections);
     assert.match(await page.locator('#metrics').textContent(), /PACKAGES 12/);
     assert.equal(await page.locator('#publication-sections b').count(), 0);
@@ -171,9 +180,9 @@ export async function checkMixedHistory(page, base, fallback) {
     assert.equal(await page.locator('#detail-link').getAttribute('href'), null);
 }
 
-/** Run the same archive with and without WASM and compare the actual static file without JavaScript. */
-export async function checkDistributionSections(browser, page, base, sections = []) {
-    for (const fallback of [false, true]) {
+/** Run the same archive with both renderers and compare the actual static file without JavaScript. */
+export async function checkDistributionSections(browser, context, base, sections = []) {
+    await Promise.all([false, true].map(async fallback => {
         const history = await browser.newPage({
             viewport: { width: 360, height: 700 }, reducedMotion: 'reduce', hasTouch: true,
             colorScheme: fallback ? 'light' : 'dark',
@@ -184,16 +193,16 @@ export async function checkDistributionSections(browser, page, base, sections = 
         } finally {
             await history.close();
         }
-    }
+    }));
 
     if (!sections.length) return { mixedHistoryProviders: 18 };
 
-    await checkCards(page, sections);
-    const current = await page.locator('#profile-view svg').elementHandle();
-    await page.emulateMedia({ colorScheme: 'light' });
-    await page.waitForFunction(element => !element.isConnected, current);
-    await checkCards(page, sections);
-    await current.dispose();
+    for (const flavor of ['dark', 'light']) {
+        const page = await openArtwork(context, base, flavor);
+        await checkCards(page, sections);
+        await page.close();
+    }
+
     const staticPage = await browser.newPage({ javaScriptEnabled: false });
 
     try {

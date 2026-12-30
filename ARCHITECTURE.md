@@ -15,7 +15,7 @@ push or deploy. Consumer automation publishes an already validated candidate.
 ## Crate boundaries
 
 - `sourcefield-io`: bounded byte/JSON I/O and digest primitives shared by native consumers;
-  each caller retains its own path, size and provenance policy. It is outside the WASM graph.
+  each caller retains its own path, size and provenance policy. It is outside the browser runtime.
 - `sourcefield-core`: typed schema, strict validation, privacy filtering, graph and stable placement.
   Its `registry` module owns managed README project/package projections. Its icon module owns
   the bounded primitive catalog shared by configuration, organization imports and state admission.
@@ -34,18 +34,20 @@ push or deploy. Consumer automation publishes an already validated candidate.
   package majors. The capture stores neither upstream files nor a full version history.
 - `sourcefield-render`: static/animated SVG projections.
 - `sourcefield-cli`: orchestration, import/replay policy and explicit filesystem destinations.
-- `sourcefield-wasm`: browser simulation over numeric position/link buffers supplied by JavaScript.
-  It does not depend on `sourcefield-core`; the browser validates state before adapting it to
-  the numeric WASM interface. Native schema types are not compiled into the simulation.
 - `sourcefield-workspace`: generated ownership, candidate promotion and interruption recovery.
 - `sourcefield-workspace::migration`: isolated one-time conversion of legacy consumer data.
-- `sourcefield-wasm-build`: native build adapter in `tools/sourcefield-wasm`, sharing the root
-  workspace lock. It uses the exact matching `wasm-bindgen-cli-support` library to emit web bindings;
-  it is build tooling, outside the consumer runtime and the browser simulation dependency graph.
 
-Browser source is authored in `runtime/`. Generated `runtime/pkg/` is a build artifact. Technical
-manuals live in `docs/`; they are not a deployable profile site. Runtime files reach consumers through
-the selected release or a deliberate local source build, never through sibling-path assumptions.
+Browser source is authored in `runtime/` as plain modules:
+
+- `app.js` loads, validates and presents the current state and the history.
+- `model.js` derives owners, packages and technology relationships without access to the page.
+- `scene-layout.js` places these entries for each formation and fits the camera, also without the page.
+- `scene.js` moves the entries, handles input and keeps the accessible buttons above the canvas.
+- `scene-renderer.js` draws with WebGL2, or with the 2D canvas where WebGL2 is unavailable.
+- `icons.js` draws typed icon definitions; `builtin-icons.js` is generated from Core's artwork.
+
+Technical manuals live in `docs/`; they are not a deployable profile site. Runtime files reach
+consumers through the selected release or a deliberate local source build, never through sibling-path assumptions.
 
 ## Python tooling boundaries
 
@@ -53,8 +55,6 @@ The existing files in `scripts/` remain executable entrypoints for local and wor
 Reusable tooling lives in the standard-library-only `scripts/sourcefield_tools` package:
 
 - `artifacts` owns bounded file hashing and reproducible ZIP-entry metadata.
-- `binaryen` owns typed optimizer pins, bounded authenticated downloads/extraction, cache validation
-  and private execution snapshots. The build driver and explicit freshness command share this owner.
 - `release` owns the supported target inventory, typed release identities and shared asset/provenance checks.
 - `consumer` owns portable consumer-relative path admission.
 - `presentation` owns geometry, ornament and package checks used by tests and the browser fixture gate.
@@ -70,23 +70,12 @@ Python source. Moving a module does not change CLI paths, wire schemas or artifa
 
 ## Browser build and producer identity
 
-`scripts/build-wasm.sh` delegates to `scripts/build_wasm.py`. The driver builds the browser crate
-and native binding adapter in locked release mode with explicit, independent targets. Cargo artifact
-records supply paths even when a caller selects another target directory. The adapter emits the web
-module and declarations; Binaryen optimizes the WASM with the pinned feature/optimization policy.
+`scripts/runtime_manifest.py` records the digest of each authored browser file. Nothing is compiled.
 
-`tools/binaryen.json` binds each supported host archive and its required executable/library files.
-Provisioning checks the archive before parsing it and authenticates reusable cache content. Immediately
-before execution, the driver copies and authenticates the optimizer and required macOS library into
-a private build tree. A changed cache cannot supply unchecked execution bytes during compilation.
-Failed stages or changed producer inputs prevent a fresh success manifest.
-
-The native build script and Python runtime-manifest writer share the producer input inventory and
-path/byte hashing contract. It includes compiler/build policy, the root lock, adapter manifest and
-authored Rust modules, provisioning code and the optimizer pin. New helper Rust sources are discovered,
-including a future build.rs. The separate generator fingerprint also covers the full generator Rust
-source. Rebuild the matched native/browser pair after a producer change; documentation prose is
-outside these source inventories.
+The native build script and the manifest writer share the producer input inventory and the path/byte
+hashing contract. The CLI embeds the same browser files and accepts only a matching manifest.
+The separate generator fingerprint also covers the full generator Rust source. Rebuild the native
+CLI after changing a browser file; documentation prose is outside these source inventories.
 
 ## Identity and trust boundaries
 
@@ -137,8 +126,8 @@ its own unit. Missing observations cannot turn into zero downloads.
 
 ## Performance and memory
 
-Native code owns collection and deterministic projections; browser simulation retains its bounded
-working buffers. Streams and incremental hashing avoid reading entire release archives into memory.
+Native code owns collection and deterministic projections; the browser sizes its
+graphics buffers from the current model and stops drawing while nothing moves. Streams and incremental hashing avoid reading entire release archives into memory.
 ZIP extraction checks member count and total expanded size before writes. Collection/layout resource
 ceilings fail with diagnostics rather than allowing unbounded work or silently truncating content.
 

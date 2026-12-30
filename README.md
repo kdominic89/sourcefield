@@ -22,17 +22,11 @@ Run the following from the root of a Sourcefield checkout. Rustup selects the re
 Rust toolchain; Cargo uses `Cargo.lock`. The initial tool and dependency downloads require network
 access. Profile generation below is offline and needs no GitHub token.
 
-The browser build compiles its binding adapter from the same locked Cargo workspace and provisions
-only the pinned official Binaryen optimizer for the current host. Archive and executable/library
-checksums come from `tools/binaryen.json`. Before execution, the optimizer and its required library
-are copied into a private build directory while their contents are authenticated. No global WASM
-packager installation is required. After the first successful build and Cargo dependency fetch,
-`bash scripts/build-wasm.sh --offline` reuses these inputs without downloading them.
-
-Build the browser runtime and generate a complete synthetic profile in a new temporary directory:
+The browser runtime consists of plain modules without a build step. Write its manifest and generate
+a complete synthetic profile in a new temporary directory:
 
 ```sh
-bash scripts/build-wasm.sh
+python3 scripts/runtime_manifest.py
 sourcefield_root="$PWD"
 preview_root="$(mktemp -d)"
 mkdir -p "$preview_root/config"
@@ -48,7 +42,7 @@ cargo run --locked -p sourcefield-cli -- generate \
   --offline
 
 cargo run --locked -p sourcefield-cli -- validate --root "$preview_root"
-python3 scripts/validate_artifact.py --root "$preview_root" --require-wasm
+python3 scripts/validate_artifact.py --root "$preview_root" --require-runtime
 printf 'Preview directory: %s\n' "$preview_root"
 ```
 
@@ -105,7 +99,7 @@ summaries enter through explicitly approved consumer content, not repository ins
 ## Distribution
 
 Release assets cover macOS ARM64/Intel, Linux ARM64/x64 (GNU) and Windows x64 (MSVC), plus one matching
-browser/WASM bundle. Consumers pin `sourcefield.lock.json` and the corresponding reusable-workflow
+browser bundle. Consumers pin `sourcefield.lock.json` and the corresponding reusable-workflow
 commit. The bootstrap verifies release integrity and build provenance before extraction or execution.
 See [distribution](docs/distribution.md) for installation and the reviewed pin-update procedure.
 

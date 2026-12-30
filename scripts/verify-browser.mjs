@@ -13,11 +13,10 @@ const types = {
     '.js': 'text/javascript; charset=utf-8',
     '.json': 'application/json',
     '.svg': 'image/svg+xml',
-    '.wasm': 'application/wasm',
     '.webmanifest': 'application/manifest+json',
 };
 
-/** Serve only real files beneath docs on an ephemeral loopback port, including WASM MIME types. */
+/** Serve only real files beneath docs on an ephemeral loopback port. */
 export async function serveDocs(directory) {
     const base = await realpath(directory);
     const server = createServer(async (request, response) => {
@@ -100,14 +99,12 @@ function localFrames(error) {
     return locations;
 }
 
-/** Load the existing library and require genuine WASM before beginning the end-to-end checks. */
+/** Load the existing library and require a complete site before beginning the end-to-end checks. */
 async function run(settings) {
-    for (const name of ['sourcefield_wasm.js', 'sourcefield_wasm_bg.wasm']) {
-        try {
-            await access(join(resolve(settings.site), 'pkg', name));
-        } catch {
-            throw new Error('Built WASM is required. Run ./scripts/build-wasm.sh before browser verification.');
-        }
+    try {
+        await access(join(resolve(settings.site), 'runtime-manifest.json'));
+    } catch {
+        throw new Error('A generated site with its runtime manifest is required. Pass its docs directory as --site.');
     }
 
     const moduleName = settings['playwright-module'];
@@ -140,7 +137,7 @@ async function run(settings) {
         const { runInteractionChecks } = await import('../tests/integration/interactions.mjs');
         const { runFieldChecks } = await import('../tests/integration/field.mjs');
         const { runIconChecks } = await import('../tests/integration/icons.mjs');
-        const { runSimulationChecks } = await import('../tests/integration/simulation.mjs');
+        const { runSceneChecks } = await import('../tests/integration/scene.mjs');
         const { runPublicationChecks } = await import('../tests/integration/publications.mjs');
         const context = { browser, base: server.url, output };
 
@@ -148,8 +145,8 @@ async function run(settings) {
         report.checks.icons = await runIconChecks({ ...context, requireIcons: settings['require-icons'] });
         group = 'publications';
         report.checks.publications = await runPublicationChecks(context);
-        group = 'simulation';
-        report.checks.simulation = await runSimulationChecks(context);
+        group = 'scene';
+        report.checks.scene = await runSceneChecks(context);
         group = 'interactions';
         report.checks.interactions = await runInteractionChecks({ ...context, results });
         group = 'field';

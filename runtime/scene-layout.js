@@ -1,0 +1,595 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+ * If a copy of the MPL was not distributed with this file, You can obtain one at
+ * https://mozilla.org/MPL/2.0/.
+ */
+
+/** Place one model in three formations. Pure geometry, so it runs without a browser. */
+
+import { LAYERS, SIDES, ringOrder } from './model.js';
+
+const TURN = Math.PI * 2;
+const FOCAL = 1 / Math.tan(15 * Math.PI / 180);
+const UNIT = 1 / 70;
+/** Families above this size use two sides or two rings. */
+const LARGE = 12;
+
+export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+
+/** Return the right, up and backward directions of a camera. */
+export function basis({ yaw, pitch }) {
+    const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+
+    return { right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp], back: [sy * cp, sp, cy * cp] };
+}
+
+const dot = (left, right) => left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+
+/** Project a point to pixels. The result is x, y, pixels per unit and depth. */
+export function project(point, camera, axes, { width, height }) {
+    const offset = point.map((value, axis) => value - camera.target[axis]);
+    const depth = camera.distance - dot(offset, axes.back);
+    const scale = FOCAL * height / 2 / Math.max(depth, .1);
+
+    return [width / 2 + dot(offset, axes.right) * scale, height / 2 - dot(offset, axes.up) * scale, scale, depth];
+}
+
+/** Move a camera until all boxes fill the free part of the stage. */
+function fit(boxes, yaw, pitch, free, size) {
+    const camera = { target: [0, 0, 0], yaw, pitch, distance: 30 };
+    if (!boxes.length) return camera;
+
+    const axes = basis(camera);
+    const width = Math.max(1, size.width - free.left - free.right);
+    const height = Math.max(1, size.height - free.top - free.bottom);
+
+    for (let pass = 0; pass < 26; pass += 1) {
+        let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity];
+
+        for (const box of boxes) {
+            const [x, y] = project(box.point, camera, axes, size);
+            left = Math.min(left, x - box.left);
+            right = Math.max(right, x + box.right);
+            top = Math.min(top, y - box.top);
+            bottom = Math.max(bottom, y + box.bottom);
+        }
+
+        const scale = FOCAL * size.height / 2 / camera.distance;
+        const excess = Math.max((right - left) / width, (bottom - top) / height);
+        const x = ((left + right) / 2 - (free.left + width / 2)) / scale;
+        const y = ((top + bottom) / 2 - (free.top + height / 2)) / scale;
+
+        camera.target = camera.target.map((value, axis) => value + axes.right[axis] * x - axes.up[axis] * y);
+        camera.distance = clamp(camera.distance * (1 + (excess - 1) * .7), 3, 400);
+    }
+
+    return camera;
+}
+
+/** Split a large family by its two groups, or into equal halves. */
+function halves(members) {
+    const groups = [...new Set(members.map(member => member.group ?? ''))];
+    const middle = Math.ceil(members.length / 2);
+
+    return groups.length === 2 ? groups.map(group => members.filter(member => (member.group ?? '') === group)) :
+        [members.slice(0, middle), members.slice(middle)];
+}
+
+/** Collect placements of one layout pass. */
+class Plan {
+    constructor(model, view) {
+        this.model = model;
+        this.view = view;
+        this.size = { width: view.width, height: view.height };
+        this.items = new Map();
+        this.boxes = [];
+        this.hubs = [];
+        this.owners = model.owners.filter(owner => this.shows(owner.domain));
+        this.narrow = view.width < 720 || (view.width <= 860 && view.height > view.width);
+        this.rows = this.narrow || view.width <
+            [1000, 1240, 1440][Math.min(2, this.owners.filter(owner => owner.satellites.length > LARGE).length)];
+    }
+
+    shows(domain) {
+        return this.view.domain === null || domain === this.view.domain;
+    }
+
+    /** Place an entry and reserve room for its label. */
+    place(id, point, size, mode = 'below', reserve = undefined) {
+        const label = this.view.labels.get(id) ?? 40;
+        const side = reserve ?? (mode === 'below' ? Math.max(size / 2, label) : size / 2);
+
+        this.items.set(id, { point, size, mode, dim: 1 });
+        this.boxes.push({
+            id, point, top: size / 2 + 4,
+            left: mode === 'left' ? size / 2 + 2 * label : side,
+            right: mode === 'right' ? size / 2 + 2 * label + 8 : side,
+            bottom: mode === 'below' ? size / 2 + (this.narrow ? 24 : 46) : size / 2,
+        });
+    }
+
+    fit(free, yaw = 0, pitch = 0, boxes = this.boxes) {
+        this.camera = fit(boxes, yaw, pitch, free, this.size);
+    }
+}
+
+/** Shrink artwork with the free area, so rings never collide in small windows. */
+function iconScale(plan) {
+    const { width, height, insets } = plan.view;
+    const free = height - insets.top - insets.bottom;
+
+    return plan.narrow ? clamp(Math.min(width / 390, free / 440), .7, 1.4) :
+        clamp(Math.min(width / 1400, free / 570), .56, 1.2);
+}
+
+/** Hubs with their projects on a ring. More than two hubs continue in further rows. */
+function placeField(plan) {
+    const { model, view, narrow } = plan;
+    const domains = model.domains.filter(domain => plan.shows(domain.domain));
+    const free = Math.max(1, view.height - view.insets.top - view.insets.bottom);
+    const columns = narrow ? 1 : domains.length <= 2 ? domains.length :
+        clamp(Math.round(Math.sqrt(domains.length * view.width / free)), 2, domains.length);
+    const lines = Math.ceil(domains.length / Math.max(1, columns));
+    const radius = narrow ? 3.1 : 4.25;
+    const gap = narrow ? 4.15 : 5.85;
+    const stretch = narrow ? clamp((view.width - 130) / free * 2.25, 1.35, 2.7) : 1.1;
+    const artwork = iconScale(plan) * Math.min(1, 2 / Math.max(narrow ? lines : columns, narrow ? 1 : 2 * lines - 1));
+    const rings = [];
+
+    domains.forEach((domain, index) => {
+        const inLine = Math.min(columns, domains.length - Math.floor(index / columns) * columns);
+        const center = [(index % columns - (inLine - 1) / 2) * 2 * gap, 0,
+            (Math.floor(index / columns) - (lines - 1) / 2) * 2 * gap];
+        const owners = ringOrder(model.owners, domain);
+        const count = owners.length;
+        const organization = domain.scope === 'organization';
+        const facing = Math.PI / count + Math.round((count / 2 - 1) / 2) * TURN / count;
+        // The first ring leaves a gap towards the next hub, so the line between owners has a free way.
+        const start = organization ? Math.PI / 2 + (count % 2 || !narrow ? 0 : Math.PI / count) :
+            !narrow && domains.length > 1 ? facing : Math.PI / 2;
+
+        plan.hubs.push({ id: domain.id, domain: domain.domain, center, radius });
+        plan.place(domain.id, center, artwork * (narrow ? 66 : 124));
+        rings.push({ owners, count });
+
+        owners.forEach((owner, position) => {
+            const base = start + position / count * TURN;
+            const angle = !narrow && index && Math.abs(base - Math.PI) < .2 ? base + .08 : base;
+            const depth = Math.sin(angle);
+            const spread = narrow ? Math.sign(depth) * Math.abs(depth) ** .7 : depth;
+
+            plan.place(owner.id, [
+                center[0] + Math.cos(angle) * radius * stretch, Math.sin(angle * 2 + index) * .22,
+                center[2] - spread * radius,
+            ], artwork * (narrow ? 42 : 80));
+        });
+    });
+
+    plan.fit(view.insets, 0, narrow ? 1.02 : .98);
+
+    // A crowded ring keeps its artwork apart instead of stacking it.
+    const pixels = FOCAL * view.height / 2 / plan.camera.distance;
+
+    for (const { owners, count } of rings) {
+        const room = Math.max(12, TURN * radius * pixels / Math.max(1, count) * .72);
+
+        for (const owner of owners) {
+            const item = plan.items.get(owner.id);
+            item.size = Math.min(item.size, room);
+            if (room < 34) item.mode = 'dot';
+        }
+    }
+}
+
+/** One row per project for phones and small windows. Many packages wrap onto further lines. */
+function placeRows(plan, free) {
+    const { owners, view } = plan;
+    const available = view.height - free.top - free.bottom;
+    const lines = (owner, most) => clamp(Math.ceil(owner.satellites.length / 9), 1, most);
+    const share = (owner, most) => Math.max(1, lines(owner, most) * .55);
+    const heightFor = most => available / (owners.reduce((sum, owner) => sum + share(owner, most), 0) + 1);
+    // Further lines must not squeeze the rows of the other projects.
+    const most = [6, 5, 4, 3].find(count => heightFor(count) >= 26) ?? 2;
+    const height = clamp(heightFor(most), 6, 46);
+    let y = owners.reduce((sum, owner) => sum + share(owner, most), 1) / 2 * height;
+
+    plan.place('heading:owners', [-165 * UNIT, y * UNIT, 0], 34, 'right');
+    if (owners.some(owner => owner.satellites.length)) {
+        plan.place('heading:satellites', [8 * UNIT, y * UNIT, 0], 6, 'right', 120);
+    }
+
+    y -= height / 2;
+
+    for (const owner of owners) {
+        const members = owner.satellites;
+        const count = lines(owner, most);
+        const own = share(owner, most) * height;
+        const gap = own / count;
+        const perLine = Math.ceil(members.length / count);
+        const step = Math.min(19.5, 176 / Math.max(1, perLine));
+        const middle = y - own / 2;
+
+        plan.place(owner.id, [-165 * UNIT, middle * UNIT, 0], Math.min(34, height), 'right');
+        members.forEach((member, position) => plan.place(member.id, [
+            (8 + position % perLine * step) * UNIT,
+            (middle + ((count - 1) / 2 - Math.floor(position / perLine)) * gap) * UNIT, 0,
+        ], Math.min(19, gap * (count > 1 ? .9 : 1), step), 'dot'));
+        y -= own;
+    }
+
+    plan.fit(free);
+
+    // Wide windows enlarge the distances, so the packages grow with them.
+    const growth = clamp(FOCAL * view.height / 2 / plan.camera.distance * UNIT, 1, 1.8);
+    for (const item of plan.items.values()) if (item.mode === 'dot') item.size *= growth;
+}
+
+/** Limit names beside artwork to the room before the next entry. Returns whether any name is too long. */
+function limitNames(plan) {
+    const { items, camera, size, view } = plan;
+    const axes = basis(camera);
+    const placed = [...items].map(([id, item]) => {
+        const [x, y] = project(item.point, camera, axes, size);
+
+        return { item, x, y, half: item.size / 2, label: view.labels.get(id) ?? 40 };
+    });
+    let tight = false;
+
+    for (const { item, x, y, half, label } of placed) {
+        if (item.mode !== 'right') continue;
+
+        const start = x + half + 8;
+        let end = Infinity;
+
+        for (const other of placed) {
+            if (other.x <= x + half) continue;
+
+            const beside = Math.abs(other.y - y) < other.half + 9;
+            const name = other.item.mode === 'below' && Math.abs(other.y + other.half + 17 - y) < 20;
+            const reach = Math.max(beside ? other.half : 0, name ? other.label + 12 : 0,
+                beside && other.item.mode === 'left' ? other.half + 9 + 2 * other.label : 0);
+            if (reach) end = Math.min(end, other.x - reach - 8);
+        }
+
+        item.room = end - start < 2 * label ? Math.max(24, end - start) : null;
+        tight ||= item.room !== null;
+    }
+
+    return tight;
+}
+
+/** Give each column the width that its names need, keeping the width of the whole arrangement. */
+function spreadColumns(plan, stacks) {
+    const scale = FOCAL * plan.size.height / 2 / plan.camera.distance;
+    const label = id => plan.view.labels.get(id) ?? 40;
+    const edges = stacks.map(stack => {
+        const own = stack.blocks.flatMap(({ owner }) =>
+            [owner.id, `heading:${owner.id}`, ...owner.satellites.map(entry => entry.id)])
+            .filter(id => plan.items.has(id));
+        const middle = plan.items.get(stack.blocks[0].owner.id).point[0] * scale;
+        const left = Math.max(...stack.blocks.map(({ owner }) => {
+            const { size, mode } = plan.items.get(owner.id);
+            return mode === 'below' ? Math.max(size / 2, label(owner.id) + 12) : size / 2;
+        }));
+        const right = Math.max(...own.map(id => {
+            const { point, size, mode } = plan.items.get(id);
+            return point[0] * scale - middle + (mode === 'right' ? size / 2 + 8 + 2 * label(id) : label(id));
+        }));
+
+        return { own, middle, left, right };
+    });
+    const needs = edges.slice(1).map((edge, index) => edges[index].right + edge.left + 12);
+    const total = edges.at(-1).middle - edges[0].middle;
+    const spare = (total - needs.reduce((sum, need) => sum + need, 0)) / needs.length;
+    // Without enough room, packages first move closer to their project.
+    const closer = clamp(-spare, 0, 24);
+    let position = edges[0].middle;
+
+    edges.forEach(({ own, middle }, index) => {
+        if (index) position += needs[index - 1] + spare;
+        // Items and boxes share their points, so the camera sees the new positions as well.
+        for (const id of own) {
+            const { point } = plan.items.get(id);
+            const member = point[0] * scale - middle > 1;
+            point[0] += (position - middle - (member ? closer : 0)) / scale;
+        }
+    });
+}
+
+/** Balanced columns. The largest family stands between two sides of its own packages. */
+function placeColumns(plan, free) {
+    const { owners, view } = plan;
+    const available = Math.max(1, view.height - free.top - free.bottom);
+    const count = owner => owner.satellites.length;
+    const large = owners.filter(owner => count(owner) > LARGE).sort((left, right) => count(right) - count(left))[0];
+    const sides = large ? halves(large.satellites) : [];
+    const tallest = large ? Math.max(...sides.map(side => side.length)) + 2 : 0;
+    const others = owners.filter(owner => owner !== large);
+    const lanes = large ? 5 : 4;
+    // Labels keep their size while rows shrink, so low windows reserve more rows for them.
+    const demand = others.reduce((sum, owner) => sum + (count(owner) ? count(owner) + 1.5 : 2), 0) + 2 * tallest;
+    const rough = Math.max(1, demand / Math.min(lanes, others.length + 2 * sides.length || 1));
+    const pixels = clamp(available / rough * (large ? .84 : 1), 14, 37);
+    const blocks = others.map(owner => ({
+        owner, height: count(owner) ? Math.max(count(owner) + 1.5, clamp(124 / pixels, 4, 7)) :
+            clamp(42 / pixels, 2, 2.8),
+    }));
+    const plain = Math.min(lanes - sides.length, blocks.length);
+    const stacks = Array.from({ length: plain + sides.length }, (_, index) => ({
+        height: index < sides.length ? tallest : 0, wide: index < sides.length, blocks: [],
+    }));
+    const lowest = candidates => candidates.reduce((left, right) => right.height < left.height ? right : left);
+
+    for (const block of [...blocks].sort((left, right) => right.height - left.height)) {
+        const stack = lowest(stacks.filter(candidate => !candidate.wide || !count(block.owner)));
+        stack.blocks.push(block);
+        stack.height += block.height;
+    }
+
+    const row = 37;
+    const top = Math.max(...stacks.map(stack => stack.height));
+    const wideTop = Math.max(0, ...stacks.filter(stack => stack.wide).map(stack => stack.height));
+    const column = clamp((view.width - free.left - free.right) / available * top * row /
+        (stacks.length - (large ? .3 : 0)) * (large ? 1 : .94), large ? 270 : 300, 460);
+    const small = view.width < 1100;
+    const gap = large ? clamp(2300 / pixels, 92, 124) : 104;
+    const lane = index => (index - (stacks.length - 1) / 2 + (large ? (index ? -.15 : .15) : 0)) * column;
+    const member = Math.min(small ? 23 : 32, large ? Math.max(17, available / top * 1.2) : 32);
+
+    if (large) {
+        const x = (lane(0) + lane(1)) / 2;
+        const level = (top / 2 - (top - wideTop) / 2 - tallest / 2) * row;
+
+        plan.place(large.id, [x * UNIT, level * UNIT, 0], small ? 56 : 84);
+        plan.place(`heading:${large.id}`, [x * UNIT, (level + (tallest / 2 - .3) * row) * UNIT, 0], 2);
+        sides.forEach((side, index) => side.forEach((entry, position) => {
+            const offset = (side.length - 1) / 2 - position;
+            const curve = (1 - (offset / (side.length / 2)) ** 2) * 26;
+
+            plan.place(entry.id, [
+                (x + (index ? 1 : -1) * (Math.min(118, column * .4) + curve)) * UNIT,
+                (level + (offset - .6) * row) * UNIT, 0,
+            ], member, index ? 'right' : 'left');
+        }));
+    }
+
+    stacks.forEach((stack, index) => {
+        let y = stack.wide ? (top - wideTop) / 2 + tallest : (top - stack.height) / 2;
+        const x = lane(index) - 84;
+
+        stack.blocks.sort((left, right) => owners.indexOf(left.owner) - owners.indexOf(right.owner));
+
+        for (const { owner, height } of stack.blocks) {
+            const middle = y + height / 2;
+            const members = owner.satellites;
+            const size = members.length ? (small ? 44 : 62) : (small ? 36 : 48);
+            const at = offset => [(x + gap) * UNIT, (top / 2 - middle + offset) * row * UNIT, 0];
+
+            plan.place(owner.id, [x * UNIT, (top / 2 - middle) * row * UNIT, 0], size,
+                members.length ? 'below' : 'right');
+            if (members.length) plan.place(`heading:${owner.id}`, at(members.length / 2), member, 'right');
+
+            members.forEach((entry, position) =>
+                plan.place(entry.id, at((members.length - 1) / 2 - position - .5), member, 'right'));
+            y += height;
+        }
+    });
+
+    plan.fit(free);
+
+    if (limitNames(plan) && !large && stacks.length > 1) {
+        spreadColumns(plan, stacks);
+        plan.fit(free);
+        limitNames(plan);
+    }
+}
+
+/** Projects in the middle and technologies on two arcs, grouped by layer. */
+function placeCapabilities(plan, free) {
+    const { model, owners, view } = plan;
+    const phone = view.width < 720;
+    const focused = model.byId.get(view.focus);
+    const single = focused?.kind === 'technology' ? focused : null;
+    const box = { ...free, bottom: phone ? free.bottom + 42 : Math.max(free.bottom + 56, view.insets.dock + 50),
+        ...(single ? view.panel : {}) };
+    const width = Math.max(200, view.width - box.left - box.right);
+    const height = Math.max(120, view.height - box.top - box.bottom);
+    const role = single ? 'all' : phone && view.role === 'all' ? 'built' : view.role;
+    const shown = technology => phone && single ? technology === single :
+        role === 'personal' ? technology.personal :
+            technology.links.some(link => plan.shows(link.owner.domain) && (role === 'all' || link.role === role)) ||
+            (role === 'all' && view.domain === null);
+    const spacing = phone ? .6 : 1.7;
+    const sides = (phone ? [SIDES.flat()] : SIDES).map(layers => layers
+        .map(layer => [layer, model.technologies.filter(item => item.layer === layer && shown(item))])
+        .filter(([, items]) => items.length));
+    const length = groups => groups.reduce((sum, [, items]) => sum + items.length + spacing, 0);
+    const count = Math.max(1, ...sides.map(length));
+    const row = Math.min(phone ? 22 : 25, height / count);
+    const pill = Math.min(46, height / Math.max(1, owners.length));
+    // Low windows alternate neighbors between two columns, so labels keep their distance.
+    const zigzag = !phone && row < 15.5 ? Math.min(126, width * .135) : 0;
+    const half = Math.min(width / 2 - 132, 500);
+    const bend = phone ? 14 : Math.min(70, half * .16);
+
+    plan.pill = Math.max(8, Math.min(36, pill - 6));
+    plan.role = role;
+
+    sides.forEach((groups, side) => {
+        const direction = side ? 1 : -1;
+        const mode = side ? 'right' : 'left';
+        let y = (length(groups) - (phone ? .6 : .7) - 1) / 2;
+        const at = shift => [(phone ? 98 - width / 2 :
+            direction * (half - bend * (Math.abs(y) / (count / 2)) ** 2 - shift * zigzag)) * UNIT, y * row * UNIT, 0];
+
+        for (const [layer, items] of groups) {
+            if (!phone) {
+                plan.place(`layer:${layer}`, at(0), 6, mode);
+                y -= 1;
+            }
+
+            items.forEach((item, position) => {
+                plan.place(item.id, at((position + 1) % 2), 7 + Math.min(item.uses.length, 10) * .5, mode);
+                y -= 1;
+            });
+            y -= phone ? .6 : .7;
+        }
+    });
+
+    owners.forEach((owner, index) => plan.place(owner.id, [
+        phone ? (width / 2 - 73) * UNIT : 0, ((owners.length - 1) / 2 - index) * pill * UNIT, 0,
+    ], Math.max(6, Math.min(phone ? 28 : 32, pill - 6)), 'pill', phone ? 72 : 82));
+
+    plan.fit(box);
+}
+
+/** Fly to one owner and open its satellites in a ring beside the details. */
+function focusOwner(plan, owner) {
+    const { view, narrow } = plan;
+    const item = plan.items.get(owner.id) ?? { point: view.points.get(owner.id) ?? [0, 0, 0] };
+    const box = { ...view.insets, ...view.panel };
+    const width = view.width - box.left - box.right;
+    const height = view.height - box.top - box.bottom;
+    const radius = clamp(Math.min(width / 2 - (narrow ? 60 : 96), height / 2 - (narrow ? 30 : 44)), 80, 300);
+    const [yaw, pitch, world] = [view.form === 'field' ? .18 : 0, view.form === 'field' ? .5 : 0, 2.1];
+    const scale = radius / world;
+    const axes = basis({ yaw, pitch });
+    const x = (box.left + width / 2 - view.width / 2) / scale;
+    const y = (view.height / 2 - box.top - height / 2) / scale;
+    const shift = (point, right, up) => point.map((value, axis) =>
+        value + axes.right[axis] * right + axes.up[axis] * up);
+    const members = owner.satellites;
+    const rings = members.length > LARGE ?
+        halves(members).sort((left, right) => left.length - right.length) : [members];
+    const double = rings.length > 1;
+
+    for (const other of plan.items.values()) other.dim = 0;
+
+    plan.camera = { target: shift(item.point, -x, -y), yaw, pitch, distance: FOCAL * view.height / 2 / scale };
+    plan.items.set(owner.id, {
+        point: item.point, mode: 'below', dim: 1,
+        size: Math.min(radius * (double ? .5 : .95), narrow ? (double ? 52 : 76) : double ? 132 : 190),
+    });
+
+    rings.forEach((ring, level) => ring.forEach((member, index) => {
+        const offset = !level && double ? .5 : ring.length % 2 ? 0 : .5;
+        const angle = (index + offset) / ring.length * TURN - Math.PI / 2;
+        const part = double && !level ? .6 : 1;
+        const room = TURN * radius * part / ring.length * .8;
+
+        plan.items.set(member.id, {
+            point: shift(item.point, Math.cos(angle) * world * part * (narrow ? 1.2 : 1),
+                -Math.sin(angle) * world * .92 * part),
+            // Phones have no room for many names around the ring. The details list them.
+            mode: narrow && members.length > 10 ? 'dot' : 'below', dim: 1,
+            size: Math.min(narrow ? (double ? 28 : 32) : double ? 46 : 54, Math.max(10, room)),
+        });
+    }));
+}
+
+/** Keep one domain or technology and its neighbors bright. */
+function highlight(plan, entry) {
+    const { view, narrow } = plan;
+    const near = new Set(entry.kind === 'domain' ?
+        [entry.id, ...plan.owners.filter(owner => owner.domain === entry.domain)
+            .flatMap(owner => [owner.id, `heading:${owner.id}`, ...owner.satellites.map(item => item.id)])] :
+        [entry.id, `layer:${entry.layer}`, ...entry.uses]);
+
+    for (const [id, item] of plan.items) if (!near.has(id)) item.dim = .16;
+
+    const covered = view.panel.right > view.insets.right || view.panel.bottom > view.insets.bottom;
+    if (view.form === 'capabilities' || !covered) return;
+
+    const domain = entry.kind === 'domain';
+    const air = domain && !narrow ? 28 : 0;
+    const box = { ...view.insets, ...view.panel };
+    const free = { ...box, left: box.left + air, right: box.right + air };
+    // A narrow area looks at the ring from higher up, so it uses the height.
+    const steep = domain && !narrow && view.form === 'field' &&
+        view.width - box.left - box.right < (view.height - box.top - box.bottom) * 1.35;
+
+    plan.fit(free, plan.camera.yaw, steep ? 1.3 : plan.camera.pitch,
+        domain ? plan.boxes.filter(({ id }) => near.has(id)) : plan.boxes);
+}
+
+/** List visible connections. The color key names an entry or a role that owns the color. */
+function connect(plan, focused) {
+    const { model, view, items } = plan;
+    const links = [];
+    const add = (from, to, options) => {
+        if (items.has(from) && items.has(to)) links.push({ from, to, ...options });
+    };
+
+    if (view.form === 'field') {
+        for (const owner of plan.owners) {
+            add(`domain:${owner.domain}`, owner.id, { color: owner.id, width: 1.7, bow: .2 });
+        }
+
+        for (const hub of plan.hubs.slice(1)) {
+            add(plan.hubs[0].id, hub.id, { bridge: true, width: 2.6, bow: .3 });
+        }
+    }
+
+    for (const owner of plan.owners) {
+        if (focused !== owner && (view.form !== 'systems' || plan.rows)) continue;
+
+        for (const member of owner.satellites) {
+            add(owner.id, member.id, { color: owner.id, width: 1.3, bow: focused === owner ? .12 : 0 });
+        }
+    }
+
+    if (view.form !== 'capabilities' || focused) return links;
+
+    const single = model.byId.get(view.focus)?.kind === 'technology';
+
+    for (const technology of model.technologies) {
+        const direction = view.width >= 720 && SIDES[1].includes(technology.layer) ? 1 : -1;
+
+        for (const link of technology.links) {
+            if (!single && !['all', 'personal', link.role].includes(plan.role)) continue;
+
+            const twins = technology.links.filter(other => other.owner === link.owner);
+            const offset = (twins.indexOf(link) - (twins.length - 1) / 2) * 5;
+
+            add(technology.id, link.owner.id, {
+                role: link.role, width: 1.25, bow: 0,
+                offset: [-direction * 7, offset * .4, direction * (view.width < 720 ? 72 : 82), offset],
+            });
+        }
+    }
+
+    return links;
+}
+
+/**
+ * Compute positions, camera and connections for one view.
+ * @param {object} model Result of `buildModel`.
+ * @param {object} view Stage size, insets, label widths, formation, filters and focus.
+ * @returns {object} Placements by ID, camera, hubs, links and presentation flags.
+ */
+export function layoutScene(model, view) {
+    const plan = new Plan(model, { panel: {}, points: new Map(), ...view });
+    const { insets } = plan.view;
+    const free = { ...insets, top: insets.top + (plan.narrow ? 6 : 40) };
+
+    if (view.form === 'field') placeField(plan);
+    else if (view.form === 'capabilities') placeCapabilities(plan, free);
+    else if (plan.rows) placeRows(plan, free);
+    else if (plan.owners.length) placeColumns(plan, free);
+    else plan.fit(free);
+
+    const entry = model.byId.get(view.focus);
+    const focused = entry && !['domain', 'technology'].includes(entry.kind) ? entry.parent ?? entry : null;
+
+    if (focused) {
+        focusOwner(plan, focused);
+        for (const item of plan.items.values()) item.room = null;
+    } else if (entry) highlight(plan, entry);
+
+    return {
+        items: plan.items, camera: plan.camera, hubs: plan.hubs, links: connect(plan, focused),
+        focused, pill: plan.pill, rows: plan.rows, compact: plan.narrow || iconScale(plan) < .9,
+    };
+}
+
+export const HEADINGS = LAYERS.map(([name], index) => ({ id: `layer:${index}`, kind: 'heading', name }));

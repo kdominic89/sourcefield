@@ -134,7 +134,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - run: bash scripts/build-wasm.sh
+      - name: Bind the browser runtime to this source commit
+        run: python3 scripts/runtime_manifest.py
         env:
           SOURCEFIELD_SOURCE_COMMIT: ${{ github.sha }}
       - name: Package the complete runtime from the same source commit

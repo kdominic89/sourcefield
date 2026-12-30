@@ -37,11 +37,14 @@ class PublicationFixtureTests(unittest.TestCase):
             self.assertEqual((seed / "config/offline-snapshot.json").read_bytes(), captured)
             self.assertEqual((root / "config/offline-snapshot.json").read_bytes(), captured)
             self.assertTrue((seed / "README.md").is_file())
+            # The fixture starts as a site of an earlier release, so its browser files are owned as well.
+            retired = {name: hashlib.sha256(b"earlier runtime").hexdigest()
+                       for name in ("docs/pkg/sourcefield_wasm_bg.wasm", "docs/simulation-fallback.js")}
             self.assertEqual(
                 json.loads((seed / ".sourcefield-owned.json").read_text()),
                 {
                     "schema_version": 1,
-                    "files": {"assets/source-snapshot.json": hashlib.sha256(captured).hexdigest()},
+                    "files": {"assets/source-snapshot.json": hashlib.sha256(captured).hexdigest(), **retired},
                     "authored_files": {},
                 },
             )

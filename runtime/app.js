@@ -4,22 +4,18 @@
  * https://mozilla.org/MPL/2.0/.
  */
 
-import { Simulator as FallbackSimulator } from './simulation-fallback.js';
+import { BUILTIN_ICONS } from './builtin-icons.js';
+import { drawIcon } from './icons.js';
+import { buildModel } from './model.js';
+import { Scene } from './scene.js';
 
-const TAU = Math.PI * 2;
-let LOGICAL_WIDTH = 1800;
-let LOGICAL_HEIGHT = 1680;
 const mediaReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const mediaLight = window.matchMedia('(prefers-color-scheme: light)');
 
 const stage = document.querySelector('#stage');
-let glCanvas = document.querySelector('#gl-canvas');
-const labelCanvas = document.querySelector('#label-canvas');
-const intro = document.querySelector('#intro');
 const engineLabel = document.querySelector('#engine-label');
 const stateLabel = document.querySelector('#state-label');
 const metrics = document.querySelector('#metrics');
-const gestureHint = document.querySelector('#gesture-hint');
 const detailPanel = document.querySelector('#detail-panel');
 const detailKind = document.querySelector('#detail-kind');
 const detailTitle = document.querySelector('#detail-title');
@@ -27,100 +23,82 @@ const detailSummary = document.querySelector('#detail-summary');
 const detailTags = document.querySelector('#detail-tags');
 const detailList = document.querySelector('#detail-list');
 const detailLink = document.querySelector('#detail-link');
-const domainButton = document.querySelector('#domain-button');
-const domainLabel = document.querySelector('#domain-label');
 const motionButton = document.querySelector('#motion-button');
 
 const app = {
     state: null,
-    dirty: true,
-    nodes: [],
-    edges: [],
     nodeById: new Map(),
-    positions: null,
-    simulator: null,
-    engine: 'JAVASCRIPT FALLBACK',
-    layer: 'overview',
+    neighbors: new Map(),
     // Domain IDs may literally be 'all', so the unfiltered choice needs a non-string value.
     domain: null,
-    domainCycle: [null],
-    profileRequest: 0,
     archive: '',
-    domainLabels: new Map(),
-    organizationDomains: new Set(),
-    domainNodes: [],
     detailsOpen: false,
     returnFocus: null,
-    palette: null,
-    selected: null,
-    hovered: null,
-    running: !mediaReducedMotion.matches,
-    reducedMotion: mediaReducedMotion.matches,
     userPaused: false,
-    lastTime: performance.now(),
-    pointer: { x: 0, y: 0, down: false, moved: false, startX: 0, startY: 0, panX: 0, panY: 0 },
-    camera: { x: 0, y: 0, zoom: 1 },
-    size: { width: 1, height: 1, dpr: 1, fit: 1 },
-    renderer: null,
+    scene: null,
 };
 
-
-
-/** Load canonical state, initialize the selected engine, and start the visual loop. */
+/** Load canonical state and start the field. */
 async function boot() {
     const response = await fetch('./profile-state.json', { cache: 'no-store', redirect: 'error' });
     if (!response.ok) throw new Error(`State ${response.status}`);
-    app.state = validateState(await response.json());
-    LOGICAL_WIDTH = app.state.canvas.width;
-    LOGICAL_HEIGHT = app.state.canvas.height;
-    app.nodes = app.state.nodes;
-    configureIdentity(app.state);
-    app.edges = app.state.edges;
-    app.nodeById = new Map(app.nodes.map((node, index) => [node.id, { node, index }]));
-    app.positions = new Float32Array(app.nodes.flatMap(node => [node.x, node.y]));
 
-    app.simulator = await createSimulator();
-    app.engine = app.simulator.engineLabel;
-    app.renderer = createRenderer(glCanvas);
-    app.palette = readPalette();
+    const state = validateState(await response.json());
     detailPanel.inert = true;
-    engineLabel.textContent = `${app.engine} / ${app.renderer.name}`;
-    stateLabel.textContent = `STATE ${formatHash(app.state.semantic_hash)} / ${app.state.mode.toUpperCase()}`;
-    renderMetrics();
-    renderNavigation();
+    app.scene = new Scene({
+        stage, canvas: document.querySelector('#field-canvas'), host: document.querySelector('#nodes'),
+        dock: document.querySelector('.dock'), providers: PROVIDER_LABELS, onChange: updateControls,
+    });
+    app.scene.panel = coveredArea;
+    app.scene.light = mediaLight.matches;
     bindEvents();
-    updateMotionButton();
-    updateLayer();
+    showState(state);
+    engineLabel.textContent = app.scene.engine;
     document.querySelector('.topbar').inert = false;
-    requestAnimationFrame(frame);
+    document.querySelector('.dock').inert = false;
 
     // History is optional and can respond much later than the interactive graph.
-    void loadHistory();
-    await loadProfile();
+    await loadHistory();
+}
+
+/** Replace every view of the active snapshot together. */
+function showState(state, archive = '', caption = undefined) {
+    // Everything that can fail runs before the previous snapshot is replaced.
+    const model = buildModel(state);
+    for (const definition of Object.values(state.icons ?? {})) drawIcon(definition, 'dark', 'none');
+
+    closeDetails();
+    app.archive = archive;
+    app.state = state;
+    app.nodeById = new Map(state.nodes.map((node, index) => [node.id, { node, index }]));
+    stateLabel.textContent = caption ??
+        `STATE ${formatHash(state.semantic_hash)} / ${state.mode.toUpperCase()}`;
+    configureIdentity(state);
+    renderFigures();
+    renderMetrics();
+    renderNavigation();
+    app.scene.setModel(model, state.icons);
+    renderOwners();
+    app.scene.set({ domain: null, role: 'all', focus: null });
+    document.querySelector('#archive').hidden = !app.archive;
+    document.querySelector('#archive-label').textContent = app.archive ? stateLabel.textContent : '';
 }
 
 /** Apply public identity using DOM text APIs so authored labels cannot inject markup. */
 function configureIdentity(state) {
-    app.dirty = true;
-    const profile = state.profile;
-    const root = document.documentElement;
-    const previousVariant = root.dataset.profileVariant;
-    root.dataset.profileVariant = profile.variant;
-
-    // CSS keeps organization chrome distinct without coupling presentation to an owner's handle.
-    if (previousVariant !== profile.variant && app.palette) {
-        app.palette = readPalette();
-        app.renderer?.setTheme(app.palette);
-    }
-
+    const { profile } = state;
     const organization = profile.variant === 'organization';
     const handle = organization ? profile.organization : profile.username;
     const identity = document.querySelector('.identity');
     const url = `https://github.com/${encodeURIComponent(handle)}`;
+
+    document.documentElement.dataset.profileVariant = profile.variant;
     identity.href = url;
-    identity.querySelector('small').textContent = `/ ${handle}`;
+    identity.querySelector('.handle').textContent = handle;
     document.title = `SOURCEFIELD / ${handle}`;
-    document.querySelector('#mobile-identity').textContent = profile.tagline ?? '';
+    document.querySelector('#profile-name').textContent = profile.display_name || handle;
+    document.querySelector('#profile-tagline').textContent = profile.headline ?? '';
+    app.domain = null;
     app.neighbors = new Map(state.nodes.map(node => [node.id, new Set()]));
 
     for (const edge of state.edges) {
@@ -128,24 +106,6 @@ function configureIdentity(state) {
         app.neighbors.get(edge.to).add(edge.from);
     }
 
-    app.domainLabels = new Map();
-    app.organizationDomains = new Set();
-    app.domainNodes = state.nodes.filter(node => node.kind === 'domain');
-
-    for (const node of app.domainNodes) {
-        if (!node.domain) continue;
-
-        app.domainLabels.set(node.domain, node.label);
-
-        if (node.scope === 'organization') app.organizationDomains.add(node.domain);
-    }
-
-    app.domainCycle = [null, ...app.domainLabels.keys()];
-    app.domain = null;
-    updateProfileFilter();
-    domainButton.hidden = app.domainLabels.size < 2;
-    const links = document.querySelector('.footer-links');
-    links.replaceChildren();
     const items = [[handle, url], ['SOURCE', profile.source_url]];
 
     if (organization && profile.maintainer) {
@@ -159,221 +119,253 @@ function configureIdentity(state) {
         }
     }
 
-    for (const [label, href] of items) {
-        if (!safePublicUrl(href)) continue;
+    document.querySelector('.footer-links').replaceChildren(
+        ...items.filter(([, href]) => safePublicUrl(href)).map(([label, href]) => {
+            const link = document.createElement('a');
+            link.textContent = label;
+            link.href = href;
+            link.rel = 'noreferrer';
 
-        const link = document.createElement('a');
-        link.textContent = label;
-        link.href = href;
-        link.rel = 'noreferrer';
-        links.append(link);
+            return link;
+        }),
+    );
+}
+
+/** The legend of owner colors is also the filter. A second click shows everything again. */
+function renderOwners() {
+    const { domains } = app.scene.model;
+    const host = document.querySelector('#owners');
+
+    host.hidden = domains.length < 2;
+    host.replaceChildren(...domains.map(({ domain, label }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.dataset.owner = domain;
+        button.style.setProperty('--color', app.scene.ownerColor(domain));
+        button.addEventListener('click', () => filterOwner(app.domain === domain ? null : domain));
+
+        return button;
+    }));
+    markOwner();
+}
+
+/** Show the active filter in the legend. */
+function markOwner() {
+    for (const button of document.querySelector('#owners').children) {
+        const active = button.dataset.owner === app.domain;
+        button.setAttribute('aria-pressed', String(active));
+        button.title = active ? 'Show all owners' : `Show only ${button.textContent}`;
     }
 }
 
-/** Prefer the generated Rust module; explicitly label the independent JavaScript fallback. */
-async function createSimulator(state = app.state, nodes = app.nodes, edges = app.edges) {
-    const positions = new Float32Array(nodes.flatMap(node => [node.x, node.y]));
-    const anchors = new Float32Array(positions);
-    const nodeById = new Map(nodes.map((node, index) => [node.id, { node, index }]));
-    const pairs = [];
-    const weights = [];
-    for (const edge of edges) {
-        const from = nodeById.get(edge.from);
-        const to = nodeById.get(edge.to);
-        if (!from || !to) continue;
-        pairs.push(from.index, to.index);
-        weights.push(edge.weight ?? .2);
-    }
-
-    const seed = Number.parseInt(state.semantic_hash.slice(0, 8), 16) >>> 0;
-
-    try {
-        const wasm = await import('./pkg/sourcefield_wasm.js');
-        await wasm.default();
-        const simulator = new wasm.Simulator(
-            positions,
-            anchors,
-            new Uint32Array(pairs),
-            new Float32Array(weights),
-            seed,
-            state.canvas.width,
-            state.canvas.height,
-        );
-        simulator.engineLabel = 'RUST/WASM FIELD';
-
-        return simulator;
-    } catch (error) {
-        // Keep the fallback visibly distinct: a missing binary must never look like WASM evidence.
-        const simulator = new FallbackSimulator(positions, anchors, pairs, weights, seed, state.canvas.width, state.canvas.height);
-        simulator.engineLabel = 'JAVASCRIPT FALLBACK';
-
-        return simulator;
-    }
+/** Limit the field and the lists to one owner; null shows all of them. */
+function filterOwner(domain) {
+    closeDetails();
+    app.domain = domain;
+    app.scene.set({ domain, focus: null });
+    renderNavigation();
+    markOwner();
 }
 
-/** Bind controls and isolate navigation from canvas gestures. */
+/** Tell the scene which part of the stage the details cover. */
+function coveredArea() {
+    if (!app.detailsOpen) return {};
+
+    const outer = stage.getBoundingClientRect();
+    const inner = detailPanel.getBoundingClientRect();
+    if (!inner.width || !inner.height) return {};
+
+    return inner.width > outer.width * .7 ? { bottom: Math.max(0, outer.bottom - inner.top + 8) } :
+        { right: Math.max(0, outer.right - inner.left + 16) };
+}
+
+/** Keep button states equal to the scene, whatever changed it. */
+function updateControls() {
+    const { scene } = app;
+    if (!scene) return;
+
+    for (const button of document.querySelectorAll('[data-form]')) {
+        if (button.localName === 'button') {
+            button.setAttribute('aria-pressed', String(button.dataset.form === scene.view.form));
+        }
+    }
+
+    for (const button of document.querySelectorAll('[data-role]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.role === scene.view.role));
+    }
+
+    document.querySelector('#roles').hidden = scene.view.form !== 'capabilities' || Boolean(scene.view.focus);
+    document.querySelector('[data-role="personal"]').hidden = !scene.model?.technologies.some(item => item.personal);
+
+    const zoom = `${Math.round(scene.zoom * 100)}%`;
+    const reset = document.querySelector('#reset-button');
+    reset.textContent = zoom;
+    reset.setAttribute('aria-label', `Reset view, zoom ${zoom}`);
+
+    const bursting = scene.bursting();
+    const burst = document.querySelector('#burst-button');
+    burst.hidden = scene.engine !== 'WebGL2' || scene.reduced;
+    burst.disabled = !scene.canBurst();
+    burst.classList.toggle('busy', bursting.length > 0);
+    if (bursting.length) burst.style.setProperty('--color', scene.ownerColor(bursting[0]));
+
+    updateMotionButton();
+}
+
+/** Keep actual motion, accessibility state, and the system preference consistent. */
+function updateMotionButton() {
+    const { running, reduced } = app.scene;
+
+    document.body.classList.toggle('motion-paused', !running);
+    motionButton.disabled = reduced;
+    motionButton.setAttribute('aria-pressed', String(!running));
+    motionButton.title = reduced ? 'Motion disabled by system preference' : running ? 'Pause motion' : 'Resume motion';
+    motionButton.setAttribute('aria-label', motionButton.title);
+    motionButton.querySelector('.pause').toggleAttribute('hidden', !running);
+    motionButton.querySelector('.play').toggleAttribute('hidden', running);
+}
+
+/** Pause and resume by choice. The system preference stays in charge. */
+function toggleMotion() {
+    app.userPaused = app.scene.running;
+    app.scene.setMotion({ running: !app.scene.running });
+    updateControls();
+}
+
+/** Give the field the whole window, where scrolling zooms instead of moving the page. */
+function setImmersive(immersive) {
+    app.scene.immersive = immersive;
+    stage.classList.toggle('immersive', immersive);
+    document.body.classList.toggle('immersed', immersive);
+    document.querySelector('#immersive-button').setAttribute('aria-pressed', String(immersive));
+    if (immersive) window.scrollTo({ top: 0 });
+
+    app.scene.resize();
+}
+
+/** Return to the formation as it was first shown. */
+function resetView() {
+    closeDetails();
+    app.scene.reset();
+}
+
+/** Bind controls once. The scene owns gestures on the field itself. */
 function bindEvents() {
-    window.addEventListener('resize', resize, { passive: true });
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) syncProfileAnimations();
+    const { scene } = app;
+
+    mediaLight.addEventListener('change', () => {
+        scene.setTheme(mediaLight.matches);
+        renderOwners();
     });
-    mediaLight.addEventListener?.('change', () => {
-        app.dirty = true;
-        app.palette = readPalette();
-        app.renderer?.setTheme(app.palette);
-        loadProfile();
+    mediaReducedMotion.addEventListener('change', event => {
+        scene.setMotion({ running: !app.userPaused, reduced: event.matches });
+        updateControls();
     });
 
-    mediaReducedMotion.addEventListener?.('change', event => {
-        app.reducedMotion = event.matches;
-        app.running = !event.matches && !app.userPaused;
-        updateMotionButton();
-    });
-
-    for (const button of document.querySelectorAll('[data-layer]')) {
+    for (const button of document.querySelectorAll('button[data-form]')) {
         button.addEventListener('click', () => {
-            app.layer = button.dataset.layer;
-            document.querySelectorAll('[data-layer]').forEach(candidate =>
-                candidate.classList.toggle('is-active', candidate === button));
-            intro.classList.add('is-muted');
-            updateLayer();
+            closeDetails();
+            scene.set({ form: button.dataset.form, focus: null });
         });
     }
 
-    domainButton.addEventListener('click', () => {
-        const current = app.domainCycle.indexOf(app.domain);
-        app.domain = app.domainCycle[(current + 1) % app.domainCycle.length];
-        renderNavigation();
-        updateProfileFilter();
-        intro.classList.add('is-muted');
-    });
+    for (const button of document.querySelectorAll('[data-role]')) {
+        button.addEventListener('click', () => scene.set({ role: button.dataset.role }));
+    }
 
-    motionButton.addEventListener('click', () => {
-        app.running = !app.running;
-        app.userPaused = !app.running;
-        updateMotionButton();
-    });
-
+    motionButton.addEventListener('click', toggleMotion);
+    document.querySelector('#burst-button').addEventListener('click', () => scene.burst());
+    document.querySelector('#zoom-in').addEventListener('click', () => scene.zoomBy(1.25));
+    document.querySelector('#zoom-out').addEventListener('click', () => scene.zoomBy(.8));
     document.querySelector('#reset-button').addEventListener('click', resetView);
+    document.querySelector('#immersive-button').addEventListener('click', () => setImmersive(!scene.immersive));
     document.querySelector('#detail-close').addEventListener('click', closeDetails);
 
-    stage.addEventListener('pointerdown', event => {
-        if (ignoreGesture(event) || app.pointer.down || event.isPrimary === false) return;
+    stage.addEventListener('click', event => {
+        const id = event.target.closest('.node')?.dataset.id;
 
-        updatePointer(event);
-        app.pointer.id = event.pointerId;
-        app.pointer.down = true;
-        app.pointer.moved = false;
-        app.pointer.startX = event.clientX;
-        app.pointer.startY = event.clientY;
-        app.pointer.panX = app.camera.x;
-        app.pointer.panY = app.camera.y;
-        stage.setPointerCapture(event.pointerId);
-        stage.classList.add('is-dragging');
-        gestureHint.classList.add('is-hidden');
+        if (id) openEntry(id);
+        else if (!event.target.closest('.controls, .detail-panel')) closeDetails();
     });
 
-    stage.addEventListener('pointermove', event => {
-        if (ignoreGesture(event) || (app.pointer.down && event.pointerId !== app.pointer.id)) return;
+    window.addEventListener('keydown', handleKey);
+}
 
-        updatePointer(event);
-        if (app.pointer.down) {
-            const dx = event.clientX - app.pointer.startX;
-            const dy = event.clientY - app.pointer.startY;
-            if (Math.hypot(dx, dy) > 3) app.pointer.moved = true;
-            app.camera.x = app.pointer.panX + dx;
-            app.camera.y = app.pointer.panY + dy;
-            intro.classList.add('is-muted');
-        } else {
-            updateHover();
-        }
-    });
+/** Shortcuts act on the field only, and never on a focused control. */
+function handleKey(event) {
+    const { scene } = app;
 
-    stage.addEventListener('pointerup', event => {
-        if (!app.pointer.down || event.pointerId !== app.pointer.id) return;
+    if (event.key === 'Escape') {
+        if (app.detailsOpen) closeDetails();
+        else if (scene.immersive) setImmersive(false);
 
-        updatePointer(event);
-        stage.classList.remove('is-dragging');
-        app.pointer.down = false;
-        if (!app.pointer.moved) {
-            const hit = hitTest(app.pointer.x, app.pointer.y);
-            hit ? openDetails(hit) : closeDetails();
-        }
+        return;
+    }
 
-        stage.releasePointerCapture?.(event.pointerId);
-    });
+    const inField = event.target === document.body || Boolean(event.target.closest?.('#nodes'));
+    if (!inField || event.metaKey || event.ctrlKey || event.altKey) return;
 
-    stage.addEventListener('pointercancel', cancelPointer);
-    stage.addEventListener('lostpointercapture', cancelPointer);
+    const forms = { 1: 'field', 2: 'systems', 3: 'capabilities' };
+    const steps = { ArrowLeft: [50, 0], ArrowRight: [-50, 0], ArrowUp: [0, 50], ArrowDown: [0, -50] };
+    const key = event.key.toLowerCase();
 
-    stage.addEventListener('pointerleave', () => {
-        if (!app.pointer.down && app.hovered !== null) {
-            app.hovered = null;
-            // Paused exploration draws only invalidated frames; clearing focus changes its opacity.
-            app.dirty = true;
-        }
-    });
-
-    stage.addEventListener('wheel', event => {
-        if (ignoreGesture(event)) return;
-
+    if (forms[key]) {
+        document.querySelector(`button[data-form="${forms[key]}"]`).click();
+    } else if (steps[event.key] && (scene.immersive || event.target !== document.body)) {
         event.preventDefault();
-        updatePointer(event);
-        const before = screenToLogical(app.pointer.x, app.pointer.y);
-        const factor = Math.exp(-event.deltaY * .0012);
-        app.camera.zoom = clamp(app.camera.zoom * factor, .55, 2.8);
-        const after = logicalToScreen(before.x, before.y);
-        app.camera.x += app.pointer.x - after.x;
-        app.camera.y += app.pointer.y - after.y;
-        intro.classList.add('is-muted');
-        gestureHint.classList.add('is-hidden');
-    }, { passive: false });
-
-    window.addEventListener('keydown', event => {
-        if (event.key === 'Escape') closeDetails();
-        if (event.key.toLowerCase() === 'r' && event.target === document.body && !event.metaKey && !event.ctrlKey) {
-            resetView();
-        }
-
-        if (event.code === 'Space' && event.target === document.body && !app.reducedMotion) {
-            event.preventDefault();
-            app.running = !app.running;
-            app.userPaused = !app.running;
-            updateMotionButton();
-        }
-    });
+        scene.pan(...steps[event.key]);
+    } else if (event.key === ' ' && event.target === document.body && !scene.reduced) {
+        event.preventDefault();
+        toggleMotion();
+    } else if (key === 'r' || key === '0') {
+        resetView();
+    } else if (key === 'f') {
+        setImmersive(!scene.immersive);
+    } else if (key === '+' || key === '=') {
+        scene.zoomBy(1.25);
+    } else if (key === '-') {
+        scene.zoomBy(.8);
+    }
 }
 
-/** Restore canonical anchors, camera scale, and selection. */
-function resetView() {
-    app.dirty = true;
-    app.camera.x = 0;
-    app.camera.y = 0;
-    app.camera.zoom = 1;
-    app.positions = Float32Array.from(app.simulator.reset());
-    app.selected = null;
-    app.hovered = null;
-    closeDetails();
-    intro.classList.remove('is-muted');
+/** Open an entry of the field. Packages from sections have no graph node of their own. */
+function openEntry(id) {
+    const node = app.nodeById.get(id)?.node;
+
+    if (node) {
+        openDetails(node);
+
+        return;
+    }
+
+    const item = app.scene.model.byId.get(id);
+    const section = item?.parent.sections.find(candidate => candidate.rows.includes(item.rows[0]));
+    if (section) inspectPublication(section, item.rows[0], id);
 }
 
-/** Keep actual motion, accessibility state, and the initial system preference consistent. */
-function updateMotionButton() {
-    app.dirty = true;
-    if (app.reducedMotion) app.running = false;
+/** Show the headline numbers that this state really has. */
+function renderFigures() {
+    const { nodes, sections, stats } = app.state;
+    // NuGet reports totals, other registries report periods, so partial sums carry their source.
+    const downloads = sectionPackageCount(sections) ? 'NuGet downloads' : 'Downloads';
+    const figures = [
+        ['Projects', nodes.filter(node => node.kind === 'project').length], ['Packages', stats.package_count],
+        [downloads, stats.package_downloads], ['Contributions', stats.contribution_total],
+    ];
 
-    document.body.classList.toggle('motion-paused', !app.running);
-    document.querySelector('#profile-view svg')?.classList.toggle('paused', !app.running);
-    motionButton.disabled = app.reducedMotion;
-    motionButton.setAttribute('aria-pressed', String(!app.running));
-    motionButton.title = app.reducedMotion ? 'Motion disabled by system preference' :
-        app.running ? 'Pause motion' : 'Resume motion';
-    motionButton.setAttribute('aria-label', motionButton.title);
-    motionButton.innerHTML = app.running
-        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12M16 6v12"/></svg>'
-        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 9 6-9 6Z"/></svg>';
+    document.querySelector('#figures').replaceChildren(
+        ...figures.filter(([, value]) => Number.isFinite(value) && value > 0).map(([label, value]) => {
+            const item = document.createElement('div');
+            const term = document.createElement('dt');
+            const number = document.createElement('dd');
+            term.textContent = label;
+            number.textContent = value.toLocaleString('en-US');
+            item.append(term, number);
 
-    syncProfileAnimations();
+            return item;
+        }),
+    );
 }
 
 /** Render unknown counters as unavailable rather than a fabricated zero. */
@@ -405,294 +397,6 @@ function renderMetrics() {
 
         return item;
     }));
-}
-
-/** Project declared canvas dimensions into the actual stage and device pixel ratio. */
-function resize() {
-    app.dirty = true;
-    if (window.matchMedia('(max-width: 700px)').matches) {
-        document.querySelector('.semantic-profile details').open = true;
-    }
-
-    // The full-length SVG can be much taller than the viewport. It needs no canvas backing store.
-    if (app.layer === 'overview') {
-        syncProfileAnimations();
-
-        return;
-    }
-
-    const rect = stage.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    app.size = {
-        width: Math.max(1, rect.width),
-        height: Math.max(1, rect.height),
-        dpr,
-        fit: Math.min(rect.width / LOGICAL_WIDTH, rect.height / LOGICAL_HEIGHT) * 1.08,
-    };
-
-    const width = Math.round(app.size.width * dpr);
-    const height = Math.round(app.size.height * dpr);
-
-    for (const canvas of [glCanvas, labelCanvas]) {
-        if (canvas.width !== width) canvas.width = width;
-        if (canvas.height !== height) canvas.height = height;
-    }
-
-    app.renderer.resize(app.size);
-    syncProfileAnimations();
-}
-
-/** Advance permitted motion and render the current visual state. */
-function frame(now) {
-    const delta = Math.min(.05, Math.max(0, (now - app.lastTime) / 1000));
-    app.lastTime = now;
-    // The approved overview uses fixed radial endpoints; only its rings and signals animate.
-    // Simulation belongs to the exploratory layers, where nodes and edges share live coordinates.
-    if (app.layer !== 'overview' && (app.dirty || (app.running && !app.reducedMotion))) {
-        if (app.running && !app.reducedMotion) {
-            app.simulator.advance(delta);
-
-            // Scalar reads avoid unsafe views invalidated by WASM memory growth and frame copies.
-            for (let index = 0; index < app.positions.length; index++) {
-                app.positions[index] = app.simulator.coordinate(index);
-            }
-        }
-
-        const palette = app.palette ?? readPalette();
-        const visual = buildVisualFrame(now / 1000, palette);
-        app.renderer.render(visual, palette, app.size);
-        drawOverlay(visual, palette, now / 1000);
-        app.dirty = false;
-    }
-
-    requestAnimationFrame(frame);
-}
-
-/** Resolve graph positions, visibility, and particles for either graphics backend. */
-function buildVisualFrame(time, palette) {
-    const frame = app.visualFrame ??= { nodes: [], edges: [], particles: [] };
-    const nodePool = app.visualNodes ??= [];
-    const edgePool = app.visualEdges ??= [];
-    const particlePool = app.visualParticles ??= [];
-    const { nodes, edges, particles } = frame;
-    nodes.length = 0;
-    edges.length = 0;
-    particles.length = 0;
-    if (app.visibility?.length !== app.nodes.length) {
-        app.visibility = new Float32Array(app.nodes.length);
-    }
-
-    const visibility = app.visibility;
-
-    for (let index = 0; index < app.nodes.length; index++) {
-        const node = app.nodes[index];
-        const alpha = nodeAlpha(node);
-        visibility[index] = alpha;
-        if (alpha <= .005) continue;
-
-        const item = nodePool[index] ??= {};
-        projectPosition(app.positions[index * 2], app.positions[index * 2 + 1], item);
-        const selected = app.selected?.id === node.id;
-        const hovered = app.hovered?.id === node.id;
-        const connected = isConnectedToFocus(node.id);
-        const dim = (app.selected || app.hovered) && !selected && !hovered && !connected ? .18 : 1;
-        item.node = node;
-        item.index = index;
-        item.size = nodeSize(node) * app.size.fit * app.camera.zoom;
-        item.color = nodeColor(node, palette);
-        item.alpha = alpha * dim;
-        item.selected = selected;
-        item.hovered = hovered;
-        item.connected = connected;
-        nodes.push(item);
-    }
-
-    for (let index = 0; index < app.edges.length; index++) {
-        const edge = app.edges[index];
-        const fromRef = app.nodeById.get(edge.from);
-        const toRef = app.nodeById.get(edge.to);
-        if (!fromRef || !toRef) continue;
-        const alpha = Math.min(visibility[fromRef.index], visibility[toRef.index]);
-        if (alpha <= .01) continue;
-        const item = edgePool[index] ??= { from: {}, to: {} };
-        projectPosition(app.positions[fromRef.index * 2], app.positions[fromRef.index * 2 + 1], item.from);
-        projectPosition(app.positions[toRef.index * 2], app.positions[toRef.index * 2 + 1], item.to);
-        const focused = isFocusedEdge(edge);
-        const dim = (app.selected || app.hovered) && !focused ? .08 : 1;
-        item.edge = edge;
-        item.color = edgeColor(edge, palette);
-        item.alpha = alpha * dim * edgeAlpha(edge);
-        item.index = index;
-        edges.push(item);
-    }
-
-    if (app.running && !app.reducedMotion) {
-        for (const item of edges) {
-            if (item.alpha < .06 || item.index % 2) continue;
-            const speed = .035 + ((item.index * 17) % 11) * .002;
-            const t = (time * speed + seededFraction(app.state.semantic_hash, item.index)) % 1;
-            const particle = particlePool[item.index] ??= {};
-            particle.x = lerp(item.from.x, item.to.x, t);
-            particle.y = lerp(item.from.y, item.to.y, t);
-            particle.size = item.edge.kind === 'publishes' ? 4.2 : 3.2;
-            particle.color = item.color;
-            particle.alpha = Math.min(1, item.alpha * 2.4);
-            particles.push(particle);
-        }
-    }
-
-    return frame;
-}
-
-/** Resolve layer and namespace visibility without changing canonical state. */
-function nodeAlpha(node) {
-    // Compact members share their family's anchor. Both the renderer and the hit test
-    // must use the family as the sole spatial target, even while the simulation moves.
-    if (node.kind === 'package' && app.state.presentation?.publication_layout === 'compact') {
-        return 0;
-    }
-
-    let alpha = 1;
-    if (app.layer === 'overview') {
-        if (node.kind === 'technology' && !node.show_in_readme) alpha = 0;
-        else if (node.kind === 'component' || node.kind === 'package') alpha = .78;
-        else if (node.kind === 'domain') alpha = .18;
-    } else if (app.layer === 'systems') {
-        if (node.kind === 'technology' && !node.show_in_readme) alpha = .05;
-        else if (node.kind === 'domain') alpha = .12;
-    } else if (app.layer === 'capabilities') {
-        if (node.kind === 'technology') alpha = node.show_in_readme ? 1 : .68;
-        else if (node.kind === 'project' || node.kind === 'publication') alpha = .72;
-        else if (node.kind === 'component' || node.kind === 'package') alpha = .26;
-        else alpha = .08;
-    }
-
-    if (app.domain !== null) {
-        if (node.domain === app.domain) alpha *= 1;
-        else if (node.domain == null && node.kind === 'technology') alpha *= .74;
-        else alpha *= .06;
-    }
-
-    return alpha;
-}
-
-/** Emphasize relationship types relevant to the selected layer. */
-function edgeAlpha(edge) {
-    if (app.layer === 'overview') return edge.show_in_readme ? .58 : .10;
-    if (app.layer === 'systems') return ['component', 'publishes', 'contains'].includes(edge.kind) ? .62 : .18;
-
-    return ['implemented-with', 'integrates', 'targets', 'shared-capability', 'affinity']
-        .includes(edge.kind) ? .48 : .12;
-}
-
-/** Assign visual weights by semantic kind rather than specific project identity. */
-function nodeSize(node) {
-    if (Number.isFinite(node.radius) && node.radius > 0) return node.radius;
-
-    switch (node.kind) {
-        case 'project': return 25;
-        case 'publication': return 34;
-        case 'component': return 8;
-        case 'package': return 8;
-        case 'technology': return node.show_in_readme ? 11 : 5;
-        case 'domain': return 8;
-        default: return 5;
-    }
-}
-
-/** Map ownership and kind to the active theme. */
-function nodeColor(node, palette) {
-    if (node.kind === 'technology' && node.domain == null) return palette.shared;
-    if (app.organizationDomains.has(node.domain)) return node.kind === 'package' ? palette.organization2 : palette.organization;
-    if (node.kind === 'component' || node.kind === 'technology') return palette.personal2;
-
-    return palette.personal;
-}
-
-/** Color relationships consistently across both graphics backends. */
-function edgeColor(edge, palette) {
-    if (edge.kind === 'shared-capability') return palette.shared;
-    if (edge.kind === 'publishes') return palette.organization2;
-    const to = app.nodeById.get(edge.to)?.node;
-    if (app.organizationDomains.has(to?.domain)) return palette.organization;
-
-    return edge.kind === 'implemented-with' ? palette.personal2 : palette.quiet;
-}
-
-/** Write projected coordinates into retained frame objects to avoid animation garbage. */
-function projectPosition(x, y, output) {
-    const scale = app.size.fit * app.camera.zoom;
-    output.x = (x - LOGICAL_WIDTH / 2) * scale + app.size.width / 2 + app.camera.x;
-    output.y = (y - LOGICAL_HEIGHT / 2) * scale + app.size.height / 2 + app.camera.y;
-}
-
-/** Convert canonical coordinates through camera pan and zoom. */
-function logicalToScreen(x, y) {
-    const point = {};
-    projectPosition(x, y, point);
-
-    return point;
-}
-
-/** Invert the camera transform for cursor-centered zoom. */
-function screenToLogical(x, y) {
-    const scale = app.size.fit * app.camera.zoom;
-
-    return {
-        x: (x - app.size.width / 2 - app.camera.x) / scale + LOGICAL_WIDTH / 2,
-        y: (y - app.size.height / 2 - app.camera.y) / scale + LOGICAL_HEIGHT / 2,
-    };
-}
-
-/** Choose the nearest visible node inside a usable pointer target. */
-function hitTest(x, y) {
-    let best = null;
-    let bestSquared = Infinity;
-    // The camera is uniformly scaled. Invert it once per pointer event instead of projecting every node.
-    const pointer = screenToLogical(x, y);
-    const minimumRadius = 13 / (app.size.fit * app.camera.zoom);
-
-    for (let index = 0; index < app.nodes.length; index++) {
-        const node = app.nodes[index];
-        if (nodeAlpha(node) < .08 || (node.kind === 'domain' && !node.icon)) continue;
-
-        const dx = app.positions[index * 2] - pointer.x;
-        const dy = app.positions[index * 2 + 1] - pointer.y;
-        const squared = dx * dx + dy * dy;
-        const radius = Math.max(minimumRadius, nodeSize(node) * .75);
-
-        if (squared <= radius * radius && squared < bestSquared) {
-            best = node;
-            bestSquared = squared;
-        }
-    }
-
-    return best;
-}
-
-/** Refresh visual focus only when the pointer changes its nearest node. */
-function updateHover() {
-    app.dirty = true;
-    const next = hitTest(app.pointer.x, app.pointer.y);
-    if (next?.id !== app.hovered?.id) {
-        app.hovered = next;
-        stage.classList.toggle('has-hover', Boolean(next));
-    }
-}
-
-/** Determine whether a node has a direct relationship to the current focus. */
-function isConnectedToFocus(nodeId) {
-    const focus = app.selected?.id ?? app.hovered?.id;
-    if (!focus) return false;
-
-    return app.neighbors?.get(focus)?.has(nodeId) ?? false;
-}
-
-/** Determine whether a relationship touches the current focus. */
-function isFocusedEdge(edge) {
-    const focus = app.selected?.id ?? app.hovered?.id;
-
-    return !focus || edge.from === focus || edge.to === focus;
 }
 
 /** Let users inspect each published member at a shared family anchor. */
@@ -729,9 +433,7 @@ function connectionItems(node) {
 }
 
 /** Present approved node content using text nodes and safe public links. */
-function openDetails(node) {
-    app.dirty = true;
-    app.selected = node.id ? node : null;
+function openDetails(node, entry = node.id) {
     detailKind.textContent = `${node.kind}${node.scope ? ` / ${node.scope}` : ''}`;
     detailTitle.textContent = node.label;
     detailSummary.textContent = node.summary;
@@ -774,13 +476,12 @@ function openDetails(node) {
 
     app.detailsOpen = true;
     document.querySelector('#detail-close').focus({ preventScroll: true });
-    intro.classList.add('is-muted');
+
+    if (app.scene?.model?.byId.has(entry)) app.scene.set({ focus: entry });
 }
 
 /** Hide details from pointer and keyboard navigation, restoring the initiating focus. */
 function closeDetails() {
-    app.dirty = true;
-    app.selected = null;
     detailPanel.classList.remove('is-open');
     detailPanel.setAttribute('aria-hidden', 'true');
     detailPanel.inert = true;
@@ -796,324 +497,15 @@ function closeDetails() {
     if (wasOpen) {
         // History can replace navigation while details are open; never focus detached or inert nodes.
         const target = initiator?.isConnected && !detailPanel.contains(initiator)
-            ? initiator : document.querySelector('[data-layer="systems"]');
+            ? initiator : document.querySelector('button[data-form="field"]');
         target?.focus?.({ preventScroll: true });
     }
-}
 
-/** Draw stable labels and selected-node outlines over the graphics layer. */
-function drawOverlay(visual, palette, time) {
-    const context = labelCanvas.getContext('2d');
-    const { width, height, dpr } = app.size;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    context.clearRect(0, 0, width, height);
-    context.lineCap = 'round';
-
-    // Large field contours remain deliberately subtle; they make the two
-    // namespaces legible without turning the layout into two isolated boxes.
-    for (const node of app.domainNodes) {
-        drawFieldContour(context, node.x, node.y, LOGICAL_WIDTH * .18, LOGICAL_HEIGHT * .14,
-            nodeColor(node, palette), .08);
-    }
-
-    for (const item of visual.nodes) {
-        const { node, x, y, size, color, alpha, selected, hovered } = item;
-        if (alpha <= .02) continue;
-        context.globalAlpha = alpha;
-        if (selected || hovered) {
-            context.strokeStyle = color;
-            context.lineWidth = 1;
-            context.beginPath();
-            const pulse = app.running && !app.reducedMotion ? Math.sin(time * 2.5) * 2 : 0;
-            context.arc(x, y, size * 1.35 + 6 + pulse, 0, TAU);
-            context.stroke();
-        }
-
-        const shouldLabel = labelVisible(node, selected, hovered);
-        if (app.size.width < 700 && !selected && !hovered) continue;
-        if (!shouldLabel) continue;
-        context.textAlign = 'center';
-        context.textBaseline = 'middle';
-        const project = node.kind === 'project' || node.kind === 'publication';
-        const font = palette.mono;
-        context.font = `${project ? 600 : 500} ${project ? 12 : 9}px ${font}`;
-        context.fillStyle = palette.text;
-        context.globalAlpha = Math.min(1, alpha * (selected || hovered ? 1.25 : .92));
-        const label = project ? (node.surface_label ?? node.label) : node.label;
-        const yOffset = size + (node.kind === 'project' || node.kind === 'publication' ? 20 : 13);
-        context.fillText(label.toUpperCase(), x, y + yOffset);
-
-        if ((node.kind === 'project' || node.kind === 'publication') && app.layer !== 'capabilities') {
-            context.font = `8px ${palette.mono}`;
-            context.fillStyle = palette.quiet;
-            context.globalAlpha = alpha * .8;
-            context.fillText(node.label.toUpperCase(), x, y + yOffset + 16);
-        }
-    }
-
-    context.globalAlpha = 1;
-}
-
-/** Draw a subtle ownership contour in canonical coordinate space. */
-function drawFieldContour(context, lx, ly, lrx, lry, color, alpha) {
-    const center = logicalToScreen(lx, ly);
-    const scale = app.size.fit * app.camera.zoom;
-    context.globalAlpha = alpha * (app.domain === null ? 1 : .55);
-    context.strokeStyle = color;
-    context.lineWidth = 1;
-    context.setLineDash([2, 10]);
-    context.beginPath();
-    context.ellipse(center.x, center.y, lrx * scale, lry * scale, 0, 0, TAU);
-    context.stroke();
-    context.setLineDash([]);
-}
-
-/** Choose labels by layer while always labeling an explicit selection. */
-function labelVisible(node, selected, hovered) {
-    if (selected || hovered) return true;
-    if (app.layer === 'overview') {
-        return node.kind === 'project' || node.kind === 'publication' ||
-            (node.kind === 'technology' && node.show_in_readme);
-    }
-
-    if (app.layer === 'systems') {
-        return ['project', 'publication', 'component', 'package'].includes(node.kind);
-    }
-
-    return node.kind === 'technology' && (node.show_in_readme || app.camera.zoom > 1.35);
-}
-
-/** Use WebGL when available and retain the Canvas 2D rendering path. */
-function createRenderer(canvas) {
-    const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true });
-    if (!gl) return new CanvasFallbackRenderer(canvas);
-
-    return new WebGLRenderer(gl);
-}
-
-/** Render graph edges and glowing points in a single packed WebGL buffer. */
-class WebGLRenderer {
-    name = 'WEBGL2';
-    /** Initialize backend-owned graphics resources. */
-    constructor(gl) {
-        this.gl = gl;
-        this.program = makeProgram(gl, `#version 300 es
-            in vec2 a_position;
-            in vec4 a_color;
-            in float a_size;
-            out vec4 v_color;
-            void main(){ gl_Position=vec4(a_position,0.,1.); gl_PointSize=a_size; v_color=a_color; }
-        `, `#version 300 es
-            precision highp float;
-            in vec4 v_color;
-            out vec4 outColor;
-            uniform float u_points;
-            void main(){
-                if(u_points>.5){
-                    vec2 c=gl_PointCoord-.5;
-                    float d=length(c)*2.;
-                    float core=1.-smoothstep(.18,1.,d);
-                    float halo=(1.-smoothstep(.4,1.,d))*.36;
-                    outColor=vec4(v_color.rgb,v_color.a*(core+halo));
-                }else outColor=v_color;
-            }
-
-        `);
-        this.locations = {
-            position: gl.getAttribLocation(this.program, 'a_position'),
-            color: gl.getAttribLocation(this.program, 'a_color'),
-            size: gl.getAttribLocation(this.program, 'a_size'),
-            points: gl.getUniformLocation(this.program, 'u_points'),
-        };
-
-        this.buffer = gl.createBuffer();
-        this.vertexData = new Float32Array(0);
-        this.colorCache = new Map();
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    }
-
-    /** Theme values are supplied with each frame; no backend cache is required. */
-    setTheme() { this.colorCache.clear(); }
-    /** Update the backend viewport after a device or layout resize. */
-    resize(size) { this.gl.viewport(0, 0, Math.round(size.width * size.dpr), Math.round(size.height * size.dpr)); }
-    /** Draw a complete frame using reusable CPU and GPU capacity. */
-    render(frame, palette, size) {
-        const gl = this.gl;
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.useProgram(this.program);
-        const vertices = Math.max(frame.edges.length * 2, frame.nodes.length + frame.particles.length);
-        this.reserve(vertices * 7);
-        let offset = 0;
-
-        for (const item of frame.edges) {
-            offset = this.vertex(offset, item.from, item.color, item.alpha, 1, size);
-            offset = this.vertex(offset, item.to, item.color, item.alpha, 1, size);
-        }
-
-        this.upload(offset);
-        gl.uniform1f(this.locations.points, 0);
-        gl.drawArrays(gl.LINES, 0, offset / 7);
-        offset = 0;
-
-        for (const items of [frame.nodes, frame.particles]) {
-            for (const item of items) {
-                offset = this.vertex(offset, item, item.color, item.alpha, Math.max(2, item.size * size.dpr), size);
-            }
-        }
-
-        this.upload(offset);
-        gl.uniform1f(this.locations.points, 1);
-        gl.drawArrays(gl.POINTS, 0, offset / 7);
-    }
-
-    /** Grow only at graph changes; ordinary frames retain their backing storage. */
-    reserve(length) {
-        if (length <= this.vertexData.length) return;
-
-        this.vertexData = new Float32Array(Math.max(length, this.vertexData.length * 2, 256));
-        this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.buffer);
-        this.gl.bufferData(this.gl.ARRAY_BUFFER, this.vertexData.byteLength, this.gl.DYNAMIC_DRAW);
-    }
-
-    /** Write one interleaved vertex without temporary coordinate/color arrays. */
-    vertex(offset, point, color, alpha, radius, size) {
-        let rgb = this.colorCache.get(color);
-
-        if (!rgb) {
-            rgb = cssColor(color);
-            this.colorCache.set(color, rgb);
-        }
-
-        const data = this.vertexData;
-        data[offset++] = point.x / size.width * 2 - 1;
-        data[offset++] = 1 - point.y / size.height * 2;
-        data[offset++] = rgb[0];
-        data[offset++] = rgb[1];
-        data[offset++] = rgb[2];
-        data[offset++] = alpha;
-        data[offset++] = radius;
-
-        return offset;
-    }
-
-    /** Upload the used prefix without reallocating the GPU buffer or a JS view. */
-    upload(length) {
-        const gl = this.gl;
-        const stride = 7 * 4;
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-
-        if (length > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.vertexData, 0, length);
-
-        gl.enableVertexAttribArray(this.locations.position);
-        gl.vertexAttribPointer(this.locations.position, 2, gl.FLOAT, false, stride, 0);
-        gl.enableVertexAttribArray(this.locations.color);
-        gl.vertexAttribPointer(this.locations.color, 4, gl.FLOAT, false, stride, 2 * 4);
-        gl.enableVertexAttribArray(this.locations.size);
-        gl.vertexAttribPointer(this.locations.size, 1, gl.FLOAT, false, stride, 6 * 4);
-    }
-}
-
-/** Render the same visual frame on devices without WebGL. */
-class CanvasFallbackRenderer {
-    name = 'CANVAS2D';
-    /** Initialize backend-owned graphics resources. */
-    constructor(canvas) { this.context = canvas.getContext('2d'); }
-    /** Theme values are supplied with each frame; no backend cache is required. */
-    setTheme() {}
-    /** Update the backend viewport after a device or layout resize. */
-    resize() {}
-    /** Draw a complete visual frame using the current palette and viewport. */
-    render(frame, _palette, size) {
-        const context = this.context;
-        context.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
-        context.clearRect(0, 0, size.width, size.height);
-        context.lineCap = 'round';
-        for (const item of frame.edges) {
-            context.globalAlpha = item.alpha;
-            context.strokeStyle = item.color;
-            context.lineWidth = .8 + item.edge.weight;
-            context.beginPath();
-            context.moveTo(item.from.x, item.from.y);
-            context.lineTo(item.to.x, item.to.y);
-            context.stroke();
-        }
-
-        this.drawPoints(frame.nodes);
-        this.drawPoints(frame.particles);
-        context.shadowBlur = 0;
-        context.globalAlpha = 1;
-    }
-
-    /** Preserve draw order while reusing the two frame buffers directly. */
-    drawPoints(points) {
-        const context = this.context;
-
-        for (const item of points) {
-            context.globalAlpha = item.alpha;
-            context.fillStyle = item.color;
-            context.shadowColor = item.color;
-            context.shadowBlur = Math.min(18, item.size * .5);
-            context.beginPath(); context.arc(item.x, item.y, Math.max(1.5, item.size * .28), 0, TAU); context.fill();
-        }
-    }
-}
-
-/** Compile and link the minimal point-and-line shader program. */
-function makeProgram(gl, vertexSource, fragmentSource) {
-    const compile = (type, source) => {
-        const shader = gl.createShader(type);
-        gl.shaderSource(shader, source);
-        gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-
-        return shader;
-    };
-
-    const program = gl.createProgram();
-    gl.attachShader(program, compile(gl.VERTEX_SHADER, vertexSource));
-    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentSource));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-
-    return program;
-}
-
-/** Capture CSS tokens at startup and on theme changes; animation frames reuse this snapshot. */
-function readPalette() {
-    const style = getComputedStyle(document.documentElement);
-    const value = name => style.getPropertyValue(name).trim();
-
-    return {
-        mono: value('--mono'), text: value('--text'), muted: value('--muted'), quiet: value('--quiet'),
-        personal: value('--personal'), personal2: value('--personal-2'),
-        organization: value('--organization'), organization2: value('--organization-2'), shared: value('--shared'),
-    };
-}
-
-/** Convert a CSS hexadecimal theme color to normalized RGBA values. */
-function cssColor(value, alpha = 1) {
-    const hex = value.replace('#', '');
-    const number = Number.parseInt(hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex, 16);
-
-    return [((number >> 16) & 255) / 255, ((number >> 8) & 255) / 255, (number & 255) / 255, alpha];
-}
-
-/** Derive stable particle phases from semantic identity. */
-function seededFraction(hash, index) {
-    let value = (Number.parseInt(hash.slice(0, 8), 16) ^ Math.imul(index, 0x9e3779b9)) >>> 0;
-    value ^= value << 13; value ^= value >>> 17; value ^= value << 5;
-
-    return (value >>> 0) % 10000 / 10000;
+    if (app.scene?.view.focus) app.scene.set({ focus: null });
 }
 
 /** Group the state digest for human scanning. */
 function formatHash(value) { return value.match(/.{1,4}/g)?.join('\u00b7') ?? value; }
-/** Constrain a numeric value to inclusive bounds. */
-function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
-/** Interpolate a particle position along an edge. */
-function lerp(from, to, t) { return from + (to - from) * t; }
 /** Accept public HTTPS links without credentials or executable URL schemes. */
 function safePublicUrl(value) {
     try {
@@ -1125,27 +517,6 @@ function safePublicUrl(value) {
     }
 }
 
-/** Update coordinates on every gesture boundary; taps need no preceding move. */
-function updatePointer(event) {
-    app.dirty = true;
-    const rect = stage.getBoundingClientRect();
-    app.pointer.x = event.clientX - rect.left;
-    app.pointer.y = event.clientY - rect.top;
-}
-
-/** Let native controls and the scrollable profile own their input events. */
-function ignoreGesture(event) {
-    return app.layer === 'overview' || Boolean(event.target.closest('button, a, select, input, aside'));
-}
-
-/** Canceling a gesture must not activate its last hit target. */
-function cancelPointer() {
-    app.pointer.down = false;
-    app.pointer.moved = true;
-    app.pointer.id = null;
-    stage.classList.remove('is-dragging');
-}
-
 /** Keep selector and status visible even when the member has no public destination. */
 function publicationText(row) {
     return [
@@ -1154,7 +525,7 @@ function publicationText(row) {
     ].filter(Boolean);
 }
 
-/** Match the accessible name of the independently generated SVG. */
+/** Match the accessible name in the independently generated SVG. */
 function publicationName(section, row) {
     return [section.provider, ...publicationText(row)].join(' / ');
 }
@@ -1204,7 +575,7 @@ function publishedCount(provider, rows) {
     return keys.size;
 }
 
-/** Use the same subgroup caption for direct navigation and SVG validation. */
+/** Count and name one subgroup. */
 function groupCaption(provider, label, rows) {
     const count = publishedCount(provider, rows);
 
@@ -1223,8 +594,8 @@ function publicationLinkLabel(provider) {
     return 'Open release';
 }
 
-/** Keep registry rows independent of graph node identifiers and simulation coordinates. */
-function inspectPublication(section, row) {
+/** Keep registry rows independent of graph nodes. */
+function inspectPublication(section, row, entry = `package:${section.provider}:${row.name}`) {
     openDetails({
         kind: section.provider,
         label: row.label || row.name,
@@ -1233,7 +604,7 @@ function inspectPublication(section, row) {
             `${metric.value.toLocaleString('en-US')} ${metric.kind} (${metric.period})`),
         tags: [section.label, row.group, app.nodeById.get(`project:${section.project}`)?.node.label].filter(Boolean),
         url: row.url,
-    });
+    }, entry);
 
     if (row.url) {
         const label = publicationLinkLabel(section.provider);
@@ -1333,7 +704,7 @@ function renderNavigation() {
     renderSections();
     const list = document.querySelector('#node-list');
     list.replaceChildren();
-    const nodes = app.nodes.filter(node => node.kind !== 'domain' &&
+    const nodes = app.state.nodes.filter(node => node.kind !== 'domain' &&
         (app.domain === null || node.domain === app.domain || node.domain == null));
     const featured = app.state.presentation?.featured ?? [];
     const rank = node => featured.includes(node.id) ? featured.indexOf(node.id) : featured.length;
@@ -1394,323 +765,6 @@ function renderNavigation() {
         paragraph.append(link);
         context.append(paragraph);
     }
-}
-
-/** Reject active SVG content before attaching a same-origin generated artifact. */
-function parseProfileSvg(source) {
-    // Chromium evaluates SVG style policy during XML parsing, before the detached tree is imported.
-    // The browser owns these animations in its external stylesheet, so remove the generated CSS first.
-    const retained = [];
-    let cursor = 0;
-    let styleOpen = false;
-
-    for (const match of source.matchAll(/<style(?:\s[^<>]*)?>|<\/style\s*>/gi)) {
-        if (match[0].startsWith('</')) {
-            if (!styleOpen) throw new Error('Invalid profile SVG');
-
-            cursor = match.index + match[0].length;
-            styleOpen = false;
-        } else {
-            if (styleOpen) throw new Error('Invalid profile SVG');
-
-            retained.push(source.slice(cursor, match.index));
-            styleOpen = true;
-        }
-    }
-
-    if (styleOpen) throw new Error('Invalid profile SVG');
-
-    retained.push(source.slice(cursor));
-    const markup = retained.join('');
-
-    // Reject style syntax left or recreated by deletion, including qualified XML names.
-    // DTD expansion and stylesheet instructions must not bypass this pre-parse boundary.
-    if (/<\/?(?:[^<>\s]*:)?style(?:[\s/>]|$)/i.test(markup) ||
-        /<!DOCTYPE|<\?xml-stylesheet\b/i.test(markup)) {
-        throw new Error('Invalid profile SVG');
-    }
-
-    // Chromium checks inline styles and event handlers during XML parsing, before DOM cleanup.
-    // Reject attribute names here while preserving the same words inside quoted metadata values.
-    const activeAttributes = /"[^"]*"|'[^']*'|(\s(?:[^\s"'=<>]*:)?(?:style|on[^\s"'=<>]*)\s*=)/gi;
-
-    for (const tag of markup.matchAll(/<(?![/?!\s])(?:[^<>"']|"[^"<]*"|'[^'<]*')*>/g)) {
-        for (const attribute of tag[0].matchAll(activeAttributes)) {
-            if (attribute[1]) throw new Error('Invalid profile SVG');
-        }
-    }
-
-    const parsed = new DOMParser().parseFromString(markup, 'image/svg+xml');
-    const svg = parsed.documentElement;
-
-    const activeElements = 'parsererror, script, foreignObject, iframe, image, use, animate, animateTransform, set';
-
-    if (svg.localName !== 'svg' || parsed.querySelector(activeElements)) {
-        throw new Error('Invalid profile SVG');
-    }
-
-    for (const element of [svg, ...svg.querySelectorAll('*')]) {
-        if (element.dataset?.iconSeconds != null || element.dataset?.iconDelay != null) {
-            iconAnimationTiming(element);
-        }
-
-        if (element.localName === 'style') {
-            element.remove();
-            continue;
-        }
-
-        for (const attribute of [...element.attributes]) {
-            const name = attribute.localName.toLowerCase();
-            const value = attribute.value;
-
-            if (name.startsWith('on') || name === 'style') {
-                element.removeAttributeNode(attribute);
-            } else if (name === 'href' && !value.startsWith('#') && !safePublicUrl(value)) {
-                throw new Error('Invalid profile link');
-            } else if (/url\s*\(/i.test(value) && !/^url\(#[\w-]+\)$/.test(value)) {
-                throw new Error('Invalid profile resource');
-            }
-        }
-    }
-
-    return document.importNode(svg, true);
-}
-
-/** Validate visible text inside the same anchor that supplies the click and keyboard target. */
-function bindPublicationCard(card, section, row) {
-    const name = publicationName(section, row);
-    const links = card.querySelectorAll('a');
-    const target = row.url ? links[0] : card;
-    const text = publicationText(row);
-    const lines = [...card.querySelectorAll('text')];
-
-    if (card.dataset.member !== row.name || card.dataset.selector !== row.selector ||
-        card.dataset.status !== row.status || card.getAttribute('aria-label') !== name ||
-        links.length !== Number(Boolean(row.url)) || !target || target.getAttribute('aria-label') !== name ||
-        target.getAttribute('href') !== row.url || !target.querySelector('rect') ||
-        lines.length !== text.length ||
-        lines.some((line, i) => line.textContent !== text[i] || !target.contains(line))) {
-        throw new Error('Invalid publication card');
-    }
-
-    if (row.url) return;
-
-    card.setAttribute('role', 'button');
-    card.setAttribute('tabindex', '0');
-    card.addEventListener('click', () => inspectPublication(section, row));
-    card.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            inspectPublication(section, row);
-        }
-    });
-}
-
-/** Check the detached SVG against the admitted state before making any destination interactive. */
-function bindPublicationSections(svg, sections) {
-    const panels = svg.querySelectorAll('[data-module="distribution"]');
-
-    if (panels.length !== sections.length) throw new Error('Invalid publication panel count');
-
-    sections.forEach((section, index) => {
-        const panel = panels[index];
-        const cards = panel.querySelectorAll('[data-member]');
-        const groups = panel.querySelectorAll('[data-group]');
-        const expected = section.layout === 'grouped' ? sectionBlocks(section) : new Map();
-        const links = panel.querySelectorAll('a');
-        const caption = sectionCaption(section);
-        const headings = panel.querySelectorAll(':scope > text');
-
-        if (panel.dataset.sectionId !== section.id || panel.dataset.provider !== section.provider ||
-            panel.dataset.layout !== section.layout || panel.dataset.domain !== section.domain ||
-            headings.length !== 2 || headings[0].textContent !== section.label || headings[1].textContent !== caption ||
-            panel.getAttribute('aria-label') !== `${section.label} / ${caption}` || panel.closest('a') ||
-            cards.length !== section.rows.length || groups.length !== expected.size ||
-            links.length !== section.rows.filter(row => row.url).length) {
-            throw new Error('Invalid publication panel');
-        }
-
-        let groupIndex = 0;
-        for (const [label, rows] of expected) {
-            const group = groups[groupIndex++];
-            const heading = groupCaption(section.provider, label, rows);
-
-            if (group.dataset.group !== label || group.getAttribute('aria-label') !== heading ||
-                group.querySelector('text')?.textContent !== heading) {
-                throw new Error('Invalid publication group');
-            }
-        }
-
-        section.rows.forEach((row, i) => {
-            const card = cards[i];
-            const group = card.closest('[data-group]')?.dataset.group;
-
-            if (group !== (section.layout === 'grouped' ? row.group : undefined) || card.closest('a')) {
-                throw new Error('Invalid publication membership');
-            }
-
-            bindPublicationCard(card, section, row);
-        });
-    });
-}
-
-/** Restore timing whenever visibility or motion policy may have recreated CSS effects. */
-function syncProfileAnimations() {
-    const svg = document.querySelector('#profile-view svg');
-
-    if (!svg || !app.state || app.reducedMotion) return;
-
-    // CSS destroys effects for display:none and reduced motion. Query after layout or pause updates
-    // so fresh effects inherit the same timing when themes, layers, or responsive visibility change.
-    configureProfileAnimations(svg, Math.max(12, app.state.canvas.motion_seconds));
-}
-
-/** Apply numeric timing after sanitization without accepting inline SVG style declarations. */
-function configureProfileAnimations(svg, baseSeconds) {
-    for (const animation of svg.getAnimations({ subtree: true })) {
-        const target = animation.effect.target;
-        let duration;
-
-        if (['icon-orbit', 'icon-signal-wave', 'icon-pulse', 'icon-spark', 'icon-weight', 'icon-drift']
-            .includes(animation.animationName)) {
-            animation.effect.updateTiming(iconAnimationTiming(target));
-            continue;
-        }
-
-
-        switch (animation.animationName) {
-            case 'orbit':
-                duration = target.classList.contains('scan') ? 24 : baseSeconds + 26;
-                break;
-            case 'flow':
-                duration = baseSeconds;
-                break;
-            case 'pulse':
-                duration = 6;
-                break;
-            case 'icon-signal': {
-                const phase = target.classList.contains('icon-signal-phase-2') ? 2 :
-                    target.classList.contains('icon-signal-phase-1') ? 1 : 0;
-
-                animation.effect.updateTiming({ duration: 5400, delay: phase === 0 ? 0 : -1800 * phase });
-                continue;
-            }
-
-            case 'signal': {
-                const value = target.dataset.signalDelay ?? '';
-                const delay = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) * 1000 : NaN;
-
-                // Convert only finite nonpositive seconds to API numbers; untrusted CSS never reaches a style sink.
-                animation.effect.updateTiming({
-                    duration: 3600,
-                    delay: Number.isFinite(delay) && delay <= 0 ? delay : 0,
-                });
-
-                continue;
-            }
-
-            default:
-                continue;
-        }
-
-        animation.effect.updateTiming({ duration: duration * 1000 });
-    }
-}
-
-/** Admit bounded numeric timing only; CSS declarations never cross the authored-data boundary. */
-function iconAnimationTiming(target) {
-    const seconds = target.dataset.iconSeconds;
-    const delay = target.dataset.iconDelay;
-    const numeric = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
-
-    if (!numeric.test(seconds ?? '') || !numeric.test(delay ?? '') ||
-        Number(seconds) < 1 || Number(seconds) > 300 || Number(delay) < -300 || Number(delay) > 0) {
-        throw new Error('Invalid icon animation timing');
-    }
-
-    return { duration: Number(seconds) * 1000, delay: Number(delay) * 1000 };
-}
-
-/** Load the canonical renderer rather than maintaining a second factual layout. */
-async function loadProfile() {
-    const host = document.querySelector('#profile-view');
-    if (!app.renderer || app.archive) return;
-
-    const request = ++app.profileRequest;
-
-    try {
-        const path = `./sourcefield.${mediaLight.matches ? 'light' : 'dark'}.svg`;
-        const response = await fetch(path, { redirect: 'error' });
-
-        if (!response.ok) throw new Error('Profile unavailable');
-
-        const source = await response.text();
-
-        if (request !== app.profileRequest) return;
-
-        const svg = parseProfileSvg(source);
-        if (app.state) bindPublicationSections(svg, app.state.sections ?? []);
-        // The semantic list remains the complete accessible representation of the graphic.
-        svg.setAttribute('role', 'group');
-        svg.setAttribute('aria-label', 'Project field. Use the project list for details.');
-        host.replaceChildren(svg);
-        for (const element of svg.querySelectorAll('[data-node-id]')) {
-            const node = app.nodeById.get(element.dataset.nodeId)?.node;
-
-            if (!node || element.localName === 'a' || element.querySelector('a')) continue;
-
-            element.setAttribute('role', 'button');
-            element.setAttribute('tabindex', '0');
-            element.setAttribute('aria-label', `Details: ${node.label}`);
-            element.addEventListener('click', () => openDetails(node));
-            element.addEventListener('keydown', event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    openDetails(node);
-                }
-            });
-        }
-
-        updateProfileFilter();
-        updateMotionButton();
-    } catch {
-        if (request !== app.profileRequest) return;
-
-        host.textContent = 'The field image is unavailable. All project details are available below.';
-    }
-
-    updateLayer();
-}
-
-/** Apply namespace selection equally to spatial and semantic presentations. */
-function updateProfileFilter() {
-    app.dirty = true;
-    const label = app.domain === null ? 'All namespaces' : app.domainLabels.get(app.domain) ?? app.domain;
-    domainLabel.textContent = label;
-    domainButton.setAttribute('aria-label', `Change namespace filter, current selection ${label}`);
-
-    for (const element of document.querySelectorAll('#profile-view [data-domain]')) {
-        element.classList.toggle('is-filtered', app.domain !== null && element.dataset.domain !== app.domain);
-    }
-}
-
-/** Keep the approved profile primary and the exploratory graph an explicit layer. */
-function updateLayer() {
-    app.dirty = true;
-    const overview = app.layer === 'overview';
-    stage.classList.toggle('profile-mode', overview);
-    document.querySelector('#profile-view').hidden = !overview;
-    document.querySelector('#gesture-hint').hidden = overview;
-    intro.hidden = true;
-    glCanvas.hidden = overview;
-    labelCanvas.hidden = overview;
-    document.querySelector('.stage-vignette').hidden = overview;
-
-    for (const button of document.querySelectorAll('[data-layer]')) {
-        button.setAttribute('aria-pressed', String(button.dataset.layer === app.layer));
-    }
-
-    resize();
 }
 
 /** Same bound as the generator and the artifact validator. */
@@ -1929,6 +983,10 @@ async function loadHistory() {
 
     let request = 0;
     select.disabled = files.size === 0;
+    document.querySelector('#archive-close').addEventListener('click', () => {
+        select.value = '';
+        select.dispatchEvent(new Event('change'));
+    });
 
     select.addEventListener('change', async () => {
         const currentRequest = ++request;
@@ -1949,43 +1007,9 @@ async function loadHistory() {
                 throw new Error('Snapshot identity mismatch');
             }
 
-            const simulator = await createSimulator(state, state.nodes, state.edges);
+            if (currentRequest !== request) return;
 
-            if (currentRequest !== request) {
-                simulator.free?.();
-                return;
-            }
-
-            // The SVG represents live data only. Discard in-flight theme requests and
-            // detached handlers before replacing the graph with a different snapshot.
-            app.archive = selected;
-            app.profileRequest++;
-            document.querySelector('#profile-view').replaceChildren();
-            document.querySelector('[data-layer="overview"]').disabled = Boolean(selected);
-            app.simulator.free?.();
-            app.simulator = simulator;
-            app.engine = simulator.engineLabel;
-            app.state = state;
-            configureIdentity(state);
-            LOGICAL_WIDTH = state.canvas.width;
-            LOGICAL_HEIGHT = state.canvas.height;
-            app.nodes = state.nodes;
-            app.edges = state.edges;
-            app.nodeById = new Map(app.nodes.map((node, i) => [node.id, { node, index: i }]));
-            app.positions = new Float32Array(app.nodes.flatMap(node => [node.x, node.y]));
-
-            app.layer = 'systems';
-            document.querySelectorAll('[data-layer]').forEach(button =>
-                button.classList.toggle('is-active', button.dataset.layer === app.layer));
-            stateLabel.textContent = caption?.() ??
-                `STATE ${formatHash(state.semantic_hash)} / ${state.mode.toUpperCase()}`;
-            engineLabel.textContent = `${app.engine} / ${app.renderer.name}`;
-            renderMetrics();
-            renderNavigation();
-            resetView();
-            updateLayer();
-
-            if (!selected) void loadProfile();
+            showState(state, selected, caption?.());
         } catch {
             if (currentRequest !== request) return;
 
@@ -1995,8 +1019,7 @@ async function loadHistory() {
     });
 }
 
-
-/** Check optional collections before the active graph can be detached by a malformed archive. */
+/** Check optional collections before a malformed archive can replace the active graph. */
 function optionalList(values, accepts) {
     return values == null || (Array.isArray(values) && values.every(accepts));
 }
@@ -2023,7 +1046,7 @@ function validPurpose(edge) {
         publicationLabel(edge.purpose) && new TextEncoder().encode(edge.purpose).length <= 80;
 }
 
-/** Reject malformed presentation fields before any visible view or engine is replaced. */
+/** Reject malformed presentation fields before any visible view is replaced. */
 function validatePresentation(state) {
     const { presentation, profile } = state;
     const handle = profile.variant === 'organization' ? profile.organization : profile.username;
@@ -2291,7 +1314,7 @@ function validateSections(state) {
     }
 }
 
-/** Reject invalid snapshot geometry before replacing the active engine or graph. */
+/** Reject invalid snapshot geometry before replacing the active graph. */
 function validateState(state) {
     if (![3, 4].includes(state?.schema_version) || !Array.isArray(state.nodes) ||
         !Array.isArray(state.edges) || !state.canvas ||
@@ -2324,7 +1347,7 @@ function validateState(state) {
     for (const node of state.nodes) {
         if (!node || typeof node.id !== 'string' || identifiers.has(node.id) ||
             (node.icon != null && (!isText(node.icon) ||
-                !(['builtin:sourcefield', 'builtin:database-safe'].includes(node.icon) ||
+                !(Object.hasOwn(BUILTIN_ICONS, node.icon) ||
                     Object.hasOwn(state.icons ?? {}, node.icon)))) ||
             (node.radius != null && (!Number.isFinite(node.radius) || node.radius <= 0)) ||
             (node.surface_label != null && !isText(node.surface_label)) ||
@@ -2348,7 +1371,6 @@ function validateState(state) {
 
     return state;
 }
-
 
 boot().catch(() => {
     engineLabel.textContent = 'FIELD INITIALIZATION FAILED';

@@ -26,9 +26,10 @@ for directory in (Path("scripts"), Path("tests")):
     for path in directory.rglob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 PY
-node --check runtime/app.js
+for module in runtime/*.js; do
+  node --check "$module"
+done
 node --check crates/sourcefield-collector/src/providers/trust/npm-proof.cjs
-node --check runtime/simulation-fallback.js
 node --test tests/*.test.mjs
 
 for module in scripts/*.mjs tests/integration/*.mjs; do
@@ -41,7 +42,6 @@ done
 
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked
-cargo check -p sourcefield-wasm --target wasm32-unknown-unknown --locked
 cargo test --workspace --all-targets --locked
 cargo test --workspace --doc --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings

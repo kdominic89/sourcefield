@@ -1346,3 +1346,22 @@ fn orbital_usage_counts_each_layer_and_gradient_stop_on_every_reference() {
     assert!(valid.is_ok());
     assert!(over.unwrap_err().to_string().contains("rendered elements"));
 }
+
+#[test]
+fn the_browser_module_holds_the_same_builtin_artwork() {
+    let module = include_str!("../../../../runtime/builtin-icons.js");
+    let icons: std::collections::BTreeMap<_, _> = ["builtin:database-safe", "builtin:sourcefield"]
+        .into_iter()
+        .map(|name| (name, builtin_icon(name).unwrap()))
+        .collect();
+
+    // Compare text, because reading a decimal number back can change its last binary digit.
+    let expected = serde_json::to_string_pretty(&icons).unwrap();
+
+    assert!(
+        module
+            .replace('\r', "")
+            .ends_with(&format!("BUILTIN_ICONS = {expected};\n")),
+        "write runtime/builtin-icons.js again with the builtin_icons example"
+    );
+}

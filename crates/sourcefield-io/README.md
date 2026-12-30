@@ -1,7 +1,7 @@
 # Native I/O foundation
 
 This crate shares byte acquisition and SHA-256 mechanics between the CLI and
-workspace publisher. It is not part of the browser/WASM dependency path.
+workspace publisher. It is not part of the browser runtime.
 
 Callers retain path admission, symlink checks, regular-file requirements, maximum
 sizes, provenance validation, diagnostics, locking, and durability. These helpers

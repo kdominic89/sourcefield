@@ -2,10 +2,8 @@
 
 import json
 import os
-import re
 import subprocess
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
@@ -65,47 +63,6 @@ class VerificationGateTests(unittest.TestCase):
             self.assertFalse((root / "Cargo.lock").exists())
 
 
-class WasmFeatureContractTests(unittest.TestCase):
-    """Keep the optimizer's accepted features aligned with compiler output."""
-
-    def test_release_optimizer_accepts_compiler_features(self):
-        compiler = tomllib.loads((ROOT / ".cargo/config.toml").read_text())
-        policy = json.loads((ROOT / "tools/binaryen.json").read_text(encoding="ascii"))
-
-        flags = compiler["target"]["wasm32-unknown-unknown"]["rustflags"]
-        mapping = {
-            "bulk-memory": "bulk-memory",
-            "multivalue": "multivalue",
-            "mutable-globals": "mutable-globals",
-            "nontrapping-fptoint": "nontrapping-float-to-int",
-            "reference-types": "reference-types",
-            "sign-ext": "sign-ext",
-        }
-
-        result = subprocess.run(
-            ["rustc", "--print", "cfg", "--target", "wasm32-unknown-unknown", *flags],
-            check=True,
-            capture_output=True,
-            text=True,
-            cwd=ROOT,
-        )
-
-        features = re.findall(r'target_feature="([^"]+)"', result.stdout)
-        optimizer = policy["optimizer_flags"]
-
-        self.assertIsInstance(
-            optimizer, list, "Release optimization must remain enabled"
-        )
-        self.assertTrue(any(option.startswith("-O") for option in optimizer))
-        for feature in features:
-            self.assertIn(
-                feature,
-                mapping,
-                "Review new compiler features against optimizer capabilities",
-            )
-            self.assertIn(f"--enable-{mapping[feature]}", optimizer)
-
-
 class ToolAuthorityTests(unittest.TestCase):
     """Verify exact authored dependencies and every local/CI pin consumer."""
 
@@ -129,45 +86,20 @@ class ToolAuthorityTests(unittest.TestCase):
             self.assertEqual(entry["resolved"], f"https://registry.npmjs.org/{name}/-/{name}-{entry['version']}.tgz")
             self.assertRegex(entry["integrity"], r"^sha512-[A-Za-z0-9+/]{86}==$" )
 
-    def test_build_workflows_use_the_repository_owned_locked_toolchain(self):
+    def test_workflows_bind_the_runtime_before_they_use_it(self):
         # Arrange
-        paths = [ROOT / ".github/workflows/validate.yml", ROOT / ".github/workflows/release.yml"]
+        steps = {
+            "validate.yml": "bash scripts/verify.sh",
+            "release.yml": "scripts/release_package.py --target browser",
+        }
 
-        # Act
-        sources = [path.read_text(encoding="ascii") for path in paths]
+        for name, consumer in steps.items():
+            with self.subTest(workflow=name):
+                # Act
+                source = (ROOT / ".github/workflows" / name).read_text(encoding="ascii")
 
-        # Assert
-        for source in sources:
-            self.assertIn("bash scripts/build-wasm.sh", source)
-            self.assertNotIn("cargo install wasm-pack", source)
-
-    def test_binding_adapter_uses_the_exact_runtime_version_and_root_lock(self):
-        # Arrange
-        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
-        lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
-
-        # Act
-        dependencies = manifest["workspace"]["dependencies"]
-        support_versions = [p["version"] for p in lock["package"] if p["name"] == "wasm-bindgen-cli-support"]
-
-        # Assert
-        self.assertEqual(dependencies["wasm-bindgen"], dependencies["wasm-bindgen-cli-support"])
-        self.assertEqual(support_versions, [dependencies["wasm-bindgen"][1:]])
-        self.assertIn("tools/sourcefield-wasm", manifest["workspace"]["members"])
-        self.assertFalse((ROOT / "tools/sourcefield-wasm/Cargo.lock").exists())
-
-    def test_freshness_is_scheduled_read_only_and_never_creates_pull_requests(self):
-        source = (ROOT / ".github/workflows/tool-freshness.yml").read_text(encoding="ascii")
-
-        self.assertIn("schedule:", source)
-        self.assertIn("workflow_dispatch:", source)
-        self.assertIn("contents: read", source)
-        self.assertIn("persist-credentials: false", source)
-        self.assertIn("python3 scripts/tool_versions.py --check", source)
-        self.assertNotIn("--update", source)
-        self.assertNotIn("contents: write", source)
-        self.assertNotIn("pull-requests:", source)
-        self.assertNotIn("GH_TOKEN", source)
+                # Assert
+                self.assertLess(source.index("python3 scripts/runtime_manifest.py"), source.index(consumer))
 
     def test_dependabot_covers_authored_tools(self):
         """Check each independent tool location in the repository maintenance configuration."""

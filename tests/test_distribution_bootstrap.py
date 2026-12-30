@@ -220,7 +220,7 @@ class CompleteInstallationTests(unittest.TestCase):
 
                 self.assertEqual(executable.read_bytes(), b"synthetic executable")
                 self.assertTrue(
-                    (root / "installed/runtime/pkg/sourcefield_wasm_bg.wasm").is_file()
+                    (root / "installed/runtime/scene.js").is_file()
                 )
                 self.assertEqual(
                     json.loads((root / "installed/sourcefield.lock.json").read_text()),

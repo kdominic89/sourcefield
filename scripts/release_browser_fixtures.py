@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise all supported synthetic profile compositions in a real WASM-capable browser.
+"""Exercise all supported synthetic profile compositions in a real browser.
 
 Why Python: The CI runner prepares isolated TOML fixtures and checks output from both the CLI and Chromium.
 """
@@ -371,7 +371,7 @@ def verify_profiles(
         )
         subprocess.run(
             [sys.executable, "-B", str(root / "scripts/validate_artifact.py"),
-             "--root", str(consumer), "--config", str(config), "--require-wasm"],
+             "--root", str(consumer), "--config", str(config), "--require-runtime"],
             check=True,
         )
         # Validate real producer output; synthetic geometry alone can miss protocol drift.

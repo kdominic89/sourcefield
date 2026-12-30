@@ -342,28 +342,114 @@ fn go_version(name: &str, version: &str) -> Result<Semantic, PackageError> {
     let key = semantic(raw).ok_or(Invalid)?;
     let major = key.major;
     let last = name.rsplit('/').next().ok_or(Invalid)?;
-    let suffix = if name.starts_with("gopkg.in/") {
-        Some(last.rsplit_once(".v").ok_or(Invalid)?.1)
+    let gopkg = name.starts_with("gopkg.in/");
+    let suffix = if gopkg {
+        let part = last.rsplit_once(".v").ok_or(Invalid)?.1;
+
+        Some(part.strip_suffix("-unstable").unwrap_or(part))
     } else {
         last.strip_prefix('v')
             .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
     };
+
+    // Go's CheckPathMajor accepts the old v0.0.0 pseudo-version encoding
+    // for gopkg.in .v1 only. Do not admit ordinary v0 tags or arbitrary RCs.
+    let historical = gopkg
+        && suffix == Some("1")
+        && version.starts_with("v0.0.0-")
+        && version.len() == "v0.0.0-".len() + 14 + 1 + 12
+        && pseudo(version);
+
     match suffix {
-        Some(part)
-            if part != major.to_string() || (major < 2 && !name.starts_with("gopkg.in/")) =>
-        {
+        Some(part) if !historical && (part != major.to_string() || (major < 2 && !gopkg)) => {
             return Err(Invalid);
         }
         None if major > 1 && !raw.ends_with("+incompatible") => return Err(Invalid),
         _ => (),
     }
+
     if raw.contains('+') && (!raw.ends_with("+incompatible") || suffix.is_some() || major < 2) {
         return Err(Invalid);
     }
+
     Ok(key)
 }
 
-/// Resolve listed Go tags and explicit pseudo-versions against the head's
+/// Sorted, disjoint intervals shared by compatibility and version selection.
+struct Retractions(Vec<(Semantic, Semantic)>);
+
+impl Retractions {
+    fn parse(name: &str, ranges: &[(String, String)]) -> Result<Self, PackageError> {
+        let mut intervals = Vec::with_capacity(ranges.len());
+
+        for (lo, hi) in ranges {
+            let start = go_version(name, lo)?;
+            let end = go_version(name, hi)?;
+
+            if end < start {
+                return Err(Invalid);
+            }
+
+            intervals.push((start, end));
+        }
+
+        intervals.sort_unstable();
+
+        // Merge in place so overlapping intervals cannot force a scan per tag.
+        intervals.dedup_by(|(start, end), (_, previous_end)| {
+            if *start > *previous_end {
+                return false;
+            }
+
+            if *end > *previous_end {
+                std::mem::swap(end, previous_end);
+            }
+
+            true
+        });
+
+        Ok(Self(intervals))
+    }
+
+    fn contains(&self, key: &Semantic) -> bool {
+        let index = self.0.partition_point(|(_, end)| end < key);
+
+        self.0.get(index).is_some_and(|(lo, _)| lo <= key)
+    }
+}
+
+/// Find the highest allowed compatible tag for Go's module transition check.
+/// SemVer precedence alone applies here, before stable releases are preferred.
+pub fn go_compatibility_probe<'a>(
+    name: &str,
+    versions: &'a [String],
+    ranges: &[(String, String)],
+) -> Result<Option<&'a str>, PackageError> {
+    let retracted = Retractions::parse(name, ranges)?;
+    let mut best = None;
+    let mut legacy = BTreeSet::new();
+
+    for version in versions {
+        let key = go_version(name, version)?;
+
+        if version.ends_with("+incompatible") {
+            // These tags may be excluded before select_go can validate them.
+            if !legacy.insert(version) {
+                return Err(Invalid);
+            }
+
+            continue;
+        }
+
+        if !retracted.contains(&key) && best.as_ref().is_none_or(|(prior, _)| key > *prior) {
+            best = Some((key, version.as_str()));
+        }
+    }
+
+    Ok(best.map(|(_, version)| version))
+}
+
+/// Rank compatibility-filtered Go tags and explicit pseudo-versions against
 /// inclusive retraction intervals. Never substitute an absent ordinary tag.
 pub fn select_go<'a>(
     name: &str,
@@ -371,38 +457,15 @@ pub fn select_go<'a>(
     versions: &'a [String],
     ranges: &[(String, String)],
 ) -> Result<&'a str, PackageError> {
-    let mut intervals = Vec::new();
-    for (lo, hi) in ranges {
-        let start = go_version(name, lo)?;
-        let end = go_version(name, hi)?;
-        if end < start {
-            return Err(Invalid);
-        }
-        intervals.push((start, end));
-    }
-    intervals.sort_unstable();
-    // Merge once so hostile, overlapping intervals cannot force a scan per tag.
-    let mut merged: Vec<(Semantic, Semantic)> = Vec::new();
-    for (lo, hi) in intervals {
-        if let Some((_, end)) = merged.last_mut()
-            && lo <= *end
-        {
-            if hi > *end {
-                *end = hi;
-            }
-        } else {
-            merged.push((lo, hi));
-        }
-    }
+    let retracted = Retractions::parse(name, ranges)?;
+    let mut candidates = Vec::with_capacity(versions.len());
+    let pin = (pseudo(selector) && !versions.iter().any(|v| v == selector)).then_some(selector);
 
-    let mut candidates = Vec::new();
-    let pin = pseudo(selector).then_some(selector);
     for version in versions.iter().map(String::as_str).chain(pin) {
-        let key = go_version(name, version)?;
-        let index = merged.partition_point(|(_, end)| *end < key);
-        let withdrawn = merged.get(index).is_some_and(|(lo, _)| *lo <= key);
+        let withdrawn = !ranges.is_empty() && retracted.contains(&go_version(name, version)?);
         candidates.push(Candidate::new(version, withdrawn));
     }
+
     select(Provider::GoModules, name, selector, candidates)
 }
 
@@ -713,6 +776,73 @@ mod tests {
         let order = versions.map(opam);
 
         assert!(order.is_sorted());
+    }
+
+    #[test]
+    fn go_accepts_historical_gopkg_v1_pseudo_versions() {
+        let pin = "v0.0.0-20161208181325-20d25e280405";
+
+        let accepted = valid_selector(GoModules, "gopkg.in/check.v1", pin, None);
+
+        assert!(accepted);
+    }
+
+    #[test]
+    fn go_limits_the_gopkg_exception_to_the_original_path_and_pseudo_format() {
+        let cases = [
+            ("gopkg.in/check.v1", "v0.0.0"),
+            ("gopkg.in/check.v1", "v0.0.0-rc.1"),
+            ("gopkg.in/check.v1", "v0.0.0-rc.20201130134442-10cb98267c6c"),
+            ("gopkg.in/check.v2", "v0.0.0-20201130134442-10cb98267c6c"),
+            ("example.com/check/v2", "v0.0.0-20201130134442-10cb98267c6c"),
+        ];
+
+        for (name, pin) in cases {
+            let accepted = valid_selector(GoModules, name, pin, None);
+
+            assert!(!accepted, "{name} {pin}");
+        }
+    }
+
+    #[test]
+    fn go_merges_overlapping_retractions_before_choosing_the_compatibility_probe() {
+        let versions = [
+            "v1.0.0",
+            "v1.1.0",
+            "v1.4.0",
+            "v1.8.0",
+            "v2.0.0+incompatible",
+        ]
+        .map(String::from);
+
+        let ranges = [
+            ("v1.3.0".into(), "v1.8.0".into()),
+            ("v1.2.0".into(), "v1.3.0".into()),
+            ("v1.1.0".into(), "v1.4.0".into()),
+        ];
+
+        let selected = go_compatibility_probe("example.com/kit", &versions, &ranges);
+
+        assert_eq!(selected, Ok(Some("v1.0.0")));
+    }
+
+    #[test]
+    fn go_rejects_reversed_legacy_retractions() {
+        let versions = ["v1.0.0", "v2.0.0+incompatible"].map(String::from);
+        let ranges = [("v2.1.0+incompatible".into(), "v2.0.0+incompatible".into())];
+
+        let selected = go_compatibility_probe("example.com/kit", &versions, &ranges);
+
+        assert_eq!(selected, Err(Invalid));
+    }
+
+    #[test]
+    fn go_never_hides_duplicate_legacy_tags_behind_a_compatibility_filter() {
+        let versions = ["v2.0.0+incompatible", "v1.0.0", "v2.0.0+incompatible"].map(String::from);
+
+        let selected = go_compatibility_probe("example.com/kit", &versions, &[]);
+
+        assert_eq!(selected, Err(Invalid));
     }
 
     #[test]

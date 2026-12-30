@@ -767,6 +767,303 @@ async fn go_rejects_wrong_module_major_and_info_version() {
     }
 }
 
+const BASE: &str = "example.com/kit";
+const MIXED: &str = "v2.0.0+incompatible\nv1.0.0\nv2.0.3+incompatible";
+const MODULAR: &str = "module example.com/kit\ngo 1.20\n";
+const SYNTHETIC: &str = "module example.com/kit\n";
+
+#[tokio::test]
+async fn go_uses_the_modular_authority_before_ranking_legacy_tags() {
+    // Arrange
+    let docs = vec![
+        MIXED.into(),
+        MODULAR.into(),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v1.0.0");
+    assert_eq!(urls.len(), 3);
+    assert!(urls[1].ends_with("/v1.0.0.mod"));
+}
+
+#[tokio::test]
+async fn go_uses_exact_legacy_file_bytes_instead_of_trimming_directives() {
+    // Arrange
+    let docs = vec![
+        MIXED.into(),
+        format!("{SYNTHETIC}\n"),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    // Act
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v1.0.0");
+}
+
+#[tokio::test]
+async fn go_keeps_incompatible_releases_for_a_synthetic_module() {
+    // Arrange
+    let docs = vec![
+        MIXED.into(),
+        SYNTHETIC.into(),
+        SYNTHETIC.into(),
+        json!({"Version":"v2.0.3+incompatible"}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v2.0.3+incompatible");
+    assert_eq!(urls.len(), 4);
+    assert!(urls[1].ends_with("/v1.0.0.mod"));
+    assert!(urls[2].ends_with("/v2.0.3+incompatible.mod"));
+}
+
+#[tokio::test]
+async fn go_accepts_an_explicit_unwithdrawn_legacy_pin_despite_a_modular_head() {
+    // Arrange
+    let docs = vec![
+        MIXED.into(),
+        MODULAR.into(),
+        SYNTHETIC.into(),
+        json!({"Version":"v2.0.0+incompatible"}).to_string(),
+    ];
+
+    // Act
+    let (release, _) = run(GoModules, BASE, "v2.0.0+incompatible", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v2.0.0+incompatible");
+}
+
+#[tokio::test]
+async fn go_range_retraction_beats_an_explicit_legacy_pin() {
+    // Arrange
+    let docs = vec![
+        MIXED.into(),
+        format!("{MODULAR}retract [v2.0.0+incompatible, v2.0.3+incompatible]\n"),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "v2.0.3+incompatible", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(urls.len(), 2);
+    assert!(urls[1].ends_with("/v1.0.0.mod"));
+}
+
+#[tokio::test]
+async fn go_probes_the_highest_compatible_prerelease_before_reading_stable_retractions() {
+    // Arrange
+    let docs = vec![
+        format!("{MIXED}\nv1.1.0-rc.1"),
+        MODULAR.into(),
+        format!("{MODULAR}retract v2.0.3+incompatible\n"),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v1.0.0");
+    assert_eq!(urls.len(), 4);
+    assert!(urls[1].ends_with("/v1.1.0-rc.1.mod"));
+    assert!(urls[2].ends_with("/v1.0.0.mod"));
+}
+
+#[tokio::test]
+async fn go_rechecks_compatibility_after_the_authority_retracts_itself() {
+    // Arrange
+    let docs = vec![
+        format!("{MIXED}\nv1.1.0"),
+        format!("{MODULAR}retract v1.1.0\n"),
+        SYNTHETIC.into(),
+        SYNTHETIC.into(),
+        json!({"Version":"v2.0.3+incompatible"}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v2.0.3+incompatible");
+    assert!(urls[1].ends_with("/v1.1.0.mod"));
+    assert!(urls[2].ends_with("/v1.0.0.mod"));
+    assert!(urls[3].ends_with("/v2.0.3+incompatible.mod"));
+}
+
+#[tokio::test]
+async fn go_keeps_a_compatible_prerelease_when_no_compatible_stable_tag_exists() {
+    // Arrange
+    let docs = vec![
+        "v1.0.0-rc.1\nv2.0.0+incompatible".into(),
+        MODULAR.into(),
+        json!({"Version":"v1.0.0-rc.1"}).to_string(),
+    ];
+
+    // Act
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v1.0.0-rc.1");
+}
+
+#[tokio::test]
+async fn go_preserves_a_legacy_only_history() {
+    // Arrange
+    let docs = vec![
+        "v2.0.0+incompatible".into(),
+        SYNTHETIC.into(),
+        json!({"Version":"v2.0.0+incompatible"}).to_string(),
+    ];
+
+    // Act
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v2.0.0+incompatible");
+}
+
+#[tokio::test]
+async fn go_renamed_authority_does_not_invalidate_an_older_matching_pin() {
+    // Arrange
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        "module example.com/replacement".into(),
+        MODULAR.into(),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    // Act
+    let (release, _) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "v1.0.0");
+}
+
+#[tokio::test]
+async fn go_renamed_authority_can_still_retract_an_old_pin() {
+    // Arrange
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        "module example.com/replacement\nretract v1.0.0".into(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(urls.len(), 2);
+}
+
+#[tokio::test]
+async fn go_renamed_selected_tag_cannot_borrow_the_authority_identity() {
+    // Arrange
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        MODULAR.into(),
+        "module example.com/replacement".into(),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(urls.len(), 3);
+}
+
+#[tokio::test]
+async fn go_legacy_gopkg_v1_pseudo_pin_keeps_the_exact_proxy_identity() {
+    // Arrange
+    let pin = "v0.0.0-20201130134442-10cb98267c6c";
+    let name = "gopkg.in/check.v1";
+    let docs = vec![
+        "v1.0.0".into(),
+        format!("module {name}"),
+        format!("module {name}"),
+        json!({"Version":pin}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, name, pin, None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, pin);
+    assert!(urls[2].ends_with(&format!("/{pin}.mod")));
+}
+
+#[tokio::test]
+async fn go_retraction_head_cannot_declare_multiple_module_paths() {
+    // Arrange
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        format!("{MODULAR}module example.com/renamed"),
+        MODULAR.into(),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(urls.len(), 2);
+}
+
+#[tokio::test]
+async fn go_rejects_malformed_authority_even_if_the_pin_is_older() {
+    // Arrange
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        "module ../outside\nretract v1.0.0".into(),
+    ];
+
+    // Act
+    let (release, _) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn go_hides_a_legacy_prerelease_when_the_compatible_head_has_a_module_file() {
+    // Arrange
+    let docs = vec!["v2.0.0-rc.1+incompatible\nv1.0.0".into(), MODULAR.into()];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "prerelease", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(urls.len(), 2);
+}
+
+#[tokio::test]
+async fn go_does_not_infer_synthetic_metadata_when_the_compatibility_probe_is_missing() {
+    // Arrange
+    let docs = vec![MIXED.into(), String::new()];
+
+    // Act
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(urls.len(), 2);
+    assert!(urls[1].ends_with("/v1.0.0.mod"));
+}
+
 fn composer(delta: Value) -> String {
     json!({"minified":"composer/2.0","packages":{"kit/log":[
         {"name":"kit/log","version":"dev-main","version_normalized":"dev-main"},

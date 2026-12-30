@@ -36,6 +36,7 @@ fn mixed_profile() -> (Vec<Distribution>, Snapshot) {
         let mut facts = ReleaseFacts::default();
 
         match provider {
+            Provider::GoModules => facts.evidence.push(packages::GO_POLICY.into()),
             Provider::NuGet => facts.metrics.push(PublicationMetric {
                 kind: "downloads".into(),
                 period: "lifetime".into(),

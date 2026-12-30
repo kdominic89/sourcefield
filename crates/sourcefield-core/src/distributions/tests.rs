@@ -434,3 +434,51 @@ fn section_capacity_is_independent_of_the_member_count() {
     assert!(limit.is_ok());
     assert!(above.unwrap_err().to_string().contains("section capacity"));
 }
+
+/// Keep root-only Go hosts distinct from names that require an MCP server path.
+#[test]
+fn provider_identity_allows_go_module_roots_only_on_valid_hosts() {
+    // Arrange
+    let names = [
+        "gotest.tools",
+        "gotest.tools/Lib",
+        "gotest",
+        "Gotest.tools",
+        "go..tools",
+        "-go.tools",
+        "go_test.tools",
+        "gotest.tools/",
+        "gotest.tools/../demo",
+    ];
+
+    // Act
+    let results = names.map(|name| Provider::GoModules.canonical(name));
+
+    // Assert
+    assert_eq!(
+        results,
+        [
+            Some("gotest.tools".into()),
+            Some("gotest.tools/Lib".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+    );
+}
+
+#[test]
+fn provider_identity_keeps_the_mcp_path_mandatory() {
+    // Arrange
+    let name = "gotest.tools";
+
+    // Act
+    let result = Provider::McpRegistry.canonical(name);
+
+    // Assert
+    assert_eq!(result, None);
+}

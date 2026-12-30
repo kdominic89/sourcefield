@@ -103,7 +103,7 @@ async function archiveFixtures() {
     };
     const modern = {
         ...legacy, semantic_hash: '2222222222222222', schema_version: 4, sections,
-        canvas: { width: 1800, height: 6000 }, stats: { package_count: 11 },
+        canvas: { width: 1800, height: 6000 }, stats: { package_count: 12 },
     };
     const broken = structuredClone(modern);
     broken.semantic_hash = '3333333333333333';
@@ -140,7 +140,7 @@ export async function checkMixedHistory(page, base, fallback) {
     await page.waitForSelector('#publication-sections button');
     assert.ok((await page.locator('#engine-label').textContent()).includes(fallback ? 'JAVASCRIPT' : 'RUST/WASM'));
     await checkMembers(page, modern.sections);
-    assert.match(await page.locator('#metrics').textContent(), /PACKAGES 11/);
+    assert.match(await page.locator('#metrics').textContent(), /PACKAGES 12/);
     assert.equal(await page.locator('#publication-sections b').count(), 0);
 
     const button = page.locator('#publication-sections button').first();

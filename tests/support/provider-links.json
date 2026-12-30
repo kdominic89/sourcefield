@@ -166,5 +166,35 @@
     "name": "demo",
     "version": "1.0.0",
     "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "gotest.tools",
+    "version": "v2.2.0+incompatible",
+    "url": "https://pkg.go.dev/gotest.tools@v2.2.0%2Bincompatible"
+  },
+  {
+    "provider": "go-modules",
+    "name": "go..tools",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "go_test.tools",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "gotest.tools/",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "mcp-registry",
+    "name": "gotest.tools",
+    "version": "1.0.0",
+    "url": null
   }
 ]

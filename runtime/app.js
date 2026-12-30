@@ -1864,7 +1864,7 @@ function publicationIdentity(provider, name) {
                 /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/.test(name) ? name : null;
         case 'crates-io': return /^[a-z][\w-]{0,63}$/i.test(name) ? lower : null;
         case 'pypi': return /^[\da-z](?:[\w.-]*[\da-z])?$/i.test(name) ? lower.replace(/[._-]+/g, '-') : null;
-        case 'go-modules':
+        case 'go-modules': return /^(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[\w.-]+)*$/.test(name) ? name : null;
         case 'mcp-registry': return /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:\/[\w.-]+)+$/.test(name) ? name : null;
         case 'packagist': return pair && name === lower ? name : null;
         case 'hex': return /^[a-z0-9_]+$/.test(name) ? name : null;

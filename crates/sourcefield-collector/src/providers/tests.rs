@@ -1,5 +1,6 @@
 //! Exercise the real dispatch, scheduling and candidate boundary without network access.
 
+mod go_recovery;
 mod matrix;
 mod references;
 

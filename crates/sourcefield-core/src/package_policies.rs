@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use pep440_rs::{Version as Python, VersionSpecifiers};
+use pep440_rs::{Version as Python, VersionSpecifier};
 use semver::Version as Semantic;
 
 use crate::Provider;
@@ -446,7 +446,8 @@ pub fn python_post_release(value: &str) -> Option<String> {
     Some(version.to_string())
 }
 
-/// Check an optional interpreter version against Requires-Python and interpreter wheel tags.
+/// Check interpreter wheel tags and valid Requires-Python constraints for the target.
+/// Malformed metadata does not invalidate a release or relax a wheel tag.
 pub fn python_compatible(
     target: Option<&str>,
     requires: Option<&str>,
@@ -455,10 +456,12 @@ pub fn python_compatible(
     let Some(target) = target else {
         return Ok(true);
     };
+
     let interpreter = python(target).ok_or(Invalid)?;
     let [major, minor, ..] = interpreter.release() else {
         return Err(Invalid);
     };
+
     if let Some(tags) = wheel_tags {
         let version = format!("{major}{minor}");
         if !tags.split('.').any(|tag| {
@@ -469,11 +472,23 @@ pub fn python_compatible(
         }
     }
 
-    let bounds = requires
-        .unwrap_or_default()
-        .parse::<VersionSpecifiers>()
-        .map_err(|_| Invalid)?;
-    Ok(bounds.contains(&interpreter))
+    // Like packaging, skip empty clauses but preserve the remaining constraints.
+    // Do not stop at a mismatch: pip ignores the whole field if any clause is invalid.
+    let mut compatible = true;
+
+    for clause in requires.unwrap_or_default().split(',').map(str::trim) {
+        if clause.is_empty() {
+            continue;
+        }
+
+        let Ok(bound) = clause.parse::<VersionSpecifier>() else {
+            return Ok(true);
+        };
+
+        compatible &= bound.contains(&interpreter);
+    }
+
+    Ok(compatible)
 }
 
 /// Maven's declared release can differ from latest. Exact versions must be present too.
@@ -546,18 +561,48 @@ mod tests {
     }
 
     #[test]
-    fn python_rejects_malformed_and_accepts_compound_specifiers() {
+    fn python_enforces_valid_clauses_even_with_empty_entries() {
         let cases = [
-            ("~=3.10, !=3.10.*, <4", Ok(true)),
-            (">=3.12", Ok(false)),
-            (">=3.8, <=3.*", Err(Invalid)),
+            ("~=3.10, !=3.10.*, <4", true),
+            (">=3.13,", false),
+            (", >=3.9, ,!=3.12.*,,", false),
+            (" , , ", true),
         ];
 
         for (requirement, expected) in cases {
-            let result = python_compatible(Some("3.11"), Some(requirement), None);
+            let result = python_compatible(Some("3.12"), Some(requirement), None);
 
-            assert_eq!(result, expected);
+            assert_eq!(result, Ok(expected), "{requirement}");
         }
+    }
+
+    #[test]
+    fn python_ignores_the_entire_invalid_requirement_in_any_order() {
+        let cases = [">=3.6.*", ">= '2.7'", ">=3.13, <=3.*", "<=3.*, >=3.13"];
+
+        for requirement in cases {
+            let result = python_compatible(Some("3.12"), Some(requirement), None);
+
+            assert_eq!(result, Ok(true), "{requirement}");
+        }
+    }
+
+    #[test]
+    fn python_invalid_metadata_cannot_override_a_wheel_tag() {
+        let requirement = ">=3.6.*";
+
+        let result = python_compatible(Some("3.12"), Some(requirement), Some("cp311"));
+
+        assert_eq!(result, Ok(false));
+    }
+
+    #[test]
+    fn python_invalid_metadata_cannot_make_an_invalid_target_valid() {
+        let target = "broken";
+
+        let result = python_compatible(Some(target), Some(">=3.6.*"), None);
+
+        assert_eq!(result, Err(Invalid));
     }
 
     #[test]

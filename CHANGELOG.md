@@ -32,6 +32,9 @@ records actual publication and its date. Unassigned future changes belong under 
   PyPI post releases and distinguish confirmed npm withdrawals from missing packages.
 - Ignore local builds and legacy files that cannot be matched to a public
   PyPI release. Keep project identity and artifact digest checks strict.
+- Ignore malformed PyPI interpreter requirements without dropping valid
+  constraints around empty clauses. Skip wheels with unsupported filenames
+  so older files cannot block a strict refresh.
 - Read large PyPI indexes in bounded ranges and resolve all project selectors
   from the same revision. Reject incomplete or conflicting responses.
 - Count published packages and modules once across channels and omit incomparable totals.

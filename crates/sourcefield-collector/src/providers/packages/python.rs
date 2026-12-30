@@ -202,6 +202,15 @@ fn artifact<'a>(
     filename: &'a str,
     advertised: Option<&IndexVersions<'a>>,
 ) -> Result<Option<Artifact<'a>>, Failure> {
+    // Legacy wheels can use commas instead of dots between tags. Never
+    // rewrite an unsupported filename or let it invalidate unrelated files.
+    if !filename
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-+!".contains(&b))
+    {
+        return Ok(None);
+    }
+
     let identity = if let Some(wheel) = filename.strip_suffix(".whl") {
         wheel_identity(name, wheel).map(|(version, tags)| (version, Some(tags)))
     } else if let Some(stem) = filename
@@ -233,13 +242,6 @@ fn artifact<'a>(
     let Some(version) = version else {
         return Ok(None);
     };
-
-    if !filename
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"._-+!".contains(&b))
-    {
-        return Err(Failure::Invalid);
-    }
 
     Ok(Some(Artifact { version, tags }))
 }

@@ -146,6 +146,13 @@ workflow = ".github/workflows/check-listing.yml"
   An exact pin with no eligible file cannot float to another release. For post
   releases, `3.1.26-1` and `3.1.26.post1` can identify the same release. The
   index supplies the spelling for the link.
+  Unsupported filenames, including wheels with comma-separated interpreter
+  tags, cannot contribute files to a release. With a Python target, Sourcefield
+  checks interpreter tags and each file's `Requires-Python` field independently.
+  Empty clauses leave other constraints intact, so `>=3.13,` excludes 3.12.
+  An invalid clause such as `>=3.6.*` makes the whole field unusable. Treat it
+  as absent to avoid silently selecting an older release. A non-null field of
+  the wrong JSON type still fails validation.
   One Simple index supplies all selectors for a project and Python target.
   Sourcefield requests up to 8 MiB per response with identity encoding. Larger
   indexes require contiguous byte ranges with the same strong ETag, total length

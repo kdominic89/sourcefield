@@ -255,13 +255,13 @@ fn validate_configuration(
         || !matches!(config.render.detail_level.as_str(), "abstract" | "detailed")
         || config.collection.repository_limit == 0
         || config.collection.repository_limit > 1000
-        || config.collection.history_limit == 0
-        || config.collection.history_limit > crate::MAX_HISTORY_ENTRIES
     {
         return Err(ValidationError::InvalidValue(
             "render or collection settings".into(),
         ));
     }
+
+    crate::HistoryRetention::from_config(&config.collection)?;
 
     if let Some(maintainer) = &config.profile.maintainer {
         validate_maintainer(maintainer)?;

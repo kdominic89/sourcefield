@@ -10,7 +10,7 @@ pub const MAX_RELEASE_MAJOR: u32 = 999;
 pub(crate) const MAX_PACKAGE_ID_BYTES: usize = 100;
 
 /// Maximum number of retained semantic history entries accepted by configuration and storage.
-pub const MAX_HISTORY_ENTRIES: usize = 256;
+pub const MAX_HISTORY_ENTRIES: usize = 1_024;
 /// Maximum graph nodes accepted by generation and interactive simulation.
 pub const MAX_GRAPH_NODES: usize = 512;
 /// Maximum graph edges accepted by generation and interactive simulation.

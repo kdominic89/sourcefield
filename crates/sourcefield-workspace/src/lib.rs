@@ -29,6 +29,9 @@ const MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 pub struct HistoryIndex {
     /// Schema shared by the index and its referenced states.
     pub schema_version: u32,
+    /// Daily counters and changes next to the index, absent without a daily policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     /// Explicit entries, including an empty array when no archives have been published.
     pub states: Vec<HistoryEntry>,
 }
@@ -37,13 +40,14 @@ impl Default for HistoryIndex {
     fn default() -> Self {
         Self {
             schema_version: sourcefield_core::STATE_SCHEMA_VERSION,
+            timeline: None,
             states: Vec::new(),
         }
     }
 }
 
 /// Required metadata for one immutable graph archive.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryEntry {
     /// Explicit archive reader for mixed history. Legacy index 3 implies schema 3.
@@ -138,6 +142,7 @@ pub struct Transaction {
     previous: OwnershipManifest,
     staged: BTreeMap<String, String>,
     authored: BTreeSet<String>,
+    absent: BTreeSet<String>,
     expected: BTreeMap<String, Option<String>>,
     _lock: LockGuard,
     prepared: bool,
@@ -220,6 +225,7 @@ impl Transaction {
             previous,
             staged: BTreeMap::new(),
             authored: BTreeSet::new(),
+            absent: BTreeSet::new(),
             expected,
             _lock: lock,
             prepared: false,
@@ -303,6 +309,38 @@ impl Transaction {
 
         self.stage_checked(&key, bytes, expected_sha256)?;
         self.authored.insert(key);
+
+        Ok(())
+    }
+
+    /// Carry over every published file outside a selected part of the output.
+    ///
+    /// A command that replaces one part would otherwise remove all other owned files. Ignored
+    /// build output is missing in a fresh clone and stays owned without being created.
+    pub fn restage_except(&mut self, replaced: impl Fn(&Path) -> bool) -> Result<()> {
+        let owned = self.previous.files.keys().map(|key| (key.clone(), false));
+        let authored = self.previous.authored_files.keys();
+        let files: Vec<_> = owned
+            .chain(authored.map(|key| (key.clone(), true)))
+            .filter(|(key, _)| !replaced(Path::new(key)))
+            .collect();
+
+        for (key, authored) in files {
+            let path = safe_path(&self.root, &key)?;
+            let Some(digest) = digest_optional(&path)? else {
+                if !authored {
+                    self.absent.insert(key);
+                }
+
+                continue;
+            };
+
+            if authored {
+                self.stage_authored(&key, &fs::read(path)?, Some(&digest))?;
+            } else {
+                self.stage_reader(&key, File::open(path)?)?;
+            }
+        }
 
         Ok(())
     }
@@ -404,6 +442,12 @@ impl Transaction {
                 .staged
                 .iter()
                 .filter(|(key, _)| !self.authored.contains(*key))
+                .chain(
+                    self.previous
+                        .files
+                        .iter()
+                        .filter(|(key, _)| self.absent.contains(*key)),
+                )
                 .map(|(key, digest)| (key.clone(), digest.clone()))
                 .collect(),
             authored_files: self

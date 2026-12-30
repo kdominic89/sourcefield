@@ -11,7 +11,10 @@ from pathlib import Path
 from sourcefield_tools.artifacts import digest_file, load_json, require
 from sourcefield_tools.distributions import validate_distributions, validate_package_totals, validate_sections
 from sourcefield_tools.observations import timestamp, validate_projection_inputs, validate_snapshot
+from sourcefield_tools.timeline import validate_timeline
 
+# Same bound as MAX_HISTORY_ENTRIES in the Rust core and the browser runtime.
+MAX_HISTORY_ENTRIES = 1_024
 ROLES = {
     "resolved-config.json", "source-snapshot.json", "render-snapshot.json",
     "import-capture.json", "layout.json", "profile-state.json",
@@ -63,11 +66,16 @@ def validate_history(directory: Path) -> None:
 
     index = load_json(path)
     schema = index["schema_version"]
-    require(set(index) == {"schema_version", "states"} and type(schema) is int and schema in (3, 4)
-            and isinstance(index["states"], list) and len(index["states"]) <= 256, "unsupported history index")
+    fields = {"schema_version", "states"} | ({"timeline"} if "timeline" in index else set())
+    require(set(index) == fields and type(schema) is int and schema in (3, 4)
+            and isinstance(index["states"], list) and len(index["states"]) <= MAX_HISTORY_ENTRIES, "unsupported history index")
     seen = set()
     for entry in index["states"]:
         _archive(schema, entry, directory, seen)
+
+    if "timeline" in index:
+        require(index["timeline"] == "timeline.json", "unsupported history timeline name")
+        validate_timeline(load_json(directory / "timeline.json"))
 
 
 def _resolved_distribution(authored: dict, scope: str = "") -> dict:

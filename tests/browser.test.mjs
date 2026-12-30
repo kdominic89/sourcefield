@@ -652,6 +652,70 @@ for (const [name, entry] of [
     });
 }
 
+/** Two days of one package and one project, with a full state for the first day only. */
+function dailyHistory() {
+    const pack = { provider: 'nuget', id: 'Example' };
+
+    return { schema_version: 1, dates: ['2026-09-05', '2026-09-06'], since: { nuget: { '2026-09-06': '2026-09-05' } },
+        series: [{ ...pack, kind: 'downloads', period: 'lifetime', values: [1200, 1234] }],
+        changes: [
+            { date: '2026-09-05', kind: 'project-added', id: 'example', label: 'Example' },
+            { ...pack, date: '2026-09-05', kind: 'package-added' },
+            { ...pack, date: '2026-09-05', kind: 'baseline', channel: 'latest', to: '1.0.0' },
+            { ...pack, date: '2026-09-06', kind: 'version', channel: 'latest', from: '1.0.0', to: '1.1.0' },
+            { ...pack, date: '2026-09-06', kind: 'version', channel: '1', to: '1.1.0' },
+        ] };
+}
+
+test('daily history offers every day with exact numbers and the nearest full state', async () => {
+    const harness = await browserHarness();
+    harness.context.timeline = dailyHistory();
+    harness.context.entries = [{ hash: 'ABCDEF0123456789', generated_at: '2026-09-05T23:00:00Z' }];
+
+    const choices = harness.evaluate('historyChoices(entries, validatedTimeline(timeline))');
+
+    assert.deepEqual([...choices].map(choice => [choice.value, choice.caption()]), [
+        ['2026-09-06', '2026-09-06 / NuGet 1,234 downloads / 1 updated / field from 2026-09-05'],
+        ['2026-09-05', '2026-09-05 / NuGet 1,200 downloads / 2 added'],
+    ]);
+});
+
+const timelines = JSON.parse(await readFile(new URL('./fixtures/timelines.json', import.meta.url), 'utf8'));
+
+for (const { name, valid, timeline } of timelines) {
+    test(`daily history ${valid ? 'accepts' : 'rejects'}: ${name}`, async () => {
+        const harness = await browserHarness();
+        harness.context.timeline = timeline;
+        const parse = () => harness.evaluate('validatedTimeline(timeline)');
+
+        if (valid) assert.equal(parse(), timeline);
+        else assert.throws(parse);
+    });
+}
+
+test('daily history finds the closest state on both sides and the last one of a day', async () => {
+    const harness = await browserHarness();
+    const days = ['2026-09-01', '2026-09-03', '2026-09-07', '2026-09-08'];
+    harness.context.timeline = { dates: days, series: [], changes: [] };
+    harness.context.entries = ['2026-09-08T20:00:00Z', '2026-09-08T06:00:00Z', '2026-09-02T00:00:00Z']
+        .map(generated_at => ({ generated_at }));
+
+    const choices = harness.evaluate('historyChoices(entries, timeline)');
+
+    assert.deepEqual([...choices].map(({ value, entry }) => [value, entry.generated_at]), [
+        ['2026-09-08', '2026-09-08T20:00:00Z'], ['2026-09-07', '2026-09-08T20:00:00Z'],
+        ['2026-09-03', '2026-09-02T00:00:00Z'], ['2026-09-01', '2026-09-02T00:00:00Z'],
+    ]);
+});
+
+test('the browser reads as many archives as the generator writes', async () => {
+    const harness = await browserHarness();
+    const source = await readFile(new URL('../crates/sourcefield-core/src/constants.rs', import.meta.url), 'utf8');
+    const maximum = Number(source.match(/MAX_HISTORY_ENTRIES: usize = ([\d_]+);/)[1].replaceAll('_', ''));
+
+    assert.equal(harness.evaluate('MAX_HISTORY_ENTRIES'), maximum);
+});
+
 test('history rejects duplicate hashes differing only in case', async () => {
     const harness=await browserHarness();
     harness.context.index={schema_version:3,states:[

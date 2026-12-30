@@ -348,8 +348,46 @@ are errors. Updating or removing canonical technology IDs therefore requires upd
 The extraction command emits bindings for retained shared or consumer-referenced technologies and
 preserves approved project coordinates, radii and weights in consumer-owned layout configuration.
 
-`collection.history_limit` must be in `1..=256`. Retention, the archive writer and the reader share
-that bound; rollover removes the oldest retained entry instead of constructing an unreadable archive.
+### Profile history
+
+`collection.history_limit` is the maximum number of full snapshots and must be in `1..=1024`.
+Retention, the archive writer and every reader share that bound. By default the newest snapshots
+stay and rollover removes the oldest one. Generators before 0.3.0 reject more than 256 entries.
+
+Set `history_daily_days` to keep a longer history with fewer files:
+
+```toml
+[collection]
+history_limit = 1024
+history_daily_days = 90
+```
+
+The history then has three parts:
+
+| Part | Content | Kept |
+|---|---|---|
+| Daily numbers | counters of every package, by provider and period | without limit |
+| Changes | added and removed projects and packages, new versions | without limit |
+| Full snapshots | the complete profile | daily for `history_daily_days`, before that one per week |
+
+Snapshots from days on which a project or package appeared or disappeared always stay. When
+`history_limit` is reached, the oldest weeks are reduced to one snapshot per month, and only as
+many as necessary. If that is not enough, the generator prints a warning and removes nothing. The
+profile, daily numbers and changes keep updating, but new full snapshots wait until the settings
+leave enough room. `history_daily_days` must be at least 1 and below `history_limit`.
+
+Daily numbers and changes are stored in `history/timeline.json`, which `history/index.json` names.
+The first live run with the setting reads the days that the retained snapshots still cover. Days
+are UTC days and the last state of a day counts. An identical refresh keeps its earlier date, so
+a day without any change has no entry. If a source reports the same totals for several days and
+then jumps, `since` records the period that the increase covers.
+
+A version change on the channel `latest` can appear again on its release line. Count packages
+instead of entries. `baseline` marks a version that was seen for the first time without proof of
+a new release, for example when release lines are enabled.
+
+Removing the setting keeps the recorded file but adds no further days. See
+[Import earlier history](operations.md#import-earlier-history) for states from Git.
 
 Authored links in legacy NuGet publications use `https://www.nuget.org/packages/{id}`
 with an optional trailing slash.

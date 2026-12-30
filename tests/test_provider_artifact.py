@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -11,6 +12,7 @@ from pathlib import Path
 from support import ROOT, temporary_workspace
 
 import validate_artifact as validator
+from sourcefield_tools import captures
 from sourcefield_tools.distributions import validate_destination, validate_section_readme
 from sourcefield_tools.observations import validate_projection_inputs, validate_snapshot
 
@@ -307,6 +309,33 @@ class HistoryChecks(unittest.TestCase):
 
             # Assert
             self.assertEqual(len(list(directory.glob("*.json"))), 3)
+
+    def test_timeline(self):
+        """Agree with the generator and the browser on every shared case."""
+        cases = json.loads((ROOT / "tests/fixtures/timelines.json").read_text())
+        with temporary_workspace() as directory:
+            index = save_history(directory, state_fixture()) | {"timeline": "timeline.json"}
+            (directory / "index.json").write_text(json.dumps(index))
+
+            for case in cases:
+                with self.subTest(case["name"]):
+                    (directory / "timeline.json").write_text(json.dumps(case["timeline"]))
+                    if case["valid"]:
+                        validator.validate_history(directory)
+                    else:
+                        with self.assertRaises((AssertionError, KeyError, ValueError)):
+                            validator.validate_history(directory)
+
+            (directory / "index.json").write_text(json.dumps(index | {"timeline": "../other.json"}))
+            with self.assertRaises(AssertionError):
+                validator.validate_history(directory)
+
+    def test_history_maximum(self):
+        """Read the same number of archives as the generator writes."""
+        source = (ROOT / "crates/sourcefield-core/src/constants.rs").read_text()
+        maximum = re.search(r"MAX_HISTORY_ENTRIES: usize = ([\d_]+);", source).group(1)
+
+        self.assertEqual(captures.MAX_HISTORY_ENTRIES, int(maximum))
 
     def test_archive_mismatch(self):
         """Do not borrow a schema from the active view."""

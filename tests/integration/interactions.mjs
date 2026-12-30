@@ -342,9 +342,14 @@ export async function runInteractionChecks({ browser, base, output, results = []
             assert.ok(entry, 'The producer fixture must exercise uppercase alphabetic hash digits.');
             assert.equal(entry.file, `${entry.hash.toLowerCase()}.json`);
             const archiveBytes = await readFile(join(producerDirectory, entry.file));
+            const timelineBytes = await readFile(join(producerDirectory, index.timeline));
+            const day = entry.generated_at.slice(0, 10);
             const generated = await context.newPage();
             await generated.route('**/history/index.json', route => route.fulfill({
                 body: indexBytes, contentType: 'application/json',
+            }));
+            await generated.route(`**/history/${index.timeline}`, route => route.fulfill({
+                body: timelineBytes, contentType: 'application/json',
             }));
             await generated.route(`**/history/${entry.file}`, route => route.fulfill({
                 body: archiveBytes, contentType: 'application/json',
@@ -352,9 +357,9 @@ export async function runInteractionChecks({ browser, base, output, results = []
 
             await generated.goto(base);
             await generated.waitForFunction(() => document.querySelector('#history-select').options.length > 1);
-            await generated.locator('#history-select').selectOption(entry.hash.toLowerCase());
-            await generated.waitForFunction(hash => document.querySelector('#state-label').textContent
-                .toLowerCase().includes(hash.slice(0, 4).toLowerCase()), entry.hash);
+            await generated.locator('#history-select').selectOption(day);
+            await generated.waitForFunction(date => document.querySelector('#state-label').textContent
+                .startsWith(date), day);
 
             assert.equal(await generated.locator('[data-layer="overview"]').isDisabled(), true);
             assert.equal(await generated.locator('#node-list button').count(), JSON.parse(archiveBytes).nodes.filter(node => node.kind !== 'domain').length);

@@ -138,6 +138,10 @@ pub struct CollectionConfig {
     /// Maximum semantic snapshots retained in published history.
     #[serde(default = "default_history_limit")]
     pub history_limit: usize,
+    /// Recent days that keep a full snapshot each. Older days are thinned to one per week.
+    /// Setting this also records daily counters and changes without a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_daily_days: Option<u32>,
 }
 
 /// Shared output dimensions and visible presentation switches.

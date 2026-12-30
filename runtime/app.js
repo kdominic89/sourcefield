@@ -28,6 +28,7 @@ const TOAST_TIME = 1900;
 const stage = document.querySelector('#stage');
 const detailPanel = document.querySelector('#detail-panel');
 const detailTitle = document.querySelector('#detail-title');
+const fieldScroll = document.querySelector('.field-scroll');
 const detailLink = document.querySelector('#detail-link');
 const motionButton = document.querySelector('#motion-button');
 
@@ -47,6 +48,7 @@ const app = {
     trail: [],
     returnFocus: null,
     origin: 0,
+    fieldOrigin: 0,
     ascent: 0,
     scrolled: 0,
     userPaused: false,
@@ -814,7 +816,11 @@ function openEntry(id, { add = true, lift = true } = {}) {
 
     if (lift) {
         // Another entry from inside the panel must keep the control that opened it first.
-        if (!app.detailsOpen) Object.assign(app, { returnFocus: document.activeElement, origin: window.scrollY });
+        if (!app.detailsOpen) {
+            Object.assign(app, {
+                returnFocus: document.activeElement, origin: window.scrollY, fieldOrigin: fieldScroll.scrollTop,
+            });
+        }
 
         if (window.scrollY > window.innerHeight * .2 && !mediaReducedMotion.matches) {
             ascend(() => openEntry(id, { add, lift: false }));
@@ -886,8 +892,8 @@ function renderDetails() {
  * @param {boolean} restore Whether focus and scroll position return to where the details were opened.
  */
 function closeDetails(restore = true) {
-    const { detailsOpen, returnFocus, origin } = app;
-    Object.assign(app, { detailsOpen: false, returnFocus: null, origin: 0, trail: [] });
+    const { detailsOpen, returnFocus, origin, fieldOrigin } = app;
+    Object.assign(app, { detailsOpen: false, returnFocus: null, origin: 0, fieldOrigin: 0, trail: [] });
     if (!detailsOpen) return;
 
     detailPanel.classList.remove('is-open');
@@ -898,6 +904,9 @@ function closeDetails(restore = true) {
     window.history.replaceState(null, '', location.pathname + location.search);
     app.scene.set({ focus: null });
     if (!restore) return;
+
+    // The focused field is no taller than the screen, which moved the list on phones back to its start.
+    fieldScroll.scrollTop = fieldOrigin;
 
     // Another state can replace the initiator while details are open; never focus detached or inert nodes.
     const target = returnFocus?.isConnected && !detailPanel.contains(returnFocus) ?

@@ -419,7 +419,10 @@ function placeCapabilities(plan, free) {
     plan.role = role;
     // Mobile has only one technology column. Grow the scrollable stage before labels overlap.
     if (phone && !focused) {
-        plan.minimumHeight = Math.ceil(box.top + Math.max(count * lineHeight, owners.length * 34) + box.bottom);
+        // Insets shrink on low stages. A height that followed them would settle too late to keep the scroll position.
+        const { top, bottom } = view.insets.needed ?? view.insets;
+        plan.minimumHeight = Math.ceil(top + (box.top - view.insets.top) +
+            Math.max(count * lineHeight, owners.length * 34) + bottom + (box.bottom - view.insets.bottom));
     }
 
     sides.forEach((groups, side) => {

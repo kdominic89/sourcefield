@@ -376,6 +376,64 @@ async function checkReducedMotion(browser, base) {
     }
 }
 
+/** Swipe the technologies on a phone. The next tap must count, and closed details return to the same place. */
+async function checkTouchList(browser, base) {
+    const context = await browser.newContext({
+        viewport: { width: 320, height: 480 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce',
+    });
+
+    try {
+        const errors = await watchContext(context);
+        const page = await openField(context, base);
+        const session = await context.newCDPSession(page);
+        const list = page.locator('.field-scroll');
+        const immersive = pressed => page.waitForSelector(`#immersive-button[aria-pressed="${pressed}"]`);
+
+        await page.locator('button[data-form="capabilities"]').tap();
+        await page.waitForSelector('.stage[data-form="capabilities"]');
+        // The field is taller than this screen, so the first tap may have moved the page.
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        await session.send('Input.synthesizeScrollGesture', {
+            x: 160, y: 130, yDistance: -90, speed: 800, gestureSourceType: 'touch',
+        });
+        await page.waitForFunction(() => document.querySelector('.field-scroll').scrollTop > 0);
+        await page.locator('#immersive-button').tap();
+        await immersive(true);
+        await page.locator('#immersive-button').tap();
+        await immersive(false);
+
+        // At the end of the list, a field that regains its height too late would lose the place.
+        const place = await list.evaluate(async field => {
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            field.scrollTop = field.scrollHeight;
+
+            return field.scrollTop;
+        });
+
+        assert.ok(place > 0);
+        await list.evaluate(field => {
+            const { top, bottom } = field.getBoundingClientRect();
+            const shown = [...field.querySelectorAll('.node[aria-hidden="false"]')].findLast(node => {
+                const box = node.querySelector('.tag b')?.getBoundingClientRect();
+
+                return box?.height && box.top > top && box.bottom < bottom;
+            });
+
+            shown.click();
+        });
+        await page.waitForSelector('.detail-panel.is-open');
+        await page.locator('#detail-close').tap();
+        await page.waitForSelector('.detail-panel:not(.is-open)', { state: 'attached' });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await list.evaluate(field => field.scrollTop), place, 'closed details return to the same place');
+        assert.deepEqual(errors, []);
+
+        return { place };
+    } finally {
+        await context.close();
+    }
+}
+
 /** One full supernova: the button reports it, nothing starts twice, and the field returns. */
 async function checkSupernova(browser, base, output) {
     const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, colorScheme: 'dark' });
@@ -406,10 +464,11 @@ async function checkSupernova(browser, base, output) {
  * @returns {Promise<object>} Evidence for every rendering mode.
  */
 export async function runSceneChecks({ browser, base, output }) {
-    const [webgl, canvas, reduced, supernova] = await Promise.all([
+    const [webgl, canvas, reduced, supernova, touch] = await Promise.all([
         checkWebGL(browser, base, output), checkFallback(browser, base, output),
         checkReducedMotion(browser, base), checkSupernova(browser, base, output),
+        checkTouchList(browser, base),
     ]);
 
-    return { webgl, canvas, reduced, supernova };
+    return { webgl, canvas, reduced, supernova, touch };
 }

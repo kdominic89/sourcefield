@@ -482,3 +482,118 @@ fn provider_identity_keeps_the_mcp_path_mandatory() {
     // Assert
     assert_eq!(result, None);
 }
+
+#[test]
+fn provider_identity_preserves_homebrew_tokens_in_exact_links() {
+    // Arrange
+    let names = [
+        "formula/python@3.12",
+        "formula/libsigc++",
+        "formula/libsigc++@2",
+        "cask/temurin@17",
+    ];
+
+    // Act
+    let links = names.map(|name| Provider::Homebrew.destination(name, "1.0,2"));
+
+    // Assert
+    assert_eq!(
+        links,
+        names.map(|name| Some(format!("https://formulae.brew.sh/{name}")))
+    );
+}
+
+#[test]
+fn provider_identity_rejects_malformed_homebrew_tokens() {
+    // Arrange
+    let names = [
+        "FORMULA/demo",
+        "formula/../demo",
+        "formula/demo%2fother",
+        "formula/demo@",
+        "formula/demo@@beta",
+        "cask/@beta",
+        "cask/..",
+        "cask/demo@beta/other",
+        "cask/demo?query",
+        "repo/demo+",
+    ];
+
+    // Act
+    let results = names.map(|name| Provider::Homebrew.canonical(name));
+
+    // Assert
+    assert!(results.iter().all(Option::is_none));
+}
+
+/// A full compound pin can be much longer than a release tag in other registries.
+fn homebrew_pin(version: &str) -> (Config, Snapshot) {
+    let (mut config, mut snapshot) = fixture();
+    let binding = &mut config.distributions[0];
+    binding.provider = Provider::Homebrew;
+    binding.members[0].name = "cask/example".into();
+    binding.members[0].selectors = vec![version.into()];
+
+    let mut entry = observation(binding, version);
+    entry.version = version.into();
+    snapshot.observations = vec![entry];
+
+    (config, snapshot)
+}
+
+#[test]
+fn homebrew_pin_survives_projection_and_detached_validation_at_the_bound() {
+    // Arrange
+    let version = format!("1,{}", "a".repeat(254));
+    let (config, snapshot) = homebrew_pin(&version);
+
+    // Act
+    let state = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    let row = &state.sections[0].rows[0];
+    assert_eq!(row.selector, version);
+    assert_eq!(row.version, version);
+    assert_eq!(
+        row.url.as_deref(),
+        Some("https://formulae.brew.sh/cask/example")
+    );
+    assert!(validate_state(&state).is_ok());
+}
+
+#[test]
+fn homebrew_pin_rejects_oversized_authored_versions() {
+    // Arrange
+    let (config, _) = homebrew_pin(&"a".repeat(257));
+
+    // Act
+    let result = validate_config(&config);
+
+    // Assert
+    assert!(result.unwrap_err().to_string().contains("selector"));
+}
+
+#[test]
+fn homebrew_pin_rejects_oversized_observed_versions() {
+    // Arrange
+    let (config, mut snapshot) = homebrew_pin("latest");
+    snapshot.observations[0].version = "a".repeat(257);
+
+    // Act
+    let result = build_state(&config, &snapshot, DATE);
+
+    // Assert
+    assert!(result.is_err());
+}
+
+#[test]
+fn homebrew_pin_keeps_the_original_limit_for_other_providers() {
+    // Arrange
+    let version = "a".repeat(129);
+
+    // Act
+    let destination = Provider::GitHubReleases.destination("sample/repo", &version);
+
+    // Assert
+    assert_eq!(destination, None);
+}

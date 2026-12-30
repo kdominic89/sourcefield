@@ -78,8 +78,8 @@ async function archiveFixtures() {
     const sections = [...groups].map(([provider, members], index) => ({
         id: provider, domain: 'one', label: provider, provider, layout: ['compact', 'grouped', 'detailed'][index % 3],
         count: members.length,
-        rows: members.map(({ name, version, url }) => ({
-            name, label: name, version, url, status: 'live', group: 'Base', selector: 'latest',
+        rows: members.map(({ name, version, url, selector = 'latest' }) => ({
+            name, label: name, version, url, status: 'live', group: 'Base', selector,
             verified: false, deprecated: false,
         })),
     }));

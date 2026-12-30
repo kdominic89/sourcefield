@@ -171,6 +171,10 @@ def validate_generation(path: Path, authored: dict, config: dict, state: dict, a
     providers = config["schema_version"] == 2 or render["schema_version"] == 2
     require(type(record["schema_version"]) is int and record["schema_version"] == (3 if providers else 2),
             "unsupported generation record schema")
-    validate_snapshot(source)
-    validate_snapshot(render)
+    # Observations store only a distribution ID. Derive the token limit from the binding,
+    # never from a name like formula/example that other registries can also publish.
+    registry = {binding["id"]: binding["provider"] for binding in config.get("distributions", [])}
+
+    validate_snapshot(source, registry)
+    validate_snapshot(render, registry)
     validate_projection_inputs(config, state, render)

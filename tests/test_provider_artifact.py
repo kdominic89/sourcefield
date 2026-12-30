@@ -413,6 +413,46 @@ class CaptureChecks(unittest.TestCase):
             # Assert
             self.assertIn("layout.json", str(caught.exception))
 
+    def test_homebrew_keeps_compound_versions_and_exact_pins(self):
+        """Read the entire compound cask version up to the provider-specific bound."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        version = "1," + "a" * 254
+        item = snapshot["observations"][0]
+        item.update(name="cask/example@beta", version=version, selector=version)
+
+        # Act
+        validate_snapshot(snapshot, {"demo": "homebrew"})
+
+        # Assert
+        self.assertEqual((item["selector"], item["version"]), (version, version))
+
+    def test_homebrew_rejects_an_oversized_version(self):
+        """A long cask version remains bounded even if the lookup used latest."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        snapshot["observations"][0].update(name="cask/example", version="a" * 257)
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_snapshot(snapshot, {"demo": "homebrew"})
+
+        # Assert
+        self.assertIn("invalid observed version", str(caught.exception))
+
+    def test_homebrew_like_name_cannot_expand_other_registry_limits(self):
+        """A repository under an owner called formula is not a Homebrew binding."""
+        # Arrange
+        snapshot = snapshot_fixture()
+        snapshot["observations"][0].update(name="formula/example", selector="a" * 129)
+
+        # Act
+        with self.assertRaises(AssertionError) as caught:
+            validate_snapshot(snapshot, {"demo": "github-releases"})
+
+        # Assert
+        self.assertIn("invalid observation", str(caught.exception))
+
     def test_fallback_expiry(self):
         """Enforce the exclusive 36-hour boundary against the historical evidence time."""
         # Arrange

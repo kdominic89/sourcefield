@@ -1296,6 +1296,31 @@ function publicationState() {
     };
 }
 
+for (const [provider, length, expected] of [
+    ['homebrew', 256, true],
+    ['homebrew', 257, false],
+    ['github-releases', 129, false],
+]) {
+    test(`release token limit for ${provider} at ${length} bytes`, async () => {
+        // Arrange
+        const harness = await browserHarness();
+        const accepts = harness.evaluate('validPublicationRow');
+        const version = 'a'.repeat(length);
+        const row = {
+            label: 'Example', name: 'formula/example', group: '', selector: version, version,
+            url: provider === 'homebrew' ? 'https://formulae.brew.sh/formula/example'
+                : `https://github.com/formula/example/releases/tag/${version}`,
+            status: 'live', verified: false, deprecated: false,
+        };
+
+        // Act
+        const accepted = accepts(provider, row);
+
+        // Assert
+        assert.equal(accepted, expected);
+    });
+}
+
 test('published selections bind to the exact public URL for all providers', async () => {
     const harness = await browserHarness();
     const cases = JSON.parse(await readFile(new URL('./support/provider-links.json', import.meta.url), 'utf8'));

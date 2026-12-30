@@ -25,6 +25,23 @@ fn npm_part(value: &str) -> bool {
     component(value) && !value.starts_with(['.', '_']) && lower(value)
 }
 
+/// Homebrew tokens such as libsigc++@2 contain one optional version or channel suffix.
+fn homebrew_token(value: &str) -> bool {
+    let valid = |part: &str| {
+        part.as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
+    };
+
+    match value.split_once('@') {
+        Some((base, suffix)) => valid(base) && valid(suffix),
+        None => valid(value),
+    }
+}
+
 fn python_name(name: &str) -> Option<String> {
     if !component(name) || name.starts_with(['.', '_', '-']) || name.ends_with(['.', '_', '-']) {
         return None;
@@ -44,8 +61,12 @@ fn python_name(name: &str) -> Option<String> {
 
 /// An encoded path segment must never acquire URL syntax after decoding.
 pub(super) fn version_token(value: &str) -> bool {
+    bounded_token(value, 128)
+}
+
+fn bounded_token(value: &str, limit: usize) -> bool {
     !value.is_empty()
-        && value.len() <= 128
+        && value.len() <= limit
         && value
             .split('/')
             .all(|part| !matches!(part, "" | "." | ".."))
@@ -73,6 +94,16 @@ fn encode(value: &str) -> Cow<'_, str> {
 }
 
 impl Provider {
+    /// Homebrew casks can publish compound versions containing multiple full digests.
+    /// Exact selectors must accept every resolved version without loosening target limits.
+    pub(super) fn release_token(self, value: &str) -> bool {
+        if self == Self::Homebrew {
+            return bounded_token(value, 256);
+        }
+
+        version_token(value)
+    }
+
     /// Validate the complete native identifier before constructing a lookup or a link.
     pub fn canonical(self, name: &str) -> Option<String> {
         if name.is_empty() || name.len() > 214 || !name.is_ascii() {
@@ -130,9 +161,9 @@ impl Provider {
                     })
             }
             Self::VsCodeMarketplace | Self::OpenVsx => pair(name, '.'),
-            Self::Homebrew => name
-                .split_once('/')
-                .is_some_and(|(kind, leaf)| matches!(kind, "formula" | "cask") && component(leaf)),
+            Self::Homebrew => name.split_once('/').is_some_and(|(kind, leaf)| {
+                matches!(kind, "formula" | "cask") && homebrew_token(leaf)
+            }),
             Self::WinGet => name.contains('.') && name.split('.').all(component),
         };
 
@@ -156,7 +187,7 @@ impl Provider {
     /// GHCR owner type and WinGet commit are independently captured source facts.
     pub fn link(self, name: &str, version: &str, facts: &ReleaseFacts) -> Option<String> {
         let canonical = self.canonical(name)?;
-        if !version_token(version) {
+        if !self.release_token(version) {
             return None;
         }
 

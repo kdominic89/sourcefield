@@ -31,6 +31,8 @@ pub(crate) use transport::{charge_legacy_attempt, transient};
 enum Failure {
     Missing,
     Invalid,
+    /// A scoped npm tag denial needs independent evidence before classifying absence.
+    ScopedTagsDenied,
     Unavailable,
     Withdrawn,
 }
@@ -39,7 +41,7 @@ impl Failure {
     fn status(self) -> &'static str {
         match self {
             Self::Missing => "missing",
-            Self::Invalid => "invalid",
+            Self::Invalid | Self::ScopedTagsDenied => "invalid",
             Self::Unavailable => "unavailable",
             Self::Withdrawn => "withdrawn",
         }

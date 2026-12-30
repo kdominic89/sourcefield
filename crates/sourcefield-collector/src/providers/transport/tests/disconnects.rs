@@ -246,3 +246,17 @@ async fn a_different_revision_cannot_repair_an_interrupted_range() {
     assert_eq!(outcome.charged, 3);
     assert_eq!(outcome.capacity, ACTIVE_BYTES);
 }
+
+#[tokio::test]
+async fn ordinary_reads_cannot_turn_a_tag_denial_into_absence() {
+    // Arrange
+    let url = "https://registry.npmjs.org/-/package/@example%2fkit/dist-tags";
+    let ctx = Transport::fixture(Provider::Npm, vec![(401, HeaderMap::new(), vec![])]);
+
+    // Act
+    let response = ctx.get(url).await;
+
+    // Assert
+    assert!(matches!(response, Err(Failure::Invalid)));
+    assert_eq!(ctx.requests(), [url]);
+}

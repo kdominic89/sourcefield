@@ -274,6 +274,113 @@ fn tombstone(name: &str) -> Value {
     })
 }
 
+/// Observe the public package document after the scoped registry denies the tag route.
+async fn denied_scoped_tags(document: (u16, HeaderMap, Vec<u8>)) -> (Failure, Vec<String>) {
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![(401, HeaderMap::new(), vec![]), document],
+    );
+
+    let failure = npm::observe(&ctx, "@sample/ink", "latest")
+        .await
+        .unwrap_err();
+
+    (failure, ctx.requests())
+}
+
+#[tokio::test]
+async fn scoped_tag_denial_needs_a_missing_public_document_to_report_absence() {
+    let missing = (404, HeaderMap::new(), vec![]);
+
+    let (failure, requests) = denied_scoped_tags(missing).await;
+
+    assert_eq!(failure, Failure::Missing);
+    assert_eq!(
+        requests,
+        [
+            "https://registry.npmjs.org/-/package/@sample%2fink/dist-tags",
+            "https://registry.npmjs.org/@sample%2fink",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn scoped_tag_denial_allows_a_matching_dated_withdrawal() {
+    let document = response(tombstone("@sample/ink"));
+
+    let (failure, _) = denied_scoped_tags(document).await;
+
+    assert_eq!(failure, Failure::Withdrawn);
+}
+
+#[tokio::test]
+async fn scoped_tag_denial_cannot_be_overridden_by_a_public_release() {
+    let live = response(json!({"name":"@sample/ink","dist-tags":{"latest":"1.0.0"}}));
+
+    let (failure, requests) = denied_scoped_tags(live).await;
+
+    assert_eq!(failure, Failure::Invalid);
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn scoped_tag_denial_rejects_another_packages_tombstone() {
+    let other = response(tombstone("@sample/other"));
+
+    let (failure, requests) = denied_scoped_tags(other).await;
+
+    assert_eq!(failure, Failure::Invalid);
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn scoped_tag_denial_cannot_fall_back_on_inconclusive_diagnostics() {
+    for status in [401, 403, 429] {
+        let diagnostic = (status, HeaderMap::new(), vec![]);
+
+        let (failure, requests) = denied_scoped_tags(diagnostic).await;
+
+        assert_eq!(failure, Failure::Invalid, "HTTP {status}");
+        assert_eq!(requests.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn scoped_forbidden_tags_do_not_trigger_a_public_lookup() {
+    let ctx = Transport::fixture(Provider::Npm, vec![(403, HeaderMap::new(), vec![])]);
+
+    let release = npm::observe(&ctx, "@sample/ink", "latest").await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn unscoped_tag_denial_does_not_trigger_a_public_lookup() {
+    let ctx = Transport::fixture(Provider::Npm, vec![(401, HeaderMap::new(), vec![])]);
+
+    let release = npm::observe(&ctx, "ink", "latest").await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn scoped_version_denial_never_reopens_tag_resolution() {
+    let ctx = Transport::fixture(
+        Provider::Npm,
+        vec![
+            response(json!({"latest":"1.0.0"})),
+            (401, HeaderMap::new(), vec![]),
+        ],
+    );
+
+    let release = npm::observe(&ctx, "@sample/ink", "latest").await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
 #[tokio::test]
 async fn withdrawn_package_requires_matching_package_metadata_after_missing_tags() {
     // Arrange

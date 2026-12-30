@@ -270,11 +270,11 @@ export class Scene {
         const side = narrow ? 14 : Math.max(40, width * .045);
 
         // The title and figures are hidden in immersive mode.
-        const insetTop = this.immersive ? 32 : Math.min(height * .3, head + (narrow ? 30 : 48));
+        const needed = { top: this.immersive ? 32 : head + (narrow ? 30 : 48), bottom: dock + (narrow ? 8 : 24) };
 
         this.insets = {
-            left: side, right: side, top: insetTop,
-            bottom: Math.min(height * .45, dock + (narrow ? 8 : 24)), dock,
+            left: side, right: side, top: this.immersive ? needed.top : Math.min(height * .3, needed.top),
+            bottom: Math.min(height * .45, needed.bottom), dock, needed,
         };
         this.stage.style.setProperty('--dock', `${dock}px`);
         if (reset && this.model) {
@@ -388,10 +388,11 @@ export class Scene {
         const scrollable = () => !this.immersive || (this.view.form === 'capabilities' && this.size.width < 720);
 
         stage.addEventListener('pointerdown', event => {
+            // A swipe that scrolls ends without a click, so its distance must not swallow the next tap.
+            if (!pointers.size) travel = 0;
             if (event.target.closest('.controls, a')) return;
 
             pointers.set(event.pointerId, [event.clientX, event.clientY]);
-            if (pointers.size === 1) travel = 0;
         });
         window.addEventListener('pointermove', event => {
             const point = pointers.get(event.pointerId);

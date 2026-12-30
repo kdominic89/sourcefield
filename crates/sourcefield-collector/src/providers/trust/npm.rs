@@ -79,12 +79,33 @@ struct Unpublication {
     time: String,
 }
 
-/// A 404 alone proves neither withdrawal nor a temporary outage. A failed
-/// diagnostic must never revive the missing release through dated fallback.
-async fn classify_absence(ctx: &Transport, name: &str, encoded: &str, absent: Failure) -> Failure {
+/// A missing tag document, a denied scoped lookup and a dangling tag
+/// establish different facts when the second lookup is inconclusive.
+#[derive(Clone, Copy)]
+enum Lookup {
+    MissingTags,
+    DeniedScope,
+    MissingRelease,
+}
+
+impl Lookup {
+    /// Never reuse a previous release when the registry contradicts its availability.
+    fn inconclusive(self) -> Failure {
+        match self {
+            Self::MissingTags => Failure::Missing,
+            Self::DeniedScope | Self::MissingRelease => Failure::Invalid,
+        }
+    }
+}
+
+/// A scoped 401 is ambiguous. Only an independent anonymous lookup of
+/// the public package document can establish absence or withdrawal.
+async fn classify_absence(ctx: &Transport, name: &str, encoded: &str, lookup: Lookup) -> Failure {
     let bytes = match ctx.get(&format!("{REGISTRY}/{encoded}")).await {
         Ok(bytes) => bytes,
-        Err(Failure::Missing | Failure::Unavailable) => return absent,
+        Err(Failure::Missing) if matches!(lookup, Lookup::DeniedScope) => return Failure::Missing,
+        Err(Failure::Missing | Failure::Unavailable) => return lookup.inconclusive(),
+        Err(_) if matches!(lookup, Lookup::DeniedScope) => return Failure::Invalid,
         Err(error) => return error,
     };
 
@@ -97,7 +118,7 @@ async fn classify_absence(ctx: &Transport, name: &str, encoded: &str, absent: Fa
     }
 
     let Some(unpublished) = package.time.unpublished else {
-        return absent;
+        return lookup.inconclusive();
     };
 
     if package.versions.is_some()
@@ -149,10 +170,13 @@ pub(super) async fn observe(
     // decoder before requesting the exact version, which also supplies provenance.
     let encoded = name.replace('/', "%2f");
     let tags = format!("{REGISTRY}/-/package/{encoded}/dist-tags");
-    let version = match ctx.get(&tags).await {
-        Ok(bytes) => resolve(&bytes, selector)?,
+    let version = match ctx.npm_tags(&tags).await {
+        Ok(Some(bytes)) => resolve(&bytes, selector)?,
+        Ok(None) => {
+            return Err(classify_absence(ctx, name, &encoded, Lookup::DeniedScope).await);
+        }
         Err(Failure::Missing) => {
-            return Err(classify_absence(ctx, name, &encoded, Failure::Missing).await);
+            return Err(classify_absence(ctx, name, &encoded, Lookup::MissingTags).await);
         }
         Err(other) => return Err(other),
     };
@@ -162,7 +186,7 @@ pub(super) async fn observe(
         Ok(bytes) => bytes,
         Err(Failure::Missing) => {
             // A dangling tag is contradictory unless the package itself was withdrawn.
-            return Err(classify_absence(ctx, name, &encoded, Failure::Invalid).await);
+            return Err(classify_absence(ctx, name, &encoded, Lookup::MissingRelease).await);
         }
         Err(other) => return Err(other),
     };

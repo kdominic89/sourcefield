@@ -159,6 +159,8 @@ export class Scene {
         if (item.kind !== 'heading') element.type = 'button';
 
         element.dataset.id = item.id;
+        // Without a place, the entry would be painted in the corner and jump from there.
+        element.style.setProperty('visibility', 'hidden');
         this.host.append(element);
 
         return {
@@ -226,7 +228,7 @@ export class Scene {
         if (note && ['project', 'publication', 'domain'].includes(item.kind)) {
             const small = document.createElement('small');
             small.textContent = note;
-            label.append(small);
+            label.append(' ', small);
         }
 
         element.replaceChildren(orb, label);
@@ -606,6 +608,8 @@ export class Scene {
         const lift = floats ? Math.sin(this.time * .7 + entry.goal[0] * 3) * 3 : 0;
         const { style } = entry.element;
 
+        if (entry.pixels === null) style.removeProperty('visibility');
+
         entry.scale = scale;
         entry.pixels = entry.pixels === null || !entry.active ? pixels : move(entry.pixels, pixels, 6);
         style.setProperty('transform', `translate3d(${x.toFixed(2)}px, ${(y + lift).toFixed(2)}px, 0)`);
@@ -614,12 +618,12 @@ export class Scene {
         style.setProperty('z-index', String(Math.round(500 - depth * 4) + (this.hover === id ? 600 : 0)));
     }
 
-    /** Return the entry whose connections stand out. */
     /** Tell whether an entry has a place in the field. */
     shows(id) {
         return this.entries.has(id);
     }
 
+    /** Return the entry whose connections stand out. */
     activeId() {
         if (this.hover) return this.hover;
 

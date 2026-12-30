@@ -108,6 +108,52 @@ async function checkReadme(page, state) {
     await closed(page);
 }
 
+/** Assistive technology gets one name per control and the headings in reading order. */
+async function checkStructure(page, state) {
+    const { headings, nested, unnamed } = await page.evaluate(() => {
+        const shown = element => element.checkVisibility() && !element.closest('[inert], dialog:not([open])');
+        const controls = [...document.querySelectorAll('button, a[href], input, select')].filter(shown);
+
+        return {
+            headings: [...document.querySelectorAll('h1, h2, h3')].filter(shown).map(item => item.localName),
+            nested: document.querySelectorAll('button :is(h1, h2, h3, h4, [role="heading"])').length,
+            unnamed: controls.filter(item => !item.innerText?.trim() && !item.getAttribute('aria-label') &&
+                !item.labels?.length).map(item => item.outerHTML.slice(0, 120)),
+        };
+    });
+
+    assert.deepEqual(headings.slice(0, 2), ['h1', 'h2']);
+    assert.equal(headings.filter(name => name === 'h1').length, 1);
+    assert.equal(await page.evaluate(() => Boolean(document.querySelector('h1').compareDocumentPosition(
+        document.querySelector('#nodes')) & Node.DOCUMENT_POSITION_FOLLOWING)), true, 'the title comes first');
+    assert.equal(nested, 0, 'a heading inside a button is lost');
+    assert.deepEqual(unnamed, []);
+    assert.equal(await page.locator('.card h3').count(),
+        state.nodes.filter(node => node.kind === 'project').length);
+}
+
+/** Entries appear at their place. Nothing jumps while the page loads, on a phone either. */
+async function checkStability(context, base) {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+        const page = await context.newPage();
+        await page.setViewportSize(viewport);
+        await page.addInitScript(() => {
+            window.shifts = [];
+            new PerformanceObserver(list => window.shifts.push(...list.getEntries().map(entry => entry.value)))
+                .observe({ type: 'layout-shift', buffered: true });
+        });
+        await page.goto(base);
+        await page.waitForSelector('.dock:not([inert])');
+        await page.waitForFunction(() => [...document.querySelectorAll('.node')]
+            .some(node => getComputedStyle(node).visibility === 'visible'));
+        await page.waitForTimeout(600);
+
+        const total = await page.evaluate(() => window.shifts.reduce((sum, value) => sum + value, 0));
+        assert.ok(total < .05, `layout shift ${total.toFixed(3)} at ${viewport.width}`);
+        await page.close();
+    }
+}
+
 /** Links lead only to sections that have content, and the bar marks the one in view. */
 async function checkNavigation(page) {
     const links = await page.locator('#sections a').evaluateAll(items => items.map(link => ({
@@ -304,13 +350,16 @@ async function checkArtwork(page) {
 }
 
 /** No section may be wider than the window, and controls stay above the lowest edge of the page. */
-async function checkWidths(page, output) {
+async function checkWidths(page, state, output) {
     for (const width of [1440, 1024, 720, 390, 320]) {
         await page.setViewportSize({ width, height: 800 });
         await page.waitForTimeout(150);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             `overflow at ${width}`);
-        if (width === 390) await page.screenshot({ path: join(output, 'page-mobile.png'), fullPage: true });
+        if (width !== 390) continue;
+
+        await checkStructure(page, state);
+        await page.screenshot({ path: join(output, 'page-mobile.png'), fullPage: true });
     }
 }
 
@@ -355,6 +404,8 @@ export async function runPageChecks({ browser, base, output }) {
         const page = await openSample(context, base, state);
 
         const sections = await checkNavigation(page);
+        await checkStructure(page, state);
+        await checkStability(context, base);
         await checkReadme(page, state);
         await checkProjects(page, state);
         const libraries = await checkBuilder(page);
@@ -365,7 +416,7 @@ export async function runPageChecks({ browser, base, output }) {
         await checkArtwork(page);
         await checkAddress(context, base, state);
         await checkEmptySections(context, base, state);
-        await checkWidths(page, output);
+        await checkWidths(page, state, output);
         assert.deepEqual(errors, []);
 
         return { sections, libraries, history: true };

@@ -39,7 +39,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
         assert.equal(await page.locator('#motion-button').getAttribute('aria-pressed'), 'true');
         results.push({ check: 'pause survives a change of the reduced-motion preference' });
 
-        const projectButton = page.locator('.card').first();
+        const projectButton = page.locator('.card button').first();
         await checkKeyboardDetails(page);
         await checkKeyboardDismissal(page);
         await checkConnections(page, state, results);
@@ -293,7 +293,7 @@ export async function settledCenter(page, selector) {
 
 /** Open details by keyboard from a card, moving the focus into them. */
 async function checkKeyboardDetails(page) {
-    await page.locator('.card').first().focus();
+    await page.locator('.card button').first().focus();
 
     await page.keyboard.press('Enter');
     await page.waitForSelector('.detail-panel.is-open');
@@ -325,7 +325,7 @@ async function checkConnections(page, state, results) {
     const edge = state.edges.find(candidate => candidate.purpose);
 
     // Act
-    const first = await page.locator('.card').evaluateAll((cards, count) =>
+    const first = await page.locator('.card button').evaluateAll((cards, count) =>
         cards.slice(0, count).map(card => card.dataset.open), featured.length);
 
     // Assert
@@ -345,7 +345,7 @@ async function checkConnections(page, state, results) {
 /** Verify Escape closes the inspector and restores focus to its initiating project button. */
 async function checkKeyboardDismissal(page) {
     // Arrange
-    const projectButton = page.locator('.card').first();
+    const projectButton = page.locator('.card button').first();
 
     // Act
     await page.keyboard.press('Escape');

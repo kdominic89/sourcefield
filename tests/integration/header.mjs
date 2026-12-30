@@ -130,11 +130,33 @@ async function checkStatus(page, state) {
     assert.equal(await button.evaluate(element => element === document.activeElement), true);
 }
 
+/** The policy blocks inline code and foreign addresses, and the watcher reports each of them. */
+async function checkPolicy(page, errors) {
+    const reported = directive => errors.some(text =>
+        text.includes('Content Security Policy directive') && text.includes(`${directive} 'self'`));
+
+    const applied = await page.evaluate(async () => {
+        const script = document.createElement('script');
+        script.textContent = 'window.injected = true';
+        const style = document.createElement('style');
+        style.textContent = 'body { outline: 7px solid red }';
+        document.head.append(script, style);
+        const answer = await fetch('https://example.invalid/').then(() => 'loaded', () => 'blocked');
+
+        return { script: window.injected === true, outline: getComputedStyle(document.body).outlineWidth, answer };
+    });
+
+    assert.equal(applied.script, false);
+    assert.notEqual(applied.outline, '7px');
+    assert.equal(applied.answer, 'blocked');
+    for (const directive of ['script-src', 'style-src', 'connect-src']) assert.ok(reported(directive), directive);
+}
+
 /**
  * Check theme, search and data status in the header.
  * @param {{browser: import('playwright').Browser, base: string, output: string}} options
  * Browser, site and output directory.
- * @returns {Promise<{theme: boolean, search: boolean, status: boolean}>} Completed groups.
+ * @returns {Promise<{theme: boolean, search: boolean, status: boolean, policy: boolean}>} Completed groups.
  */
 export async function runHeaderChecks({ browser, base, output }) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
@@ -153,8 +175,9 @@ export async function runHeaderChecks({ browser, base, output }) {
         await page.locator('#search-button').click();
         await page.screenshot({ path: join(output, 'header-search.png') });
         assert.deepEqual(errors, []);
+        await checkPolicy(page, errors);
 
-        return { theme: true, search: true, status: true };
+        return { theme: true, search: true, status: true, policy: true };
     } finally {
         await context.close();
     }

@@ -42,6 +42,7 @@ records actual publication and its date. Unassigned future changes belong under 
 - Raise the maximum `history_limit` from 256 to 1,024. Earlier versions reject a history
   with more than 256 entries or with a daily record.
 - Replace the interactive page. The README artwork moves into a section of its own.
+- Require the strict content policy and a page without inline code in `validate_artifact.py`.
 - Build the browser runtime from plain modules. `validate_artifact.py` uses `--require-runtime`
   instead of `--require-wasm`, and consumers no longer need `docs/pkg/` in `.gitignore`.
 - Bind new capture and replay schemas to the same six input roles. Existing schema 1

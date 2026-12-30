@@ -202,6 +202,47 @@ class SvgArtifactTests(unittest.TestCase):
         self.assertEqual(str(caught.exception), "forbidden SVG element: script")
 
 
+class PagePolicyTests(unittest.TestCase):
+    """The authored page keeps the strict policy and nothing that would need an exception."""
+
+    page = (Path(__file__).resolve().parents[1] / "runtime/index.html").read_text(encoding="utf-8")
+
+    def check(self, html: str) -> None:
+        """Validate one document like a published page."""
+        parser = validator.HtmlResources()
+        parser.feed(html)
+        validator.validate_page_policy(parser)
+
+    def test_authored_page_is_strict(self) -> None:
+        self.check(self.page)
+
+    def test_weaker_policies_are_rejected(self) -> None:
+        start = self.page.index('  <meta http-equiv="Content-Security-Policy"')
+        policy = self.page[start:self.page.index("\n", start) + 1]
+
+        for name, html in {
+            "inline styles": self.page.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'"),
+            "another host": self.page.replace("connect-src 'self'", "connect-src 'self' https://example.org"),
+            "missing rule": self.page.replace("; base-uri 'none'", ""),
+            "repeated rule": self.page.replace("script-src 'self'", "script-src *; script-src 'self'"),
+            "no policy": self.page.replace(policy, ""),
+            "second policy": self.page.replace(policy, policy * 2),
+            "late policy": self.page.replace(policy, "").replace("</head>", f"{policy}</head>"),
+        }.items():
+            with self.subTest(name):
+                self.assertNotEqual(html, self.page)
+                with self.assertRaisesRegex(AssertionError, "content policy"):
+                    self.check(html)
+
+    def test_inline_code_is_rejected(self) -> None:
+        for name, addition in {
+            "script": "<script>run()</script>", "style": "<style>a{}</style>",
+            "attribute": '<p style="color:red"></p>', "handler": '<p onclick="run()"></p>',
+        }.items():
+            with self.subTest(name), self.assertRaisesRegex(AssertionError, "inline"):
+                self.check(self.page.replace("</body>", f"{addition}</body>"))
+
+
 class ImportedAuthorityTests(unittest.TestCase):
     """Supplemental checks consume merged configuration, never infer approval from output nodes."""
 

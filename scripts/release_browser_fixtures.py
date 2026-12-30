@@ -98,10 +98,26 @@ show_in_readme = true
 
             block = block.replace("[[projects]]", f'[[projects]]\nicon = "{ICON_KEYS[project_index]}"', 1)
 
+        # The first project explains one technology, so the browser has a purpose to show.
+        if project_index == 0 and data.get("technologies"):
+            block = block.rstrip("\n") + f"""
+
+[[projects.connections]]
+technology = "{data["technologies"][0]["id"]}"
+role = "integrates"
+purpose = "Browser fixture purpose"
+
+"""
+
         project_index += 1
         return block
 
     text = re.sub(r"(?m)^\[\[projects\]\][\s\S]*?(?=^\[|\Z)", add_icon, text)
+
+    # Lead with the last project, whose authored position cannot satisfy the order by accident.
+    if projects and "presentation" in data:
+        lead = f'[presentation]\nfeatured = ["project:{projects[-1]["id"]}"]'
+        text = re.sub(r"(?m)^\[presentation\]$", lambda _: lead, text, count=1)
 
     if project_index:
         if "icons" in data:

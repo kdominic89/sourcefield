@@ -93,6 +93,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
         await checkKeyboardDismissal(page);
 
         const packageState = await (await context.request.get(new URL('profile-state.json', base).href)).json();
+        await checkConnections(page, packageState, results);
         const expected = expectedPackageLinks(packageState);
         const memberLinks = (packageState.sections ?? []).flatMap(section => section.rows.map(row => row.url));
         const origins = [...new Set(expected.map(url => new URL(url).origin))];
@@ -363,7 +364,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
 
         assert.deepEqual(errors, []);
         results.push({ check: 'normal load has no browser errors or CSP violations', errors });
-        assert.equal(results.length, producerDirectory ? 16 : 15);
+        assert.equal(results.length, producerDirectory ? 17 : 16);
 
         return { results };
     } finally {
@@ -451,6 +452,30 @@ async function checkKeyboardDetails(page, initiallyOpen) {
     assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false',
         `Keyboard activation must open details with initially ${initiallyOpen ? 'open' : 'closed'} navigation.`);
     assert.equal(await page.locator('#detail-close').evaluate(element => document.activeElement === element), true);
+}
+
+/** Leading projects come first, and their technologies explain themselves in the inspector. */
+async function checkConnections(page, state, results) {
+    // Arrange
+    const featured = state.presentation?.featured ?? [];
+    const edge = state.edges.find(candidate => candidate.purpose);
+    await page.locator('.semantic-profile details').evaluate(element => { element.open = true; });
+
+    // Act
+    const first = await page.locator('#node-list button').evaluateAll((buttons, count) =>
+        buttons.slice(0, count).map(button => button.dataset.nodeId), featured.length);
+
+    // Assert
+    assert.deepEqual(first, featured);
+    if (edge) {
+        await page.locator(`#node-list button[data-node-id="${edge.to}"]`).press('Enter');
+        const technology = state.nodes.find(node => node.id === edge.from).label;
+        const details = await page.locator('#detail-list li').allTextContents();
+        assert.ok(details.includes(`Integrates ${technology}: ${edge.purpose}`), details.join(' / '));
+        await page.keyboard.press('Escape');
+    }
+
+    results.push({ check: 'leading projects and technology purposes', featured: featured.length, purpose: Boolean(edge) });
 }
 
 /** Verify Escape closes the inspector and restores focus to its initiating project button. */

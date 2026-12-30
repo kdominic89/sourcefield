@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod connections;
 mod distributions;
 pub mod package_policies;
 mod section_layout;
@@ -36,6 +37,7 @@ mod surface_labels;
 mod validate;
 
 pub use config::{ConfigError, load_config};
+pub use connections::{ConnectionConfig, ConnectionRole};
 pub use graph::{GraphError, PreparedProfile, build_prepared_state, build_state, prepare_profile};
 pub use model::*;
 pub use organizations::*;

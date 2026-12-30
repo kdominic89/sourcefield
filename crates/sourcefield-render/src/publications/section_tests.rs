@@ -18,6 +18,8 @@ fn member(name: &str) -> PublicationRow {
         status: "live".into(),
         deprecated: false,
         verified: true,
+        summary: String::new(),
+        metrics: Vec::new(),
     }
 }
 
@@ -30,6 +32,7 @@ fn section(layout: SectionMode, rows: Vec<PublicationRow>, count: usize) -> Publ
         layout,
         rows,
         count,
+        project: None,
     }
 }
 

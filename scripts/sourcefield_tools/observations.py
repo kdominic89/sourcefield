@@ -250,7 +250,9 @@ def _row(row: dict, binding: dict, member: dict, observed: dict | None) -> None:
         _authorized(binding, observed)
 
     facts = observed["facts"]
+    metrics = facts.get("metrics", []) if row["status"] in LIVE else []
     require(all(observed[key] == row[key] for key in ("status", "version", "verified"))
+            and row.get("metrics", []) == metrics
             and facts.get("deprecated", False) == row["deprecated"], "provider row differs from recorded observation")
     if binding["provider"] in {"winget", "vscode-marketplace"}:
         if row["status"] in LIVE or any(facts.values()):
@@ -281,8 +283,8 @@ def _binding(binding: dict, observations: dict, section: dict | None) -> None:
         require(section is None, "unexpected empty distribution")
         return
 
-    require(section is not None and all(section[field] == binding[field] for field in ("provider", "label", "domain")),
-            "configured section differs")
+    require(section is not None and all(section[field] == binding[field] for field in ("provider", "label", "domain"))
+            and section.get("project") == binding.get("project"), "configured section differs")
     rows = section["rows"]
     groups = {}
     for pair in selections:
@@ -307,7 +309,8 @@ def _binding(binding: dict, observations: dict, section: dict | None) -> None:
             "configured member or selector order differs")
     for row, pair in zip(rows, selections):
         member = members.get(pair[0], {})
-        require(row["group"] == groups[pair] and row["label"] == (member.get("label") or row["name"]),
+        require(row["group"] == groups[pair] and row["label"] == (member.get("label") or row["name"])
+                and row.get("summary", "") == member.get("summary", ""),
                 "configured member presentation differs")
         _row(row, binding, member, observations.get(pair))
 

@@ -173,6 +173,7 @@ fn validate_configuration(
             project.implemented_with.len()
                 + project.integrates.len()
                 + project.targets.len()
+                + project.connections.len()
                 + project
                     .components
                     .iter()
@@ -406,6 +407,12 @@ fn validate_configuration(
             technology_references(&technologies, references, &project.id, relation)?;
         }
 
+        for item in &project.connections {
+            technology_reference(&technologies, &item.technology, &project.id)?;
+        }
+
+        crate::connections::validate_connections(config, project)?;
+
         for component in &project.components {
             insert(
                 &mut ids,
@@ -555,6 +562,11 @@ fn validate_configuration(
             )));
         }
     }
+
+    let resolved = matches!(references, ValidationPhase::Resolved);
+    crate::connections::validate_featured(&config.presentation.featured, |id| {
+        !resolved || ids.contains(id)
+    })?;
 
     crate::surface_labels::validate_surface_labels(config)?;
 
@@ -709,6 +721,7 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
         }
     }
 
+    crate::connections::validate_state_connections(state)?;
     crate::families::validate_families(state)?;
 
     for package in &state.packages {

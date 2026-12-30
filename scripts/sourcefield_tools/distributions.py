@@ -175,16 +175,34 @@ def published_identity(provider: str, row: dict) -> tuple:
     return canonical(provider, row["name"]), row["version"] if provider == "github-releases" else None
 
 
+def _validate_metrics(row: dict) -> None:
+    """Counters belong to a current release and keep the source's own unit and period."""
+    if "metrics" not in row:
+        return
+
+    metrics = row["metrics"]
+    require(row["status"] in LIVE and isinstance(metrics, list) and 1 <= len(metrics) <= 32, "invalid provider metrics")
+    for metric in metrics:
+        require(set(metric) == {"kind", "period", "value"} and type(metric["value"]) is int and metric["value"] >= 0
+                and all(isinstance(metric[key], str) and re.fullmatch("[ -~]{1,512}", metric[key])
+                        for key in ("kind", "period")), "invalid provider metric")
+
+
 def _validate_rows(section: dict) -> None:
     """Validate each selector separately and count distinct eligible members."""
     provider = section["provider"]
     active = set()
     seen = set()
     groups = []
+    summaries = {}
     require(isinstance(section["rows"], list) and section["rows"], "invalid provider rows")
     fields = {"name", "label", "group", "selector", "version", "url", "status", "deprecated", "verified"}
     for row in section["rows"]:
-        require(set(row) == fields, "unexpected provider row fields")
+        require(fields <= set(row) <= fields | {"summary", "metrics"}, "unexpected provider row fields")
+        summary = row.get("summary")
+        require(summary is None or (summary and _label(summary)), "invalid provider row summary")
+        require(summaries.setdefault(row["name"], summary) == summary, "conflicting provider row summary")
+        _validate_metrics(row)
         require(row["label"] and _label(row["label"]) and _label(row["group"]), "invalid provider row text")
         key = canonical(provider, row["name"]), row["selector"]
         require(key not in seen and safe_version(row["selector"], provider), "duplicate or invalid provider selector")
@@ -214,10 +232,14 @@ def validate_sections(state: dict) -> None:
     require(isinstance(sections, list) and len(sections) <= MAX_DISTRIBUTIONS, "invalid provider sections")
     identifiers = set()
     domains = {node["id"] for node in state.get("nodes", []) if node.get("kind") == "domain"}
+    projects = {(node["id"], node.get("domain")) for node in state.get("nodes", [])
+                if node.get("kind") == "project" and node.get("visibility") == "public"}
     require(sum(len(section["rows"]) for section in sections) <= 4096, "excessive provider row count")
     for section in sections:
-        require(set(section) == {"id", "domain", "label", "layout", "provider", "count", "rows"},
-                "unexpected provider section fields")
+        required = {"id", "domain", "label", "layout", "provider", "count", "rows"}
+        require(required <= set(section) <= required | {"project"}, "unexpected provider section fields")
+        require("project" not in section or (f'project:{section["project"]}', section["domain"]) in projects,
+                "provider section names an unknown or private project")
         require(valid_identifier(section["id"]) and section["label"] and _label(section["label"])
                 and f'domain:{section["domain"]}' in domains, "invalid provider section identity")
         require(section["id"] not in identifiers and section["provider"] in PROVIDERS

@@ -111,6 +111,14 @@ readers support 3 and 4. A mixed history index names the schema of each immutabl
 formats require the migration tool. Unknown schemas fail before promotion.
 The release lock binds CLI, browser runtime, workflow source and artifact digests to one source commit.
 
+## Technology connections
+
+Technology relationships are graph edges with one of three roles. Plain references and authored
+connections produce the same edges, and a connection can add a purpose or point at a NuGet package.
+The core resolves package scopes after discovery and drops those without a published package. SVG
+routes ignore added edges. The browser shows all three roles in the inspector. The Python reader
+compares every authored role and purpose with the edges.
+
 ## Distribution boundaries
 
 The [decision records](docs/decisions/README.md) describe the boundaries. The native core owns
@@ -119,8 +127,10 @@ order. It does not own HTTP clients. The collector dispatches by provider and re
 in configured order. It retains selected facts and dated statuses, never raw registry responses.
 The CLI checks replay inputs under the workspace lock before preparing projections.
 
-The shared section model contains exact links, availability, channel and grouping. SVG and Markdown
-consume those rows. The browser and Python reader independently check destinations, counts and
+The shared section model contains exact links, availability, channel and grouping. It also carries
+the public project, a short member summary and provider counters with their periods. SVG and Markdown
+consume the link and grouping fields. The browser inspector also shows the project, summary and
+counters. The browser and Python reader independently check destinations, counts and
 schema boundaries. New channels never add graph nodes or infer repository visibility. Only linked
 package or module identities contribute to the combined package count. An image or an extension has
 its own unit. Missing observations cannot turn into zero downloads.

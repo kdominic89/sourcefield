@@ -206,6 +206,66 @@ class DistributionChecks(unittest.TestCase):
         # Assert
         self.assertIn("count", str(caught.exception))
 
+    def test_optional_section_fields(self):
+        """Project, summary and counters are admitted together and rejected one by one."""
+        def state(change=lambda section: None) -> dict:
+            value = state_fixture()
+            value["nodes"].append({"id": "project:kit", "kind": "project", "domain": "example",
+                                   "visibility": "public", "x": 20, "y": 20, "radius": 4})
+            item = value["sections"][0]
+            item["project"] = "kit"
+            for row in item["rows"]:
+                row["summary"] = "Shared base"
+
+            item["rows"][0]["metrics"] = [{"kind": "downloads", "period": "last-week", "value": 3}]
+            change(item)
+
+            return value
+
+        # Act
+        validator.validate_sections(state())
+
+        # Assert
+        for name, change in {
+            "unknown project": lambda item: item.update(project="absent"),
+            "unknown field": lambda item: item.update(extra="x"),
+            "empty summary": lambda item: [row.update(summary="") for row in item["rows"]],
+            "conflicting summary": lambda item: item["rows"][0].update(summary="Other"),
+            "empty counters": lambda item: item["rows"][0].update(metrics=[]),
+            "boolean counter": lambda item: item["rows"][0]["metrics"][0].update(value=True),
+            "missing period": lambda item: item["rows"][0]["metrics"][0].pop("period"),
+        }.items():
+            with self.subTest(name), self.assertRaises(AssertionError):
+                validator.validate_sections(state(change))
+
+    def test_connections(self):
+        """Every authored role needs its edge, and every purpose needs an author."""
+        # Arrange
+        nodes = {"technology:sql", "project:kit", "package:Kit.Core"}
+        config = {"projects": [{"id": "kit", "connections": [
+            {"technology": "sql", "role": "targets", "purpose": "Server", "package": "kit.core"},
+            {"technology": "sql", "role": "integrates"},
+            {"technology": "sql", "role": "targets", "package": "Kit.Planned"},
+        ]}]}
+        edges = [
+            {"from": "technology:sql", "to": "package:Kit.Core", "kind": "targets", "purpose": "Server"},
+            {"from": "technology:sql", "to": "project:kit", "kind": "integrates"},
+        ]
+
+        # Act
+        validator.validate_connections(config, edges, nodes)
+
+        # Assert
+        extra = {"from": "technology:sql", "to": "project:kit", "kind": "targets", "purpose": "Invented"}
+        for name, changed in {
+            "missing": edges[:1],
+            "changed": [dict(edges[0], purpose="Other"), edges[1]],
+            "invented": [*edges, extra],
+            "repeated": [*edges, edges[0]],
+        }.items():
+            with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
+                validator.validate_connections(config, changed, nodes)
+
     def test_legacy_rejects_sections(self):
         """Version drift cannot conceal provider semantics inside a legacy readers' graph."""
         # Arrange

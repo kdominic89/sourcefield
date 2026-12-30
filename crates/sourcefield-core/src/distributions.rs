@@ -118,6 +118,9 @@ pub struct DistributionMember {
     /// Optional display label, never used for identity or trust.
     #[serde(default)]
     pub label: String,
+    /// Optional short public description.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
     /// Independent ordered selectors such as npm dist-tags.
     #[serde(default)]
     pub selectors: Vec<String>,
@@ -298,6 +301,12 @@ pub struct PublicationRow {
     pub deprecated: bool,
     /// Independent attribution status.
     pub verified: bool,
+    /// Short public description, repeated for every selector of the member.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    /// Source counters with their own unit and period. Never add different periods.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metrics: Vec<PublicationMetric>,
 }
 
 /// Frozen display inventory shared by README, SVG and browser history.
@@ -318,6 +327,9 @@ pub struct PublicationSection {
     pub rows: Vec<PublicationRow>,
     /// Distinct published identities in this section.
     pub count: usize,
+    /// Public project of this section, without the graph prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// Count linked package and module identities outside the legacy graph.

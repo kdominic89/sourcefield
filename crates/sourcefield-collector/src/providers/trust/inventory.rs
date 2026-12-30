@@ -311,6 +311,7 @@ pub(super) fn parse(
             members.push(DistributionMember {
                 name: entry.name.clone(),
                 label: entry.name.clone(),
+                summary: String::new(),
                 group: entry.group.clone(),
                 selectors,
                 target: None,

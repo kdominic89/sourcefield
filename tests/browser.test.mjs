@@ -1374,6 +1374,12 @@ for (const [field, tamper] of [
     ['version swap', (_, section, row) => { row.url = section.rows[1].url; }],
     ['credentials', (_, section, row) => { row.url = row.url.replace('https://', 'https://user@'); }],
     ['missing flag', (_, section, row) => { delete row.verified; }],
+    ['unknown project', (_, section) => { section.project = 'absent'; }],
+    ['unknown section field', (_, section) => { section.extra = 'x'; }],
+    ['empty summary', (_, section, row) => { row.summary = ''; }],
+    ['conflicting summary', (_, section, row) => { row.summary = 'Core'; }],
+    ['negative counter', (_, section, row) => { row.metrics = [{ kind: 'downloads', period: 'last-week', value: -1 }]; }],
+    ['counter without a period', (_, section, row) => { row.metrics = [{ kind: 'downloads', value: 1 }]; }],
     ['encoded identity', (_, section, row) => { row.name = '@kit%2Fcore'; }],
 ]) {
     test(`detached publication state rejects ${field} before replacing navigation`, async () => {
@@ -1435,6 +1441,90 @@ for (const [field, tamper] of [
         const check = () => harness.evaluate('bindPublicationCard')(fixture.card, fixture.section, fixture.row);
 
         assert.throws(check, /publication card/);
+    });
+}
+
+test('publication details name the summary, project and each counter with its period', async () => {
+    // Arrange
+    const harness = await browserHarness();
+    const state = publicationState();
+    const [section] = state.sections;
+    state.nodes.push({
+        id: 'project:kit', domain: 'one', kind: 'project', label: 'Kit project', visibility: 'public', x: 20, y: 20,
+    });
+    section.project = 'kit';
+    for (const row of section.rows) row.summary = 'Shared base';
+    section.rows[0].metrics = [
+        { kind: 'downloads', period: 'last-week', value: 1200 },
+        { kind: 'downloads', period: 'lifetime', value: 45000 },
+    ];
+
+    // Act
+    const admitted = harness.evaluate('validateState')(state);
+    harness.evaluate('app').nodeById = new Map([['project:kit', { node: { label: 'Kit project' } }]]);
+    harness.evaluate('inspectPublication')(section, section.rows[0]);
+
+    // Assert
+    assert.equal(admitted.sections[0].project, 'kit');
+    assert.match(harness.elements.get('#detail-summary').textContent, /^Shared base\n/);
+    assert.deepEqual(harness.elements.get('#detail-list').children.map(item => item.textContent),
+        ['1,200 downloads (last-week)', '45,000 downloads (lifetime)']);
+    assert.ok(harness.elements.get('#detail-tags').children.some(item => item.textContent === 'Kit project'));
+});
+
+/** A project with one technology relationship, detached from any configuration. */
+function connectedState() {
+    const state = publicationState();
+    state.nodes.push(
+        { id: 'project:kit', domain: 'one', kind: 'project', label: 'Kit', visibility: 'public', x: 20, y: 20 },
+        { id: 'technology:sql', kind: 'technology', label: 'SQL', x: 30, y: 30 },
+    );
+    state.edges = [{
+        from: 'technology:sql', to: 'project:kit', kind: 'targets', weight: 0.35, purpose: 'Supported <server>',
+    }, { from: 'technology:sql', to: 'project:kit', kind: 'integrates', weight: 0.35 }];
+    state.presentation = { featured: ['project:kit'] };
+
+    return state;
+}
+
+test('project details explain a technology by role and purpose as plain text', async () => {
+    // Arrange
+    const harness = await browserHarness();
+    const state = harness.evaluate('validateState')(connectedState());
+    const app = harness.evaluate('app');
+    app.state = state;
+    app.nodeById = new Map(state.nodes.map(node => [node.id, { node }]));
+
+    // Act
+    harness.evaluate('openDetails')(state.nodes[1]);
+
+    // Assert
+    const items = harness.elements.get('#detail-list').children;
+    assert.deepEqual(items.map(item => item.textContent),
+        ['Supports SQL: Supported <server>', 'Integrates SQL']);
+    assert.ok(items.every(item => item.children.length === 0));
+});
+
+for (const [name, tamper] of [
+    ['purpose on ownership', state => { state.edges[0].kind = 'contains'; }],
+    ['empty purpose', state => { state.edges[0].purpose = ''; }],
+    ['multiline purpose', state => { state.edges[0].purpose = 'a\nb'; }],
+    ['long purpose', state => { state.edges[0].purpose = 'x'.repeat(81); }],
+    ['unknown featured project', state => { state.presentation.featured = ['project:absent']; }],
+    ['featured domain', state => { state.presentation.featured = ['domain:one']; }],
+    ['repeated featured project', state => { state.presentation.featured.push('project:kit'); }],
+]) {
+    test(`the browser rejects ${name}`, async () => {
+        // Arrange
+        const harness = await browserHarness();
+        const state = connectedState();
+        tamper(state);
+
+        // Act
+        const validate = () => harness.evaluate('validateState')(state);
+
+        // Assert
+        assert.throws(validate);
     });
 }
 

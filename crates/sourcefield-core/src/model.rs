@@ -266,6 +266,9 @@ pub struct ProjectConfig {
     /// Technology identifiers analyzed or targeted, distinct from implementation languages.
     #[serde(default)]
     pub targets: Vec<String>,
+    /// Technology roles with a purpose or package scope, in addition to the plain references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<crate::ConnectionConfig>,
     /// Public categorization labels.
     #[serde(default)]
     pub tags: Vec<String>,
@@ -843,6 +846,9 @@ pub struct Edge {
     pub weight: f32,
     /// Whether this item participates in the README presentation.
     pub show_in_readme: bool,
+    /// What the technology does for this project or package, only on technology relationships.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 /// Layout for package families and their published and planned members.
@@ -875,6 +881,9 @@ pub struct PresentationConfig {
     /// Optional absolute Bezier handles keyed by the target domain or project node ID.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub curves: std::collections::BTreeMap<String, crate::ConnectionControls>,
+    /// Leading projects as complete graph IDs, in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub featured: Vec<String>,
     /// Primary technology labels in authored display order.
     #[serde(default)]
     pub main_stack: Vec<String>,

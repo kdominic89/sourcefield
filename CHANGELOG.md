@@ -37,6 +37,13 @@ records actual publication and its date. Unassigned future changes belong under 
   so older files cannot block a strict refresh.
 - Read large PyPI indexes in bounded ranges and resolve all project selectors
   from the same revision. Reject incomplete or conflicting responses.
+- Respect Go module boundaries and retractions, including historical pins
+  across module renames. Accept root-only Go modules and legacy gopkg.in pins.
+- Retry interrupted reads within the existing limit. Keep malformed responses
+  and denied access ineligible for fallback.
+- Confirm scoped npm absence through the public package document and ignore
+  LuaRocks history without usable revisions. Support versioned Homebrew names,
+  plus signs and compound versions up to 256 bytes.
 - Count published packages and modules once across channels and omit incomparable totals.
 
 ## 0.2.1

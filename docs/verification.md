@@ -296,6 +296,13 @@ index can change size. Offline tests force one, two and three ranges and check
 revision changes, transport cancellation, byte limits and cache restrictions.
 These public probes require network access and do not publish anything.
 
+For Go, compare tagged selections with `go list -m -json <module>@latest`.
+Check untagged modules by pinning the reported pseudo-version. Confirm that
+strict collection rejects withdrawn pins even when a prior capture is fresh.
+The collector tests cover interrupted responses, malformed HTTP, partial
+range retries, scoped npm denial and missing LuaRocks revisions. The mixed
+browser fixture includes a root Go module and a long Homebrew cask pin.
+
 Use `cargo run --release --locked -p sourcefield-core --example benchmark` for the
 unchanged profile, growth and capacity baselines. Compare medians on the same host and
 toolchain. The request limits cover collector HTTP and response buffering. External proof

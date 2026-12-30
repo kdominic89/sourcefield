@@ -439,6 +439,16 @@ the authorized repository, workflow and build commit.
   and [combining parts](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3)
   require a strong validator when assembling an index. Range support is checked
   on each response and is not assumed for all servers.
+- Go's [query filter](https://go.dev/src/cmd/go/internal/modload/query.go#L572),
+  [retraction lookup](https://go.dev/src/cmd/go/internal/modload/modfile.go#L210)
+  and [path major check](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/module.go#L597)
+  distinguish legacy tags, renamed modules and historical gopkg.in pseudo-versions.
+- [Homebrew catalog metadata](https://formulae.brew.sh/docs/api/) includes
+  [compound cask versions](https://formulae.brew.sh/api/cask/bitfocus-buttons.json).
+  The 256-byte cap is a local bound.
+- [reqwest errors](https://docs.rs/reqwest/0.13.5/reqwest/struct.Error.html)
+  and [hyper errors](https://docs.rs/hyper/1.12.0/hyper/struct.Error.html)
+  distinguish incomplete transfers from malformed HTTP without matching messages.
 - [LuaRocks version comparison](https://github.com/luarocks/luarocks/blob/main/src/luarocks/core/vers.lua)
   defines letter and numeric suffix weights.
 - [MCP server schema](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json)

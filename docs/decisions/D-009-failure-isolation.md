@@ -43,6 +43,15 @@ and fallback never extend eligibility. Invalidate changed authority, policy, ide
 visibility, withdrawal and corruption. Keep strict publication atomic with no fallback.
 Explicit historical replay retains its original dates and has no live age limit.
 
+An access denial never permits fallback or a credential change. The public
+npm registry can return 401 on a scoped package's anonymous dist-tags route
+when the package does not exist. Only for this route, check the separate
+public package document once under the same identity and deadline. A 404
+there establishes missing public metadata. A matching, dated unpublication
+document establishes withdrawal. Treat a live document, conflicting identity,
+denial or inconclusive diagnostic as invalid. Never infer absence from the
+401 itself or retry the denied route.
+
 HTTP `max-age` controls freshness of the HTTP representation. The application stores
 normalized observations separately. Apply the 36-hour rule to these observations,
 including a successful local check tied to the exact published capture. Never extend a

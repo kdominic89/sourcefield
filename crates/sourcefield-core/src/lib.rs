@@ -33,7 +33,9 @@ pub use release_lines::{
     release_repository, restore_release_policies, stable_version,
 };
 mod repository_captions;
+mod retention;
 mod surface_labels;
+mod timeline;
 mod validate;
 
 pub use config::{ConfigError, load_config};
@@ -49,6 +51,8 @@ pub use registry::{
     valid_package_id,
 };
 pub use repository_captions::{RepositoryCaptionConfig, RepositoryCaptionSource};
+pub use retention::{HistoryLimitReached, HistoryRetention, thin_history};
+pub use timeline::{Timeline, TimelineChange, TimelineChangeKind, TimelineSeries, utc_date};
 pub use validate::{
     ValidationError, package_link as validate_package_link,
     repository_name as validate_repository_name, validate_config, validate_state,

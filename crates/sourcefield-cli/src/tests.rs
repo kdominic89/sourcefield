@@ -278,7 +278,10 @@ fn publish_history(
         root,
         Path::new("docs"),
         (current, &document_bytes(current, false).unwrap()),
-        limit,
+        HistoryRetention {
+            limit,
+            daily_days: None,
+        },
         true,
         false,
     )?;
@@ -743,23 +746,34 @@ fn generated_live_history_round_trips_producer_metadata() {
     snapshot.warnings.clear();
     let current = build_state(&config, &snapshot, "2026-10-03T12:00:00Z").unwrap();
 
-    publish_history(&directory.0, &current, 256).unwrap();
+    let mut transaction = Transaction::begin(&directory.0).unwrap();
+    stage_history(
+        &mut transaction,
+        &directory.0,
+        Path::new("docs"),
+        (&current, &document_bytes(&current, false).unwrap()),
+        HistoryRetention {
+            limit: 256,
+            daily_days: Some(90),
+        },
+        true,
+        false,
+    )
+    .unwrap();
+    transaction.commit().unwrap();
     let index = load_history(&directory.0.join("docs/history")).unwrap();
 
     // An explicit test-only export lets the browser consume the exact production writer output.
     if let Some(output) = env::var_os("SOURCEFIELD_TEST_HISTORY_OUTPUT") {
         let output = PathBuf::from(output);
         fs::create_dir_all(&output).unwrap();
-        fs::copy(
-            directory.0.join("docs/history/index.json"),
-            output.join("index.json"),
-        )
-        .unwrap();
-        fs::copy(
-            directory.0.join("docs/history").join(&index.states[0].file),
-            output.join(&index.states[0].file),
-        )
-        .unwrap();
+        for file in ["index.json", "timeline.json", &index.states[0].file] {
+            fs::copy(
+                directory.0.join("docs/history").join(file),
+                output.join(file),
+            )
+            .unwrap();
+        }
     }
     assert_eq!(index.states.len(), 1);
     assert_eq!(index.states[0].hash, current.semantic_hash);
@@ -943,27 +957,22 @@ async fn strict_warning_preserves_every_owned_file() {
     assert_eq!(actual_owned_digests(&directory.0), before);
 }
 
-#[test]
-fn maximum_history_rollover_retains_256_valid_owned_archives() {
-    let directory = TemporaryDirectory::new();
-    let mut transaction = Transaction::begin(&directory.0).unwrap();
+/// Write a history directory that only the reader sees.
+fn write_history(directory: &Path, entries: usize) {
     let mut index = HistoryIndex::default();
     let mut current = state();
     let first = OffsetDateTime::parse("2026-09-01T00:00:00Z", &Rfc3339).unwrap();
 
-    for ordinal in 0..sourcefield_core::MAX_HISTORY_ENTRIES {
+    fs::create_dir_all(directory).unwrap();
+
+    for ordinal in 0..entries {
         current.semantic_hash = format!("{ordinal:016X}");
         current.generated_at = (first + time::Duration::seconds(ordinal as i64))
             .format(&Rfc3339)
             .unwrap();
 
         let file = format!("{}.json", current.semantic_hash.to_ascii_lowercase());
-        transaction
-            .stage(
-                Path::new("docs/history").join(&file),
-                &serde_json::to_vec(&current).unwrap(),
-            )
-            .unwrap();
+        fs::write(directory.join(&file), serde_json::to_vec(&current).unwrap()).unwrap();
         index.states.push(HistoryEntry {
             state_schema: None,
             hash: current.semantic_hash.clone(),
@@ -974,39 +983,47 @@ fn maximum_history_rollover_retains_256_valid_owned_archives() {
         });
     }
 
-    transaction
-        .stage(
-            "docs/history/index.json",
-            &serde_json::to_vec(&index).unwrap(),
-        )
-        .unwrap();
-    transaction.validate().unwrap();
-    transaction.commit().unwrap();
-    current.semantic_hash = "FFFFFFFFFFFFFFFF".into();
-    current.generated_at = "2026-10-01T00:00:00Z".into();
-
-    let report = publish_history(
-        &directory.0,
-        &current,
-        sourcefield_core::MAX_HISTORY_ENTRIES,
+    fs::write(
+        directory.join("index.json"),
+        serde_json::to_vec(&index).unwrap(),
     )
     .unwrap();
+}
 
-    let retained = load_history(&directory.0.join("docs/history")).unwrap();
-    assert_eq!(retained.states.len(), 256);
+#[test]
+fn the_reader_accepts_exactly_the_configurable_maximum() {
+    let directory = TemporaryDirectory::new();
+    let maximum = sourcefield_core::MAX_HISTORY_ENTRIES;
+    let full = directory.0.join("full");
+    let excess = directory.0.join("excess");
+
+    write_history(&full, maximum);
+    write_history(&excess, maximum + 1);
+
+    assert_eq!(load_history(&full).unwrap().states.len(), 1_024);
+    assert!(load_history(&excess).is_err());
+}
+
+#[test]
+fn a_full_history_replaces_its_oldest_owned_archive() {
+    let directory = TemporaryDirectory::new();
+    let mut current = state();
+
+    for ordinal in 0..8 {
+        current.semantic_hash = format!("{ordinal:016X}");
+        current.generated_at = format!("2026-09-0{}T00:00:00Z", ordinal + 1);
+        publish_history(&directory.0, &current, 8).unwrap();
+    }
+
+    current.semantic_hash = "FFFFFFFFFFFFFFFF".into();
+    current.generated_at = "2026-10-01T00:00:00Z".into();
+    let report = publish_history(&directory.0, &current, 8).unwrap();
+
+    let history = directory.0.join("docs/history");
+    assert_eq!(load_history(&history).unwrap().states.len(), 8);
     assert_eq!(report.removed, 1);
-    assert!(
-        !directory
-            .0
-            .join("docs/history/0000000000000000.json")
-            .exists()
-    );
-    assert!(
-        directory
-            .0
-            .join("docs/history/ffffffffffffffff.json")
-            .exists()
-    );
+    assert!(!history.join("0000000000000000.json").exists());
+    assert!(history.join("ffffffffffffffff.json").exists());
 }
 
 /// Exercise opt-in precedence and disclosure through the real generation transaction.

@@ -1159,15 +1159,17 @@ function publicationName(section, row) {
     return [section.provider, ...publicationText(row)].join(' / ');
 }
 
+/** Native registry names, shared by section captions and the daily history. */
+const PROVIDER_LABELS = {
+    nuget: 'NuGet', npm: 'npm', 'crates-io': 'crates.io', pypi: 'PyPI', 'go-modules': 'Go modules',
+    packagist: 'Packagist', hex: 'Hex', opam: 'opam', luarocks: 'LuaRocks', 'maven-central': 'Maven Central',
+    'github-releases': 'GitHub Releases', ghcr: 'GitHub Container Registry', 'docker-hub': 'Docker Hub',
+    'vscode-marketplace': 'VS Code Marketplace', 'open-vsx': 'Open VSX', homebrew: 'Homebrew',
+    winget: 'WinGet', 'mcp-registry': 'MCP Registry',
+};
+
 /** Keep section totals in provider-native units, separate from the legacy graph counters. */
 function sectionCaption(section) {
-    const labels = {
-        nuget: 'NuGet', npm: 'npm', 'crates-io': 'crates.io', pypi: 'PyPI', 'go-modules': 'Go modules',
-        packagist: 'Packagist', hex: 'Hex', opam: 'opam', luarocks: 'LuaRocks', 'maven-central': 'Maven Central',
-        'github-releases': 'GitHub Releases', ghcr: 'GitHub Container Registry', 'docker-hub': 'Docker Hub',
-        'vscode-marketplace': 'VS Code Marketplace', 'open-vsx': 'Open VSX', homebrew: 'Homebrew',
-        winget: 'WinGet', 'mcp-registry': 'MCP Registry',
-    };
     const { provider, count } = section;
     const one = count === 1;
     let unit = one ? 'PACKAGE' : 'PACKAGES';
@@ -1179,7 +1181,7 @@ function sectionCaption(section) {
     if (['homebrew', 'winget'].includes(provider)) unit = one ? 'INSTALL RECORD' : 'INSTALL RECORDS';
     if (provider === 'mcp-registry') unit = one ? 'DIRECTORY ENTRY' : 'DIRECTORY ENTRIES';
 
-    return `${labels[provider].toUpperCase()} / ${count} ${unit}${plannedCaption(section.rows)}`;
+    return `${PROVIDER_LABELS[provider].toUpperCase()} / ${count} ${unit}${plannedCaption(section.rows)}`;
 }
 
 /** Planned identities contribute to their own subtotal once, regardless of selectors. */
@@ -1711,9 +1713,13 @@ function updateLayer() {
     resize();
 }
 
+/** Same bound as the generator and the artifact validator. */
+const MAX_HISTORY_ENTRIES = 1024;
+
 /** Validate the complete producer protocol before publishing any selectable history entries. */
 function validatedHistoryEntries(index) {
-    if (![3, 4].includes(index?.schema_version) || !Array.isArray(index.states) || index.states.length > 256) {
+    if (![3, 4].includes(index?.schema_version) || !Array.isArray(index.states) || index.states.length > MAX_HISTORY_ENTRIES ||
+        (index.timeline !== undefined && index.timeline !== 'timeline.json')) {
         throw new Error('Unsupported history format or capacity; run the explicit migration tool');
     }
 
@@ -1741,6 +1747,149 @@ function validatedHistoryEntries(index) {
     return index.states;
 }
 
+/** Accept a real ISO calendar day only. */
+function isDay(value) {
+    const time = typeof value === 'string' ? Date.parse(`${value}T00:00:00Z`) : NaN;
+
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+/** Apply one daily change. It must match the inventory left by all earlier ones. */
+function replayChange(change, projects, packages) {
+    const named = value => typeof value === 'string' && value !== '';
+    const keys = Object.keys(change).filter(key => !['date', 'kind', 'id'].includes(key)).sort().join();
+
+    if (!named(change.id)) return false;
+
+    if (['project-added', 'project-removed'].includes(change.kind)) {
+        const added = change.kind === 'project-added';
+
+        if (keys !== (added ? 'label' : '') || (added && !named(change.label))) return false;
+        if (!added) return projects.delete(change.id);
+
+        return !projects.has(change.id) && Boolean(projects.add(change.id));
+    }
+
+    const key = JSON.stringify([change.provider, change.id]);
+    const channels = packages.get(key);
+
+    if (!Object.hasOwn(PROVIDER_LABELS, change.provider)) return false;
+    if (change.kind === 'package-removed') return keys === 'provider' && packages.delete(key);
+    if (change.kind === 'package-added') return keys === 'provider' && !channels && Boolean(packages.set(key, new Map()));
+
+    const { channel, from, to } = change;
+
+    if (!['baseline', 'version'].includes(change.kind) || !channels || !named(channel) || from === to ||
+        !['channel,from,provider', 'channel,provider,to', 'channel,from,provider,to'].includes(keys) ||
+        [from, to].some(value => value !== undefined && !named(value)) ||
+        (change.kind === 'baseline' && from !== undefined) || channels.get(channel) !== from) return false;
+
+    if (to === undefined) channels.delete(channel);
+    else channels.set(channel, to);
+
+    return true;
+}
+
+/** Check daily numbers and changes with the generator's own replay rules. */
+function validatedTimeline(timeline) {
+    const { dates, series, changes, since = {} } = timeline ?? {};
+
+    if (timeline?.schema_version !== 1 || ![dates, series, changes].every(Array.isArray) ||
+        !dates.every((date, index) => isDay(date) && (index === 0 || dates[index - 1] < date))) {
+        throw new Error('Invalid history timeline');
+    }
+
+    const positions = new Map(dates.map((date, index) => [date, index]));
+    const known = Object.keys(PROVIDER_LABELS);
+    const only = (value, ...keys) => Object.keys(value).every(key => keys.includes(key));
+    const counters = new Set(series.map(row => JSON.stringify([row?.provider, row?.id, row?.kind, row?.period])));
+    const projects = new Set();
+    const packages = new Map();
+    let last = 0;
+
+    const valid = only(timeline, 'schema_version', 'dates', 'since', 'series', 'changes') &&
+        counters.size === series.length && series.every(row => known.includes(row.provider) &&
+        only(row, 'provider', 'id', 'kind', 'period', 'values') &&
+        [row.id, row.kind, row.period].every(value => typeof value === 'string' && value) &&
+        Array.isArray(row.values) && row.values.length === dates.length &&
+        row.values.every(value => value === null || (Number.isSafeInteger(value) && value >= 0))) &&
+        Object.entries(since).every(([provider, periods]) => known.includes(provider) &&
+            Object.keys(periods).length > 0 && Object.entries(periods).every(([end, start]) => positions.has(end) && positions.has(start) && start < end)) &&
+        changes.every(change => {
+            const position = positions.get(change?.date) ?? -1;
+            const ordered = position >= last;
+
+            last = position;
+
+            return ordered && replayChange(change, projects, packages);
+        });
+
+    if (!valid) throw new Error('Invalid history timeline');
+
+    return timeline;
+}
+
+/** Describe the exact numbers and changes of one recorded day. */
+function dayCaption(timeline, date) {
+    const position = timeline.dates.indexOf(date);
+    const totals = new Map();
+
+    for (const { provider, kind, period, values } of timeline.series) {
+        if (kind !== 'downloads' || period !== 'lifetime' || values[position] === null) continue;
+
+        totals.set(provider, (totals.get(provider) ?? 0) + values[position]);
+    }
+
+    const parts = [...totals].map(([provider, total]) => `${PROVIDER_LABELS[provider]} ${total.toLocaleString('en-US')} downloads`);
+    // A release appears in the newest version and in its line, so count packages.
+    const today = timeline.changes.filter(change => change.date === date && change.kind !== 'baseline');
+    const count = kinds => new Set(today.filter(change => kinds.includes(change.kind))
+        .map(change => JSON.stringify([change.kind, change.provider, change.id]))).size;
+
+    for (const [name, kinds] of [
+        ['updated', ['version']], ['added', ['project-added', 'package-added']],
+        ['removed', ['project-removed', 'package-removed']],
+    ]) {
+        const number = count(kinds);
+
+        if (number) parts.push(`${number} ${name}`);
+    }
+
+    return [date, ...parts].join(' / ');
+}
+
+/** Offer every recorded day with the full state that lies closest to it. */
+function historyChoices(entries, timeline) {
+    if (!timeline) {
+        return entries.map(entry => {
+            const hash = entry.hash.toLowerCase();
+
+            return { value: hash, label: `${entry.generated_at ?? 'Snapshot'} / ${hash.slice(0, 8)}`, entry };
+        });
+    }
+
+    const states = entries
+        .map(entry => ({ entry, day: new Date(entry.generated_at).toISOString().slice(0, 10) }))
+        .map(state => ({ ...state, time: Date.parse(state.day) }))
+        .sort((left, right) => Date.parse(left.entry.generated_at) - Date.parse(right.entry.generated_at));
+
+    if (!states.length) return [];
+
+    let position = 0;
+
+    // Days and states are both in time order, so the closest state only moves forward.
+    return timeline.dates.map(date => {
+        const distance = index => Math.abs(states[index].time - Date.parse(date));
+
+        while (position + 1 < states.length && distance(position + 1) <= distance(position)) position += 1;
+
+        const { entry, day } = states[position];
+        const caption = () => dayCaption(timeline, date) + (day === date ? '' : ` / field from ${day}`);
+
+        return { value: date, label: date, entry, caption };
+    }).reverse();
+}
+
 /** Load only validated local snapshot names; history never redirects fetches. */
 async function loadHistory() {
     const select = document.querySelector('#history-select');
@@ -1751,15 +1900,24 @@ async function loadHistory() {
 
         if (!response.ok) return;
 
-        const entries = validatedHistoryEntries(await response.json());
+        const index = await response.json();
+        const entries = validatedHistoryEntries(index);
+        let timeline;
 
-        for (const entry of entries) {
-            const hash = entry.hash.toLowerCase();
-            files.set(hash, entry);
+        if (index.timeline) {
+            const record = await fetch(`./history/${index.timeline}`, { redirect: 'error' });
+
+            if (!record.ok) throw new Error('Daily history unavailable');
+
+            timeline = validatedTimeline(await record.json());
+        }
+
+        for (const choice of historyChoices(entries, timeline)) {
+            files.set(choice.value, choice);
 
             const option = document.createElement('option');
-            option.value = hash.toLowerCase();
-            option.textContent = `${entry.generated_at ?? 'Snapshot'} / ${hash.slice(0, 8)}`;
+            option.value = choice.value;
+            option.textContent = choice.label;
             select.append(option);
         }
     } catch {
@@ -1779,7 +1937,7 @@ async function loadHistory() {
         try {
             if (selected && !files.has(selected)) throw new Error('Unknown history selection');
 
-            const entry = files.get(selected);
+            const { entry, caption } = files.get(selected) ?? {};
             const path = entry ? `./history/${entry.file}` : './profile-state.json';
             const response = await fetch(path, { redirect: 'error' });
 
@@ -1787,7 +1945,7 @@ async function loadHistory() {
 
             const state = validateState(await response.json());
             if (entry && (state.schema_version !== (entry.state_schema ?? 3) ||
-                state.semantic_hash.toLowerCase() !== selected)) {
+                state.semantic_hash !== entry.hash)) {
                 throw new Error('Snapshot identity mismatch');
             }
 
@@ -1819,7 +1977,8 @@ async function loadHistory() {
             app.layer = 'systems';
             document.querySelectorAll('[data-layer]').forEach(button =>
                 button.classList.toggle('is-active', button.dataset.layer === app.layer));
-            stateLabel.textContent = `STATE ${formatHash(state.semantic_hash)} / ${state.mode.toUpperCase()}`;
+            stateLabel.textContent = caption?.() ??
+                `STATE ${formatHash(state.semantic_hash)} / ${state.mode.toUpperCase()}`;
             engineLabel.textContent = `${app.engine} / ${app.renderer.name}`;
             renderMetrics();
             renderNavigation();

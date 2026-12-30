@@ -3,6 +3,7 @@
 
 mod diagnostics;
 mod extract;
+mod history;
 mod imports;
 mod modes;
 mod observations;
@@ -23,9 +24,10 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use sourcefield_collector::Collector;
 use sourcefield_core::{
-    ProfileState, Snapshot, SnapshotMode, build_prepared_state, build_state, expanded_config,
-    load_config, prepare_profile, render_project_readme, render_sections_readme,
-    restore_package_cache, validate_config, validate_state,
+    HistoryLimitReached, HistoryRetention, ProfileState, Snapshot, SnapshotMode,
+    build_prepared_state, build_state, expanded_config, load_config, prepare_profile,
+    render_project_readme, render_sections_readme, restore_package_cache, validate_config,
+    validate_state,
 };
 use sourcefield_render::{PreparedPresentation, Theme, render_svg};
 use sourcefield_workspace::{
@@ -98,6 +100,13 @@ enum Command {
         destination: PathBuf,
         #[arg(long, value_parser = ["personal", "organization"])]
         variant: String,
+    },
+    /// Add earlier published states from the repository's Git history to the profile history.
+    ImportHistory {
+        #[arg(long, default_value = "config/profile.toml")]
+        config: PathBuf,
+        #[arg(long, default_value = "docs")]
+        docs: PathBuf,
     },
     /// Restore an interrupted candidate from its journal after explicit lock release.
     Recover {
@@ -185,6 +194,12 @@ async fn main() -> Result<()> {
             destination,
             variant,
         } => migrate(&source, &destination, &variant),
+
+        Command::ImportHistory { config, docs } => history::import(&history::ImportOptions {
+            root: &root,
+            config: &root.join(config),
+            docs: &history::docs_path(&root, &docs)?,
+        }),
 
         Command::Recover {
             abandoned_lock_token,
@@ -532,15 +547,23 @@ where
     let state_bytes = document_bytes(&state, layered)?;
 
     // Validate the originals once here. The final check reads the independently staged bytes.
-    stage_history(
+    let limit_reached = stage_history(
         &mut transaction,
         root,
         &docs_relative,
         (&state, &state_bytes),
-        config.collection.history_limit,
+        HistoryRetention::from_config(&config.collection)?,
         !no_history && !mode.is_offline() && state.mode == SnapshotMode::Live,
         adopt_existing,
     )?;
+
+    // The profile must keep updating, so this is neither an error nor a state warning.
+    if let Some(reached) = limit_reached {
+        eprintln!(
+            "Warning: {}",
+            history::limit_message(reached, config.collection.history_limit)
+        );
+    }
 
     let package_readme = render_sections_readme(config, &state.sections);
     let prepared_readmes = readme_paths
@@ -962,6 +985,8 @@ fn load_history(directory: &Path) -> Result<HistoryIndex> {
             .context("invalid archive timestamp")?;
     }
 
+    history::load_timeline(directory, &index)?;
+
     Ok(index)
 }
 
@@ -1201,7 +1226,8 @@ fn read_observation_capture(path: &Path, retain_bytes: bool) -> Result<Option<Ob
 /// Reject gaps in the original inventory before a live retention policy can remove anything.
 fn verify_history_coverage(
     transaction: &Transaction,
-    history: &Path,
+    root: &Path,
+    directory: &Path,
     index: &HistoryIndex,
 ) -> Result<()> {
     let indexed: BTreeSet<_> = index
@@ -1223,7 +1249,17 @@ fn verify_history_coverage(
 
         let archive = name.strip_suffix(".json").is_some_and(is_history_hash);
 
-        if archive && (parent != history || !indexed.contains(name)) {
+        let unlisted = if name == history::TIMELINE_FILE {
+            // Deleting the file and its index field together is a deliberate withdrawal.
+            index.timeline.is_none()
+                && (root.join(path).try_exists()?
+                    || !root.join(directory).join("index.json").try_exists()?)
+        } else {
+            archive && !indexed.contains(name)
+        };
+        let retained = archive || name == history::TIMELINE_FILE;
+
+        if unlisted || retained && parent != directory {
             bail!(
                 "owned archive {} is unlisted; restore the history index and original --docs path",
                 path.display()
@@ -1244,20 +1280,24 @@ fn document_bytes(value: &impl Serialize, compact: bool) -> serde_json::Result<V
 }
 
 /// Stage the entire retained history set so ownership cleanup cannot discard live archives.
+///
+/// Returns the shortfall when the daily policy could not archive the new state.
 fn stage_history(
     transaction: &mut Transaction,
     root: &Path,
     docs: &Path,
     (state, state_bytes): (&ProfileState, &[u8]),
-    limit: usize,
+    retention: HistoryRetention,
     append: bool,
     adopt: bool,
-) -> Result<()> {
+) -> Result<Option<HistoryLimitReached>> {
     let history = docs.join("history");
     let directory = root.join(&history);
     let mut index = load_history(&directory)?;
 
-    verify_history_coverage(transaction, &history, &index)?;
+    verify_history_coverage(transaction, root, &history, &index)?;
+
+    let mut timeline = history::load_timeline(&directory, &index)?;
 
     // WHY: Migrate the index on append, preserving every historical archive byte.
     if append && state.schema == 4 && index.schema_version == 3 {
@@ -1267,6 +1307,18 @@ fn stage_history(
         }
     }
 
+    if append && retention.daily_days.is_some() {
+        let recorded = match timeline {
+            Some(timeline) => timeline,
+            None => history::seed(&directory, &index)?,
+        };
+
+        timeline = Some(recorded.record([state])?);
+        index.timeline = Some(history::TIMELINE_FILE.into());
+    }
+
+    let retained = index.states.clone();
+    let mut limit_reached = None;
     let mut new_archive = None;
 
     if append
@@ -1301,7 +1353,23 @@ fn stage_history(
                 .cmp(&OffsetDateTime::parse(&left.generated_at, &Rfc3339).ok())
                 .then_with(|| left.hash.cmp(&right.hash))
         });
-        index.states.truncate(limit.max(1));
+
+        if let (Some(days), Some(timeline)) = (retention.daily_days, &timeline) {
+            match history::thin(&index.states, timeline, days, retention.limit)? {
+                Ok(states) => index.states = states,
+                Err(reached) => {
+                    limit_reached = Some(reached);
+                    index.states = retained;
+                    new_archive = None;
+                }
+            }
+        } else {
+            index.states.truncate(retention.limit.max(1));
+        }
+    }
+
+    if let Some(timeline) = &timeline {
+        history::stage_timeline(transaction, root, &history, timeline, adopt)?;
     }
 
     // Ownership cleanup treats unstaged files as deletions, so disabled history must
@@ -1330,7 +1398,7 @@ fn stage_history(
         adopt,
     )?;
 
-    Ok(())
+    Ok(limit_reached)
 }
 
 /// Bound serialized inputs before parsing to keep malformed files from exhausting memory.

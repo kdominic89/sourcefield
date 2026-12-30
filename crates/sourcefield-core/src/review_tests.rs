@@ -44,13 +44,29 @@ fn package_url_cannot_change_markdown_destination_or_package_identity() {
 fn history_capacity_rejects_limit_plus_one() {
     // Arrange
     let mut value = config();
-    value.collection.history_limit = 257;
+    value.collection.history_limit = MAX_HISTORY_ENTRIES + 1;
 
     // Act
     let result = validate_config(&value);
 
     // Assert
     assert!(result.is_err());
+}
+
+#[test]
+fn daily_history_needs_room_beyond_its_daily_days() {
+    let accepted = [(Some(1), 2), (Some(90), 91), (None, 1)];
+    let rejected = [(Some(0), 24), (Some(90), 90), (Some(1), 1)];
+    let check = |(days, limit)| {
+        let mut value = config();
+
+        value.collection.history_daily_days = days;
+        value.collection.history_limit = limit;
+        validate_config(&value)
+    };
+
+    assert!(accepted.into_iter().all(|case| check(case).is_ok()));
+    assert!(rejected.into_iter().all(|case| check(case).is_err()));
 }
 
 #[test]

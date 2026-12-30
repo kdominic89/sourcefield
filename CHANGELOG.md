@@ -20,10 +20,17 @@ records actual publication and its date. Unassigned future changes belong under 
   NuGet package. Name leading projects for the interactive page.
 - Carry the project, a short package summary and provider counters with their periods in
   distribution sections.
+- Record daily package counters and dated changes without a limit through
+  `history_daily_days`. Keep recent full snapshots daily and older ones weekly, and never
+  drop a day on which a project or package appeared or disappeared.
+- Import earlier published states from the repository's Git history with `import-history`.
 
 ### Changed
 
 - License Sourcefield under the Mozilla Public License 2.0. Earlier versions remain under MIT.
+- Raise the maximum `history_limit` from 256 to 1,024. Earlier versions reject a history
+  with more than 256 entries or with a daily record.
+
 - Bind new capture and replay schemas to the same six input roles. Existing schema 1
   profiles remain valid. Upgrade every reader before sharing a schema 2 manifest.
 - Limit permissive fallback to matching evidence younger than 36 hours or a tighter expiry.

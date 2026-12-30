@@ -442,7 +442,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                     encoding="ascii",
                 )
                 command.chmod(0o755)
-            block = workflow_run("Verify actual WASM/browser behavior for both variants and multiple organizations")
+            block = workflow_run("Verify actual browser behavior for both variants and multiple organizations")
             expected = [
                 {"tool": "cargo", "args": ["build", "--locked", "-p", "sourcefield-cli"]},
                 {"tool": "python3", "args": ["scripts/verify_publication.py", "--binary", "target/debug/sourcefield"]},

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind a freshly built browser bundle to its native generator source inputs.
+"""Bind the browser bundle to its native generator source inputs.
 
 This manifest proves local bundle agreement, not publisher authenticity. Release
 consumers must additionally verify the release and build attestations.

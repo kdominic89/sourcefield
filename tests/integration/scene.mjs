@@ -1,0 +1,357 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { readState, watchContext } from './artwork.mjs';
+import { settledCenter } from './interactions.mjs';
+import { withoutWebGL } from './sections.mjs';
+
+const FORMS = ['field', 'systems', 'capabilities'];
+
+/** Count the draw calls of both renderers, so idle frames are observable from outside. */
+function countDraws() {
+    globalThis.draws = 0;
+    for (const [prototype, name] of [[WebGL2RenderingContext.prototype, 'clear'],
+        [CanvasRenderingContext2D.prototype, 'fillRect']]) {
+        const draw = prototype[name];
+        prototype[name] = function(...options) {
+            globalThis.draws++;
+
+            return draw.apply(this, options);
+        };
+    }
+}
+
+/** Open the page and wait until its controls work. */
+async function openField(context, base) {
+    const page = await context.newPage();
+    await page.goto(base);
+    await page.waitForSelector('.dock:not([inert])');
+
+    return page;
+}
+
+/** Return the number of draw calls while nothing happens. */
+async function idleDraws(page) {
+    return page.evaluate(async () => {
+        const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+        // Without a graphics card one frame can take longer than one of these steps.
+        for (let attempt = 0, quiet = 0; attempt < 80 && quiet < 4; attempt++) {
+            const before = globalThis.draws;
+            await wait(150);
+            quiet = globalThis.draws === before ? quiet + 1 : 0;
+        }
+
+        const settled = globalThis.draws;
+        await wait(250);
+
+        return globalThis.draws - settled;
+    });
+}
+
+/** Count the pixels in a clear color that the canvas shows without the entries above it. */
+async function coloredPixels(page) {
+    await page.evaluate(() => document.querySelector('#nodes').style.setProperty('visibility', 'hidden'));
+    const image = (await page.locator('#stage').screenshot()).toString('base64');
+
+    return page.evaluate(async image => {
+        document.querySelector('#nodes').style.removeProperty('visibility');
+        const bytes = Uint8Array.from(atob(image), character => character.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        // The middle is free of controls in every formation.
+        const { data } = context.getImageData(0, bitmap.height * .3, bitmap.width, bitmap.height * .4);
+        let count = 0;
+        for (let index = 0; index < data.length; index += 4) {
+            const channels = [data[index], data[index + 1], data[index + 2]];
+            // Backgrounds are nearly gray in both themes. Lines and glows are not.
+            if (Math.max(...channels) - Math.min(...channels) > 45) count++;
+        }
+
+        return count;
+    }, image);
+}
+
+/** Read visible entries with the area of their artwork. */
+async function entries(page) {
+    return page.evaluate(() => {
+        const stage = document.querySelector('#stage').getBoundingClientRect();
+
+        return [...document.querySelectorAll('.node:not([hidden])[aria-hidden="false"]')]
+            .filter(node => !node.classList.contains('node-heading')).map(node => {
+                const box = node.querySelector('.orb').getBoundingClientRect();
+
+                return { id: node.dataset.id, x: box.x + box.width / 2 - stage.x, y: box.y + box.height / 2 - stage.y,
+                    size: box.width, inside: box.left >= stage.left - 1 && box.right <= stage.right + 1 &&
+                        box.top >= stage.top - 1 && box.bottom <= stage.bottom + 1 };
+            });
+    });
+}
+
+/** Names in the Systems formation that reach under the artwork of another entry. */
+async function coveredNames(page) {
+    return page.evaluate(() => {
+        const nodes = [...document.querySelectorAll('.node:not([hidden])[aria-hidden="false"]')];
+        const box = (node, selector) => node.querySelector(selector).getBoundingClientRect();
+
+        return nodes.filter(node => node.dataset.mode === 'right').flatMap(node => {
+            const name = box(node, '.tag b');
+
+            return nodes.filter(other => {
+                if (other === node || other.classList.contains('node-heading')) return false;
+                const art = box(other, '.orb');
+
+                return name.left < art.right && name.right > art.left &&
+                    name.top + 4 < art.bottom && name.bottom - 4 > art.top;
+            }).map(other => `${node.dataset.id} / ${other.dataset.id}`);
+        });
+    });
+}
+
+/** A heading names few registries and counts many, so it never squeezes the whole formation. */
+async function checkHeadings(page) {
+    const widths = await page.locator('.node-heading .tag b').evaluateAll(names => names.map(name => name.offsetWidth));
+    assert.ok(widths.every(width => width < 360), `heading of ${Math.max(...widths)} pixels`);
+}
+
+/** Show all formations and require that every owner is inside the stage and apart from the others. */
+async function checkFormations(page, state, output, name) {
+    const owners = state.nodes.filter(node => ['project', 'domain'].includes(node.kind)).map(node => node.id);
+    const result = {};
+
+    for (const form of FORMS) {
+        await page.locator(`button[data-form="${form}"]`).click();
+        await page.mouse.move(2, 2);
+        await settledCenter(page, `#nodes [data-id="${owners.at(-1)}"] .orb`);
+        const shown = await entries(page);
+        const byId = new Map(shown.map(entry => [entry.id, entry]));
+        const expected = form === 'field' ? owners : owners.filter(id => id.startsWith('project:'));
+
+        assert.equal(await page.locator(`button[data-form="${form}"]`).getAttribute('aria-pressed'), 'true');
+        for (const id of expected) assert.ok(byId.get(id)?.inside, `${name}/${form}: ${id} is outside the stage`);
+
+        for (const [index, id] of expected.entries()) {
+            for (const other of expected.slice(index + 1)) {
+                const [left, right] = [byId.get(id), byId.get(other)];
+                const distance = Math.hypot(left.x - right.x, left.y - right.y);
+                assert.ok(distance > (left.size + right.size) * .4, `${name}/${form}: ${id} covers ${other}`);
+            }
+        }
+
+        if (form === 'systems') {
+            assert.deepEqual(await coveredNames(page), [], `${name}: names under other artwork`);
+            await checkHeadings(page);
+        }
+
+        if (form === 'capabilities') {
+            const technologies = state.nodes.filter(node => node.kind === 'technology');
+            assert.ok(technologies.every(node => byId.has(node.id)));
+        }
+
+        await page.screenshot({ path: join(output, `scene-${name}-${form}.png`) });
+        const colored = await coloredPixels(page);
+        // Few thin lines are enough for a small profile, but an empty canvas has no such pixel.
+        // Rows show their packages without lines.
+        const rows = await page.locator('#stage.rows').count();
+        assert.ok(rows || colored > 25, `${name}/${form}: the canvas shows only ${colored} colored pixels`);
+        result[form] = { entries: shown.length, colored };
+    }
+
+    await page.locator('button[data-form="field"]').click();
+
+    return result;
+}
+
+/** Drag, zoom, focus, owner filter, immersive mode and roles on the WebGL2 renderer. */
+async function checkControls(page, state) {
+    const project = state.nodes.find(node => node.kind === 'project');
+    const selector = `#nodes [data-id="${project.id}"]`;
+    const zoom = page.locator('#reset-button');
+
+    // A paused field rests, so the pointer cannot miss a moving target.
+    await page.locator('#motion-button').click();
+    const point = await settledCenter(page, `${selector} .orb`);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x + 60, point.y + 20, { steps: 4 });
+    await page.mouse.up();
+    assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'true', 'a drag must not select');
+
+    await page.mouse.wheel(0, 40);
+    assert.equal(await zoom.textContent(), '100%', 'the wheel scrolls the page');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('#zoom-in').click();
+    assert.equal(await zoom.textContent(), '125%');
+    await zoom.click();
+    assert.equal(await zoom.textContent(), '100%');
+
+    await page.locator(selector).press('Enter');
+    assert.equal(await page.locator('#detail-title').textContent(), project.label);
+    const focus = await settledCenter(page, `${selector} .orb`);
+    const panel = await page.locator('#detail-panel').boundingBox();
+    assert.ok(focus.x < panel.x, 'the selected project stays beside its details');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator(selector).evaluate(element => document.activeElement === element), true);
+
+    const owners = page.locator('#owners button');
+    const domains = state.nodes.filter(node => node.kind === 'domain');
+    if (domains.length > 1) {
+        assert.equal(await owners.count(), domains.length);
+        await owners.first().click();
+        const id = await owners.first().getAttribute('data-owner');
+        const hidden = state.nodes.filter(node => node.kind === 'project' && node.domain !== id).map(node => node.id);
+        assert.ok((await entries(page)).every(entry => !hidden.includes(entry.id)));
+        await owners.first().click();
+        assert.equal(await page.locator('#owners [aria-pressed="true"]').count(), 0);
+    } else {
+        assert.equal(await page.locator('#owners').isVisible(), false);
+    }
+
+    assert.equal(await page.locator('#roles').isVisible(), false);
+    await page.locator('button[data-form="capabilities"]').click();
+    await page.locator('[data-role="built"]').click();
+    assert.equal(await page.locator('[data-role="built"]').getAttribute('aria-pressed'), 'true');
+    await page.locator('button[data-form="field"]').click();
+
+    await page.locator('#immersive-button').click();
+    const full = await page.locator('#stage').boundingBox();
+    const viewport = page.viewportSize();
+    assert.deepEqual([full.width, full.height], [viewport.width, viewport.height]);
+    const { x, y } = { x: viewport.width / 2, y: viewport.height / 2 };
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -200);
+    await page.waitForFunction(() => document.querySelector('#reset-button').textContent !== '100%');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#immersive-button').getAttribute('aria-pressed'), 'false');
+
+    return { owners: domains.length };
+}
+
+/** The WebGL2 field: formations, controls, idle frames and a lost graphics context. */
+async function checkWebGL(browser, base, output) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+
+    try {
+        const errors = await watchContext(context);
+        await context.addInitScript(countDraws);
+        const state = await readState(context, base);
+        const page = await openField(context, base);
+        assert.equal(await page.locator('#engine-label').textContent(), 'WebGL2');
+        await page.locator('#motion-button').click();
+        const formations = await checkFormations(page, state, output, 'webgl');
+        assert.equal(await idleDraws(page), 0, 'a paused field must not draw');
+        await page.locator('#motion-button').click();
+        const controls = await checkControls(page, state);
+
+        await page.evaluate(async () => {
+            const loss = document.querySelector('#stage canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
+            const event = name => new Promise(resolve =>
+                document.querySelector('#stage canvas').addEventListener(name, resolve, { once: true }));
+            const lost = event('webglcontextlost');
+            loss.loseContext();
+            await lost;
+            const restored = event('webglcontextrestored');
+            setTimeout(() => loss.restoreContext(), 50);
+            await restored;
+        });
+        await idleDraws(page);
+        assert.ok(await coloredPixels(page) > 100, 'the field returns after a lost graphics context');
+        assert.deepEqual(errors, []);
+
+        return { formations, controls, contextRestored: true };
+    } finally {
+        await context.close();
+    }
+}
+
+/** Browsers without WebGL2 keep every formation, without the supernova. */
+async function checkFallback(browser, base, output) {
+    const context = await browser.newContext({
+        viewport: { width: 1200, height: 800 }, colorScheme: 'light', reducedMotion: 'reduce',
+    });
+
+    try {
+        const errors = await watchContext(context);
+        await context.addInitScript(withoutWebGL);
+        await context.addInitScript(countDraws);
+        const state = await readState(context, base);
+        const page = await openField(context, base);
+        assert.equal(await page.locator('#engine-label').textContent(), 'Canvas 2D');
+        assert.equal(await page.locator('#burst-button').isVisible(), false);
+        const formations = await checkFormations(page, state, output, 'canvas');
+
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.waitForFunction(() => !document.querySelector('#motion-button').disabled);
+        const before = await page.evaluate(() => globalThis.draws);
+        await page.waitForFunction(count => globalThis.draws > count + 5, before);
+        await page.locator('#motion-button').click();
+        assert.equal(await idleDraws(page), 0, 'a paused field must not draw');
+        assert.deepEqual(errors, []);
+
+        return { ...formations, motion: true };
+    } finally {
+        await context.close();
+    }
+}
+
+/** With reduced motion nothing moves by itself, and a change of formation has no transition. */
+async function checkReducedMotion(browser, base) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+
+    try {
+        const errors = await watchContext(context);
+        await context.addInitScript(countDraws);
+        const page = await openField(context, base);
+
+        assert.equal(await page.locator('#motion-button').isDisabled(), true);
+        assert.equal(await page.locator('#burst-button').isVisible(), false);
+        assert.equal(await page.evaluate(() => document.getAnimations()
+            .filter(animation => animation.playState === 'running').length), 0);
+        assert.equal(await idleDraws(page), 0);
+        await page.locator('button[data-form="systems"]').click();
+        assert.equal(await idleDraws(page), 0);
+        assert.deepEqual(errors, []);
+
+        return { idle: true };
+    } finally {
+        await context.close();
+    }
+}
+
+/** One full supernova: the button reports it, nothing starts twice, and the field returns. */
+async function checkSupernova(browser, base, output) {
+    const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, colorScheme: 'dark' });
+
+    try {
+        const errors = await watchContext(context);
+        const page = await openField(context, base);
+        const button = page.locator('#burst-button');
+        await button.click();
+
+        assert.equal(await button.isDisabled(), true);
+        assert.ok(await button.evaluate(element => element.classList.contains('busy')));
+        await page.waitForTimeout(3600);
+        await page.screenshot({ path: join(output, 'scene-supernova.png') });
+        await page.waitForFunction(() => !document.querySelector('#burst-button').disabled, null, { timeout: 60000 });
+        assert.equal(await button.evaluate(element => element.classList.contains('busy')), false);
+        assert.deepEqual(errors, []);
+
+        return { completed: true };
+    } finally {
+        await context.close();
+    }
+}
+
+/**
+ * Verify the interactive field with both renderers, reduced motion and its supernova.
+ * @param {{browser: import('playwright').Browser, base: string, output: string}} options Runtime and artifact location.
+ * @returns {Promise<object>} Evidence for every rendering mode.
+ */
+export async function runSceneChecks({ browser, base, output }) {
+    const [webgl, canvas, reduced, supernova] = await Promise.all([
+        checkWebGL(browser, base, output), checkFallback(browser, base, output),
+        checkReducedMotion(browser, base), checkSupernova(browser, base, output),
+    ]);
+
+    return { webgl, canvas, reduced, supernova };
+}

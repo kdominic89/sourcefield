@@ -73,7 +73,7 @@ enum Command {
         /// Replay captured configuration and observations without remote access.
         #[arg(long)]
         locked: bool,
-        /// Verified runtime bundle including matching WASM and browser files.
+        /// Verified runtime bundle that matches this generator.
         #[arg(long)]
         runtime: Option<PathBuf>,
         /// Explicitly adopt existing generated files during the one-time transition.

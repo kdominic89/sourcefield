@@ -30,19 +30,19 @@ test('browser runner resolves explicit overrides and rejects unknown options', (
     assert.throws(() => options(['--unknown'], {}));
 });
 
-test('loopback server serves WASM and rejects escapes, directories and mutation methods', async () => {
+test('loopback server serves modules and rejects escapes, directories and mutation methods', async () => {
     const temporary = await mkdtemp(join(tmpdir(), 'sourcefield-browser-server-'));
     const docs = join(temporary, 'docs');
     await mkdir(docs);
     await writeFile(join(docs, 'index.html'), '<title>Fixture</title>');
-    await writeFile(join(docs, 'module.wasm'), Buffer.from([0, 97, 115, 109]));
+    await writeFile(join(docs, 'module.js'), 'export {};');
     await writeFile(join(temporary, 'outside.txt'), 'outside');
     await symlink(join(temporary, 'outside.txt'), join(docs, 'escape.txt'));
     const server = await serveDocs(docs);
 
     try {
         const page = await fetch(server.url);
-        const wasm = await fetch(`${server.url}/module.wasm`);
+        const module = await fetch(`${server.url}/module.js`);
         const head = await fetch(`${server.url}/index.html`, { method: 'HEAD' });
         const escape = await fetch(`${server.url}/escape.txt`);
         const missing = await fetch(`${server.url}/%2e%2e%2foutside.txt`);
@@ -50,7 +50,7 @@ test('loopback server serves WASM and rejects escapes, directories and mutation 
 
         assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+$/);
         assert.equal(await page.text(), '<title>Fixture</title>');
-        assert.equal(wasm.headers.get('content-type'), 'application/wasm');
+        assert.match(module.headers.get('content-type'), /^text\/javascript/);
         assert.equal(await head.text(), '');
         assert.equal(escape.status, 403);
         assert.ok([403, 404].includes(missing.status));
@@ -61,23 +61,22 @@ test('loopback server serves WASM and rejects escapes, directories and mutation 
     }
 });
 
-test('missing WASM fails clearly and failed browser launch closes the local server', async () => {
+test('missing site fails clearly and failed browser launch closes the local server', async () => {
     const temporary = await mkdtemp(join(tmpdir(), 'sourcefield-browser-failure-'));
     const scripts = join(temporary, 'scripts');
-    const pkg = join(temporary, 'docs/pkg');
+    const docs = join(temporary, 'docs');
     const output = join(temporary, 'evidence');
     await mkdir(scripts);
     await copyFile(new URL('../scripts/verify-browser.mjs', import.meta.url), join(scripts, 'verify-browser.mjs'));
-    const args = [join(scripts, 'verify-browser.mjs'), '--output', output, '--site', join(temporary, 'docs')];
+    const args = [join(scripts, 'verify-browser.mjs'), '--output', output, '--site', docs];
 
     try {
-        const missingWasm = await command(args);
+        const missingSite = await command(args);
 
-        assert.equal(missingWasm.code, 1);
-        assert.match(missingWasm.stderr, /Built WASM is required/);
-        await mkdir(pkg, { recursive: true });
-        await writeFile(join(pkg, 'sourcefield_wasm.js'), '');
-        await writeFile(join(pkg, 'sourcefield_wasm_bg.wasm'), '');
+        assert.equal(missingSite.code, 1);
+        assert.match(missingSite.stderr, /A generated site with its runtime manifest is required/);
+        await mkdir(docs);
+        await writeFile(join(docs, 'runtime-manifest.json'), '{}');
 
         const missingRuntime = await command([...args, '--playwright-module', join(temporary, 'missing.mjs')]);
 
@@ -110,13 +109,12 @@ test('failed interaction reports its location and completed steps without profil
     try {
         await mkdir(join(temporary, 'scripts'));
         await mkdir(checks, { recursive: true });
-        await mkdir(join(site, 'pkg'), { recursive: true });
+        await mkdir(site);
         await copyFile(new URL('../scripts/verify-browser.mjs', import.meta.url), runner);
-        await writeFile(join(site, 'pkg', 'sourcefield_wasm.js'), '');
-        await writeFile(join(site, 'pkg', 'sourcefield_wasm_bg.wasm'), '');
+        await writeFile(join(site, 'runtime-manifest.json'), '{}');
         await writeFile(runtime, 'export const chromium = { launch: async () => ({ close() {} }) };');
 
-        for (const [file, name] of [['simulation', 'Simulation'], ['icons', 'Icon'],
+        for (const [file, name] of [['scene', 'Scene'], ['icons', 'Icon'],
             ['field', 'Field'], ['publications', 'Publication']]) {
             await writeFile(join(checks, `${file}.mjs`),
                 `export function run${name}Checks() { return { data: 'private value' }; }`);
@@ -139,7 +137,7 @@ test('failed interaction reports its location and completed steps without profil
         assert.equal(report.passed, false);
         assert.equal(report.error.group, 'interactions');
         assert.match(report.error.stack.join('\n'), /tests\/integration\/interactions\.mjs:5:\d+/);
-        assert.deepEqual(report.error.completed, ['icons', 'publications', 'simulation', 'keyboard']);
+        assert.deepEqual(report.error.completed, ['icons', 'publications', 'scene', 'keyboard']);
         assert.doesNotMatch(evidence + failure.stderr, /private value/);
     } finally {
         await rm(temporary, { recursive: true });

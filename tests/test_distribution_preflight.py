@@ -121,10 +121,10 @@ class ReleasePreflightTests(unittest.TestCase):
         self.assert_rejected_before_publication("missing release member: runtime/runtime-manifest.json")
 
     def test_publication_rejects_empty_browser_file(self) -> None:
-        """Reject an empty WebAssembly module even if every expected name exists."""
-        self.replace_payload("browser", {"runtime/pkg/sourcefield_wasm_bg.wasm": b""})
+        """Reject an empty module even if every expected name exists."""
+        self.replace_payload("browser", {"runtime/scene.js": b""})
 
-        self.assert_rejected_before_publication("empty release member: runtime/pkg/sourcefield_wasm_bg.wasm")
+        self.assert_rejected_before_publication("empty release member: runtime/scene.js")
 
     def test_assembly_rejects_unexpected_runtime_file(self) -> None:
         """No incidental file can be installed from the browser bundle."""

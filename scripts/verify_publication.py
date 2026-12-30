@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify ignored generated files survive two fresh-checkout publication cycles."""
+"""Verify that a site of an earlier release upgrades through two fresh-checkout publication cycles."""
 
 from __future__ import annotations
 
@@ -14,6 +14,10 @@ from consumer_candidate import candidate
 from consumer_publish import apply_candidate
 from fixture_support import write_readme
 from sourcefield_tools.artifacts import digest_file
+
+# Browser files that releases before 0.3.0 generated. Consumers ignored the compiled one in Git.
+RETIRED_IGNORED = "docs/pkg/sourcefield_wasm_bg.wasm"
+RETIRED_TRACKED = "docs/simulation-fallback.js"
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -40,8 +44,13 @@ def seed_consumer(root: Path, seed: Path) -> None:
         "authored_files": {},
     }
 
-    (seed / ".sourcefield-owned.json").write_text(json.dumps(ownership), encoding="ascii")
+    for name in (RETIRED_IGNORED, RETIRED_TRACKED):
+        (seed / name).parent.mkdir(parents=True, exist_ok=True)
+        (seed / name).write_bytes(b"earlier runtime")
+        ownership["files"][name] = digest_file(seed / name)
+
     (seed / ".gitignore").write_text("/docs/pkg/\n", encoding="utf-8")
+    (seed / ".sourcefield-owned.json").write_text(json.dumps(ownership), encoding="ascii")
     write_readme(seed / "README.md", seed / "config/profile.toml")
 
 
@@ -51,8 +60,20 @@ def require_capture(root: Path, expected: bytes) -> None:
         raise AssertionError("publication changed the retained synthetic capture")
 
 
+def require_upgrade(checkout: Path) -> None:
+    """Require the current browser files and no trace of the earlier ones."""
+    owned = json.loads((checkout / ".sourcefield-owned.json").read_text(encoding="utf-8"))["files"]
+
+    if "docs/scene.js" not in owned or not (checkout / "docs/scene.js").is_file():
+        raise AssertionError("publication did not generate the browser runtime")
+
+    for name in (RETIRED_IGNORED, RETIRED_TRACKED):
+        if name in owned or (checkout / name).exists():
+            raise AssertionError(f"publication kept a retired browser file: {name}")
+
+
 def verify(root: Path, binary: Path) -> None:
-    """Publish twice through local Git transport and assert ignored runtime regeneration."""
+    """Publish twice through local Git transport and check the browser runtime."""
     with tempfile.TemporaryDirectory(prefix="sourcefield-publication-") as temporary:
         workspace = Path(temporary).resolve()
         remote = workspace / "remote.git"
@@ -63,7 +84,7 @@ def verify(root: Path, binary: Path) -> None:
         expected_capture = (root / "config/offline-snapshot.json").read_bytes()
         git(
             seed, "add", "config", "assets/source-snapshot.json",
-            ".sourcefield-owned.json", ".gitignore", "README.md",
+            ".sourcefield-owned.json", ".gitignore", RETIRED_TRACKED, "README.md",
         )
         git(seed, "commit", "-m", "test: initialize publication fixture")
         git(seed, "push", "origin", "main")
@@ -77,20 +98,13 @@ def verify(root: Path, binary: Path) -> None:
             checkout = workspace / f"checkout-{cycle}"
             git(workspace, "clone", str(remote), str(checkout))
             require_capture(checkout, expected_capture)
-            if (checkout / "docs/pkg").exists():
-                raise AssertionError("generated runtime unexpectedly survived a fresh clone")
-
             revision = git(checkout, "rev-parse", "HEAD")
             output = workspace / f"candidate-{cycle}"
             candidate(checkout, output, installation, "config/profile.toml", ["README.md"], True, False)
             require_capture(output, expected_capture)
-            staged = apply_candidate(checkout, output, revision, "main")
+            apply_candidate(checkout, output, revision, "main")
             require_capture(checkout, expected_capture)
-            if any(name.startswith("docs/pkg/") for name in staged):
-                raise AssertionError("publication staged ignored runtime artifacts")
-
-            if not (checkout / "docs/pkg/sourcefield_wasm_bg.wasm").is_file():
-                raise AssertionError("publication did not regenerate the ignored WASM module")
+            require_upgrade(checkout)
 
             # The second identical generation may be a legitimate no-op.
             changes = git(checkout, "diff", "--cached", "--name-only")
@@ -98,7 +112,7 @@ def verify(root: Path, binary: Path) -> None:
                 git(checkout, "commit", "-m", "test: publish generated fixture")
                 git(checkout, "push", "origin", "main")
 
-        print("PUBLICATION OK: two fresh clones regenerated ignored runtime files and preserved capture bytes")
+        print("PUBLICATION OK: two fresh clones replaced the earlier runtime and preserved capture bytes")
 
 
 def main() -> int:

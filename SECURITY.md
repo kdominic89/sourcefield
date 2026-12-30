@@ -19,7 +19,7 @@ in CHANGELOG.md and GitHub Releases. No separate long-term support or backport s
 ## Scope and trust boundaries
 
 Sourcefield includes a native CLI, GitHub/NuGet collectors, configuration and import processing,
-filesystem generation and recovery, release/bootstrap tooling, and a static browser/WASM runtime.
+filesystem generation and recovery, release/bootstrap tooling, and a static browser runtime.
 It processes authored configuration, remote metadata, captured observations and release archives.
 These inputs cross trust boundaries even when they come from a normally trusted service.
 

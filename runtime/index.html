@@ -10,8 +10,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="theme-color" content="#050812">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#050911" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f3f6fc" media="(prefers-color-scheme: light)">
   <meta name="description" content="An interactive field of projects, packages, and capabilities.">
   <title>SOURCEFIELD</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -22,63 +23,85 @@
   <noscript>
     <a href="./sourcefield.static.svg">Open the static profile and publication links</a>
   </noscript>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="i-field" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="9.5" ry="4.5" transform="rotate(-25 12 12)"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><rect x="3" y="9.5" width="5" height="5" rx="1"/><path d="M8 12h4m0-6v12m0-12h4m-4 6h4m-4 6h4"/><circle cx="18" cy="6" r="1.8"/><circle cx="18" cy="12" r="1.8"/><circle cx="18" cy="18" r="1.8"/></symbol>
+    <symbol id="i-links" viewBox="0 0 24 24"><path d="M6 6c6 0 6 12 12 12M6 18c6 0 6-12 12-12M6 12h12"/><circle cx="4.5" cy="6" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="4.5" cy="18" r="1.5"/><circle cx="19.5" cy="6" r="1.5"/><circle cx="19.5" cy="12" r="1.5"/><circle cx="19.5" cy="18" r="1.5"/></symbol>
+    <symbol id="i-nova" viewBox="0 0 24 24"><path d="M12 4.5c.6 4.9 2.6 6.9 7.5 7.5-4.9.6-6.9 2.6-7.5 7.5-.6-4.9-2.6-6.9-7.5-7.5 4.9-.6 6.9-2.6 7.5-7.5z"/><path d="M15.6 3.2a9.5 9.5 0 0 1 5.2 5.2M8.4 20.8a9.5 9.5 0 0 1-5.2-5.2M5.6 5.6h.01M18.4 18.4h.01"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
   <main class="shell" aria-label="Interactive SOURCEFIELD profile">
     <header class="topbar" inert>
       <a class="identity" href="#" rel="noreferrer">
-        <span class="identity-mark" aria-hidden="true"></span>
-        <span>
-          <b>SOURCEFIELD</b>
-          <small>/ PROFILE</small>
-        </span>
+        <svg class="identity-mark" viewBox="-16 -16 32 32" aria-hidden="true">
+          <path d="M0-12 10.4-6v12L0 12-10.4 6V-6z"/><circle class="ring" r="6.4"/><circle class="core" r="2.8"/>
+        </svg>
+        <span class="handle">PROFILE</span>
       </a>
-
-      <nav class="view-switch" aria-label="Visualization layer">
-        <button class="segmented is-active" data-layer="overview" type="button">Field</button>
-        <button class="segmented" data-layer="systems" type="button">Systems</button>
-        <button class="segmented" data-layer="capabilities" type="button">Capabilities</button>
-      </nav>
-
-      <div class="actions">
-        <label class="history-label">History
-          <select id="history-select" disabled aria-label="Historical graph state">
-            <option value="">Current</option>
-          </select>
-        </label>
-        <button id="domain-button" class="quiet-button" type="button" aria-label="Change namespace filter">
-          <span class="status-dot"></span><span id="domain-label">All namespaces</span>
-        </button>
-        <button id="motion-button" class="icon-button" type="button" aria-label="Pause motion" title="Pause motion">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12M16 6v12"/></svg>
-        </button>
-        <button id="reset-button" class="icon-button" type="button" aria-label="Reset view" title="Reset view">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6"/></svg>
-        </button>
-      </div>
+      <label class="history-label"><span>History</span>
+        <select id="history-select" disabled aria-label="Historical graph state">
+          <option value="">Current</option>
+        </select>
+      </label>
     </header>
 
-    <section class="stage profile-mode" id="stage" aria-label="Interactive project topology">
-      <div id="profile-view" aria-label="Profile field"></div>
-      <canvas id="gl-canvas" aria-hidden="true"></canvas>
-      <canvas id="label-canvas" aria-hidden="true"></canvas>
-      <div class="stage-vignette" aria-hidden="true"></div>
+    <section class="stage" id="stage" aria-label="Interactive project field">
+      <canvas id="field-canvas" aria-hidden="true"></canvas>
+      <div id="nodes"></div>
 
-      <div class="intro" id="intro">
-        <span class="eyebrow">Projects and capabilities.</span>
-        <h1>Project field</h1>
-        <p>Explore projects, packages, and languages.</p>
+      <div class="hud stage-head">
+        <div>
+          <h1 id="profile-name"></h1>
+          <p id="profile-tagline"></p>
+        </div>
+        <dl id="figures"></dl>
       </div>
 
-      <div class="field-meta mono" aria-live="polite">
-        <span id="engine-label">INITIALIZING FIELD</span>
-        <span id="state-label">STATE</span>
+      <p class="hud controls archive" id="archive" hidden>
+        <span id="archive-label"></span> <button id="archive-close" type="button">Back to latest</button>
+      </p>
+
+      <div class="hud controls roles" id="roles" role="group" aria-label="Connection type" hidden>
+        <button type="button" data-role="all" aria-pressed="true">All</button>
+        <button type="button" data-role="built" aria-pressed="false"><i></i>Built with</button>
+        <button type="button" data-role="integrates" aria-pressed="false"><i></i>Integrates</button>
+        <button type="button" data-role="supports" aria-pressed="false"><i></i>Supports</button>
+        <button type="button" data-role="personal" aria-pressed="false"><i></i>Personal</button>
       </div>
 
-      <div class="gesture-hint mono" id="gesture-hint">DRAG TO MOVE / SCROLL TO ZOOM / SELECT A NODE</div>
+      <div class="hud controls dock" inert>
+        <div class="owners" id="owners" role="group" aria-label="Owner"></div>
+        <div class="formations" role="group" aria-label="Formation">
+          <button type="button" data-form="field" aria-pressed="true"><svg class="glyph" aria-hidden="true"><use href="#i-field"/></svg>Field</button>
+          <button type="button" data-form="systems" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#i-tree"/></svg>Systems</button>
+          <button type="button" data-form="capabilities" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#i-links"/></svg>Capabilities</button>
+        </div>
+        <div class="tools">
+          <button id="burst-button" type="button" aria-label="Start a supernova" title="Start a supernova">
+            <svg class="progress" viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="19.5" pathLength="1"/></svg>
+            <svg class="glyph" aria-hidden="true"><use href="#i-nova"/></svg>
+          </button>
+          <div class="view" role="group" aria-label="View controls">
+            <button id="motion-button" type="button" aria-label="Pause motion" title="Pause motion">
+              <svg class="glyph pause" aria-hidden="true"><use href="#i-pause"/></svg><svg class="glyph play" aria-hidden="true"><use href="#i-play"/></svg>
+            </button>
+            <span class="zoom">
+              <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out"><svg class="glyph" aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <button id="reset-button" type="button" aria-label="Reset view, zoom 100%" title="Reset view">100%</button>
+              <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in"><svg class="glyph" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            </span>
+            <button id="immersive-button" type="button" aria-label="Immersive mode" title="Immersive mode" aria-pressed="false"><svg class="glyph" aria-hidden="true"><use href="#i-full"/></svg></button>
+          </div>
+        </div>
+      </div>
 
       <aside class="detail-panel" id="detail-panel" aria-hidden="true" inert aria-label="Signal details">
-        <button id="detail-close" class="icon-button panel-close" type="button" aria-label="Close details">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
-        </button>
+        <button id="detail-close" class="panel-close" type="button" aria-label="Close details"><svg class="glyph" aria-hidden="true"><use href="#i-close"/></svg></button>
         <div class="detail-kind mono" id="detail-kind"></div>
         <h2 id="detail-title"></h2>
         <p id="detail-summary"></p>
@@ -91,19 +114,18 @@
     </section>
 
     <section class="semantic-profile" aria-label="Project details">
-      <p id="mobile-identity"></p>
-      <p id="data-status" class="mono"></p>
-      <details>
-        <summary>Projects and capabilities</summary>
-        <ul id="node-list"></ul>
-        <div id="profile-context"></div>
-      </details>
+      <h2>Projects and capabilities</h2>
+      <ul id="node-list"></ul>
+      <div id="profile-context"></div>
       <div id="publication-sections"></div>
     </section>
 
-    <footer class="footer mono">
+    <footer class="footer">
       <div class="metrics" id="metrics"></div>
       <div class="footer-links"></div>
+      <p class="status mono" aria-live="polite">
+        <span id="engine-label">INITIALIZING FIELD</span> <span id="state-label">STATE</span> <span id="data-status"></span>
+      </p>
     </footer>
   </main>
 

@@ -14,9 +14,20 @@ const FILES: &[(&str, &[u8])] = &[
     ("app.css", include_bytes!("../../../runtime/app.css")),
     ("app.js", include_bytes!("../../../runtime/app.js")),
     (
-        "simulation-fallback.js",
-        include_bytes!("../../../runtime/simulation-fallback.js"),
+        "builtin-icons.js",
+        include_bytes!("../../../runtime/builtin-icons.js"),
     ),
+    ("icons.js", include_bytes!("../../../runtime/icons.js")),
+    ("model.js", include_bytes!("../../../runtime/model.js")),
+    (
+        "scene-layout.js",
+        include_bytes!("../../../runtime/scene-layout.js"),
+    ),
+    (
+        "scene-renderer.js",
+        include_bytes!("../../../runtime/scene-renderer.js"),
+    ),
+    ("scene.js", include_bytes!("../../../runtime/scene.js")),
     (
         "favicon.svg",
         include_bytes!("../../../runtime/favicon.svg"),
@@ -26,7 +37,6 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../runtime/site.webmanifest"),
     ),
 ];
-const WASM_FILES: &[&str] = &["pkg/sourcefield_wasm.js", "pkg/sourcefield_wasm_bg.wasm"];
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Local agreement metadata; authenticity is established by external release attestations.
@@ -132,9 +142,9 @@ fn project_bundle(bundle: &mut [(String, Vec<u8>)], profile: &StateProfile) -> R
                 )?;
                 html = replace_once(
                     html,
-                    "<small>/ PROFILE</small>",
+                    "<span class=\"handle\">PROFILE</span>",
                     &format!(
-                        "<small>/ {}</small>",
+                        "<span class=\"handle\">{}</span>",
                         sourcefield_render::escape_xml(handle)
                     ),
                 )?;
@@ -179,8 +189,7 @@ fn project_bundle(bundle: &mut [(String, Vec<u8>)], profile: &StateProfile) -> R
         let mut manifest: RuntimeManifest = serde_json::from_slice(&bundle[index].1)?;
 
         for (name, bytes) in bundle.iter() {
-            // WASM and unchanged assets already have verified digests.
-            // Reuse them instead of hashing large modules twice.
+            // Unchanged assets already have verified digests.
             if matches!(
                 name.as_str(),
                 "index.html" | "site.webmanifest" | "favicon.svg"
@@ -220,7 +229,7 @@ fn verified_bundle(directory: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     );
 
     let manifest_bytes = bounded_read(directory, "runtime-manifest.json")
-        .context("read runtime manifest; rebuild the matching bundle with scripts/build-wasm.sh")?;
+        .context("read runtime manifest; write it with scripts/runtime_manifest.py")?;
 
     let manifest: RuntimeManifest =
         serde_json::from_slice(&manifest_bytes).context("parse runtime manifest")?;
@@ -242,14 +251,14 @@ fn verified_bundle(directory: &Path) -> Result<Vec<(String, Vec<u8>)>> {
         "runtime source revision differs from compiled CLI"
     );
     ensure!(
-        manifest.files.len() == FILES.len() + WASM_FILES.len(),
+        manifest.files.len() == FILES.len(),
         "runtime manifest must describe exactly the complete bundle"
     );
 
     // The exact allowlist rejects absolute paths, traversal, platform separators, and extra files.
     for name in manifest.files.keys() {
         ensure!(
-            FILES.iter().any(|(allowed, _)| name == allowed) || WASM_FILES.contains(&name.as_str()),
+            FILES.iter().any(|(allowed, _)| name == allowed),
             "unexpected runtime manifest path: {name}"
         );
     }
@@ -269,13 +278,6 @@ fn verified_bundle(directory: &Path) -> Result<Vec<(String, Vec<u8>)>> {
             ensure!(
                 bytes == *embedded,
                 "runtime authored asset differs from compiled CLI: {name}"
-            );
-        }
-
-        if name.ends_with(".wasm") {
-            ensure!(
-                bytes.starts_with(b"\0asm\x01\0\0\0"),
-                "invalid WebAssembly v1 module header"
             );
         }
 
@@ -334,20 +336,12 @@ mod tests {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
 
-            fs::create_dir_all(root.join("pkg")).unwrap();
+            fs::create_dir_all(&root).unwrap();
             let mut files = BTreeMap::new();
 
             for (name, bytes) in FILES {
                 fs::write(root.join(name), bytes).unwrap();
                 files.insert((*name).into(), sha256_bytes(bytes));
-            }
-
-            for (name, bytes) in [
-                (WASM_FILES[0], b"export default function() {}".as_slice()),
-                (WASM_FILES[1], b"\0asm\x01\0\0\0".as_slice()),
-            ] {
-                fs::write(root.join(name), bytes).unwrap();
-                files.insert(name.into(), sha256_bytes(bytes));
             }
 
             let manifest = RuntimeManifest {
@@ -392,7 +386,7 @@ mod tests {
 
         let bundle = verified_bundle(&fixture.0).unwrap();
 
-        assert_eq!(bundle.len(), 9);
+        assert_eq!(bundle.len(), FILES.len() + 1);
     }
 
     /// Build public identity without coupling projection tests to a profile owner's name.
@@ -510,10 +504,7 @@ mod tests {
         assert_eq!(projected.generator_version, original.generator_version);
         assert_eq!(projected.files.len(), original.files.len());
         assert_ne!(projected.files["index.html"], original.files["index.html"]);
-        assert_eq!(
-            projected.files[WASM_FILES[1]],
-            original.files[WASM_FILES[1]]
-        );
+        assert_eq!(projected.files["scene.js"], original.files["scene.js"]);
         assert!(
             projected
                 .files
@@ -564,7 +555,7 @@ mod tests {
         .unwrap();
 
         // Assert
-        assert_eq!(report.written, 10);
+        assert_eq!(report.written, FILES.len() + 2);
         assert!(
             fs::read_to_string(consumer.0.join("docs/index.html"))
                 .unwrap()
@@ -637,9 +628,9 @@ mod tests {
     }
 
     #[test]
-    fn replaced_wasm_fails_before_staging() {
+    fn replaced_module_fails_before_staging() {
         let fixture = Fixture::new();
-        fs::write(fixture.0.join(WASM_FILES[1]), b"\0asm\x01\0\0\0different").unwrap();
+        fs::write(fixture.0.join("scene.js"), b"different").unwrap();
 
         let result = verified_bundle(&fixture.0);
 
@@ -731,10 +722,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn symlinked_wasm_directory_is_rejected() {
+    fn symlinked_module_is_rejected() {
         let fixture = Fixture::new();
-        fs::rename(fixture.0.join("pkg"), fixture.0.join("actual-pkg")).unwrap();
-        std::os::unix::fs::symlink("actual-pkg", fixture.0.join("pkg")).unwrap();
+        fs::rename(fixture.0.join("scene.js"), fixture.0.join("actual.js")).unwrap();
+        std::os::unix::fs::symlink("actual.js", fixture.0.join("scene.js")).unwrap();
 
         let result = verified_bundle(&fixture.0);
 

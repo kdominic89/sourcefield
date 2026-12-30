@@ -250,7 +250,7 @@ def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, import
     validate = [sys.executable, "-B", ROOT / "scripts/validate_artifact.py", "--root", root]
     if runtime:
         generate.extend(["--runtime", runtime])
-        validate.append("--require-wasm")
+        validate.append("--require-runtime")
 
     assets = root / "assets"
     invoke(generate)
@@ -384,7 +384,7 @@ def main() -> None:
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    print("Runtime check with compiled WebAssembly" if args.runtime else "Source-only preview check", flush=True)
+    print("Runtime check with the browser modules" if args.runtime else "Source-only preview check", flush=True)
     cases = {}
     for case in json.loads((ROOT / "tests/support/provider-links.json").read_bytes()):
         if case["url"]:

@@ -21,7 +21,7 @@ The repository version, intended changelog section and version tag must agree. R
 changes, commit and push the reviewed source to `main`, and confirm its hosted checks before dispatch.
 GitHub generates release notes separately; the workflow neither edits nor imports CHANGELOG.md.
 Review both real consumers with captured inputs and a synthetic second organization before starting
-the release workflow. It runs verification, builds and smoke-tests all five native targets, packages the complete WASM/browser
+the release workflow. It runs verification, builds and smoke-tests all five native targets, packages the complete browser
 runtime, attests every archive and assembles a complete draft before publication. A missing target
 blocks the release. Failed uploads leave a draft. Existing published releases are never overwritten.
 
@@ -63,11 +63,11 @@ is still current. A newer default branch tip requires a fresh update. Verify the
 ## Dependency updates
 
 Before an initial publication or release proposal, compare every direct crate, the pinned Rust and
-WASM/browser tools, and all Action references with their latest stable primary releases. Include
+browser test tools, and all Action references with their latest stable primary releases. Include
 consumer workflow templates in the Action audit. Checking that an existing version is published
 or that a build passes does not prove freshness. Record the retrieval date, release identities and
 Action commits in [SOURCES.md](SOURCES.md), then verify the updated lockfile, native workspace and
-actual WASM/browser bundle. Dependabot remains enabled for subsequent updates.
+actual browser bundle. Dependabot remains enabled for subsequent updates.
 
 ## Public documentation
 
@@ -86,7 +86,7 @@ cargo run --locked -p sourcefield-cli --example documentation_previews -- --writ
 ```
 
 Omit `--write` to check freshness without modifying the files. Review all three SVG diffs and inspect
-both themes and reduced motion. Do not copy runtime WASM, captures or transaction files into the
+both themes and reduced motion. Do not copy captures or transaction files into the
 documentation assets.
 
 Before a release, review CHANGELOG.md and group the intended entries under the version from

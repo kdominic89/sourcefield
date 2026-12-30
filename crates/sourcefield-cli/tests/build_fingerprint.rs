@@ -27,24 +27,21 @@ impl Fixture {
             "runtime/index.html",
             "runtime/app.css",
             "runtime/app.js",
-            "runtime/simulation-fallback.js",
+            "runtime/builtin-icons.js",
+            "runtime/icons.js",
+            "runtime/model.js",
+            "runtime/scene-layout.js",
+            "runtime/scene-renderer.js",
+            "runtime/scene.js",
             "runtime/favicon.svg",
             "runtime/site.webmanifest",
-            "crates/sourcefield-wasm/src/lib.rs",
             "crates/sourcefield-core/src/model.rs",
             "Cargo.lock",
             "rust-toolchain.toml",
             "Cargo.toml",
-            ".cargo/config.toml",
-            "crates/sourcefield-wasm/Cargo.toml",
-            "scripts/build-wasm.sh",
-            "scripts/build_wasm.py",
-            "scripts/sourcefield_tools/binaryen.py",
+            "scripts/runtime_manifest.py",
             "scripts/sourcefield_tools/runtime.py",
-            "tools/binaryen.json",
             "tools/publication-proof/package-lock.json",
-            "tools/sourcefield-wasm/Cargo.toml",
-            "tools/sourcefield-wasm/src/main.rs",
             "crates/sourcefield-cli/build.rs",
             "crates/sourcefield-cli/Cargo.toml",
             "crates/sourcefield-cli/src/main.rs",
@@ -181,46 +178,14 @@ fn missing_required_source_fails_instead_of_publishing_partial_identity() {
 }
 
 #[test]
-fn optimizer_manifest_changes_runtime_and_generator_identity() {
-    let fixture = Fixture::new();
-    let generator_before = build_script::generator_fingerprint(&fixture.0);
-    let runtime_before = build_script::runtime_fingerprint(&fixture.0);
-
-    fs::write(
-        fixture.0.join("tools/binaryen.json"),
-        "changed optimizer digest",
-    )
-    .unwrap();
-    let generator_after = build_script::generator_fingerprint(&fixture.0);
-    let runtime_after = build_script::runtime_fingerprint(&fixture.0);
-
-    assert_ne!(generator_before, generator_after);
-    assert_ne!(runtime_before, runtime_after);
-}
-
-#[test]
-fn missing_optimizer_manifest_fails_instead_of_publishing_partial_runtime_identity() {
-    let fixture = Fixture::new();
-    fs::remove_file(fixture.0.join("tools/binaryen.json")).unwrap();
-
-    let result = std::panic::catch_unwind(|| build_script::runtime_fingerprint(&fixture.0));
-
-    assert!(result.is_err());
-}
-
-#[test]
-fn added_binding_module_changes_runtime_and_generator_identity() {
+fn browser_module_edit_changes_runtime_and_generator_identity() {
     // Arrange
     let fixture = Fixture::new();
     let generator_before = build_script::generator_fingerprint(&fixture.0);
     let runtime_before = build_script::runtime_fingerprint(&fixture.0);
 
     // Act
-    fs::write(
-        fixture.0.join("tools/sourcefield-wasm/src/extra.rs"),
-        "new adapter module",
-    )
-    .unwrap();
+    fs::write(fixture.0.join("runtime/scene.js"), "changed scene").unwrap();
     let generator_after = build_script::generator_fingerprint(&fixture.0);
     let runtime_after = build_script::runtime_fingerprint(&fixture.0);
 
@@ -230,64 +195,10 @@ fn added_binding_module_changes_runtime_and_generator_identity() {
 }
 
 #[test]
-fn removed_binding_module_changes_runtime_and_generator_identity() {
+fn missing_browser_module_rejects_partial_runtime_identity() {
     // Arrange
     let fixture = Fixture::new();
-    let module = fixture.0.join("tools/sourcefield-wasm/src/extra.rs");
-    fs::write(&module, "adapter module").unwrap();
-    let generator_before = build_script::generator_fingerprint(&fixture.0);
-    let runtime_before = build_script::runtime_fingerprint(&fixture.0);
-
-    // Act
-    fs::remove_file(module).unwrap();
-    let generator_after = build_script::generator_fingerprint(&fixture.0);
-    let runtime_after = build_script::runtime_fingerprint(&fixture.0);
-
-    // Assert
-    assert_ne!(generator_before, generator_after);
-    assert_ne!(runtime_before, runtime_after);
-}
-
-#[test]
-fn missing_binding_entrypoint_rejects_partial_runtime_identity() {
-    // Arrange
-    let fixture = Fixture::new();
-    fs::remove_file(fixture.0.join("tools/sourcefield-wasm/src/main.rs")).unwrap();
-
-    // Act
-    let result = std::panic::catch_unwind(|| build_script::runtime_fingerprint(&fixture.0));
-
-    // Assert
-    assert!(result.is_err());
-}
-
-#[test]
-fn binding_build_outputs_do_not_change_runtime_identity() {
-    // Arrange
-    let fixture = Fixture::new();
-    let before = build_script::runtime_fingerprint(&fixture.0);
-    let output = fixture
-        .0
-        .join("tools/sourcefield-wasm/src/target/generated.rs");
-    fs::create_dir_all(output.parent().unwrap()).unwrap();
-
-    // Act
-    fs::write(output, "compiler output").unwrap();
-    let after = build_script::runtime_fingerprint(&fixture.0);
-
-    // Assert
-    assert_eq!(before, after);
-}
-
-#[cfg(unix)]
-#[test]
-fn symlinked_binding_module_rejects_substituted_runtime_identity() {
-    // Arrange
-    let fixture = Fixture::new();
-    let source = fixture.0.join("tools/sourcefield-wasm/src/main.rs");
-    let original = fixture.0.join("original.rs");
-    fs::rename(&source, &original).unwrap();
-    std::os::unix::fs::symlink(&original, &source).unwrap();
+    fs::remove_file(fixture.0.join("runtime/scene.js")).unwrap();
 
     // Act
     let result = std::panic::catch_unwind(|| build_script::runtime_fingerprint(&fixture.0));
@@ -298,11 +209,11 @@ fn symlinked_binding_module_rejects_substituted_runtime_identity() {
 
 #[cfg(unix)]
 #[test]
-fn symlinked_build_driver_rejects_substituted_runtime_identity() {
+fn symlinked_browser_module_rejects_substituted_runtime_identity() {
     // Arrange
     let fixture = Fixture::new();
-    let source = fixture.0.join("scripts/build_wasm.py");
-    let original = fixture.0.join("original.py");
+    let source = fixture.0.join("runtime/scene.js");
+    let original = fixture.0.join("original.js");
     fs::rename(&source, &original).unwrap();
     std::os::unix::fs::symlink(&original, &source).unwrap();
 
@@ -314,24 +225,20 @@ fn symlinked_build_driver_rejects_substituted_runtime_identity() {
 }
 
 #[test]
-fn added_binding_build_script_changes_runtime_and_generator_identity() {
+fn toolchain_edit_changes_the_generator_but_not_the_browser_contract() {
     // Arrange
     let fixture = Fixture::new();
     let generator_before = build_script::generator_fingerprint(&fixture.0);
     let runtime_before = build_script::runtime_fingerprint(&fixture.0);
 
     // Act
-    fs::write(
-        fixture.0.join("tools/sourcefield-wasm/build.rs"),
-        "fn main() {}",
-    )
-    .unwrap();
+    fs::write(fixture.0.join("rust-toolchain.toml"), "changed channel").unwrap();
     let generator_after = build_script::generator_fingerprint(&fixture.0);
     let runtime_after = build_script::runtime_fingerprint(&fixture.0);
 
     // Assert
     assert_ne!(generator_before, generator_after);
-    assert_ne!(runtime_before, runtime_after);
+    assert_eq!(runtime_before, runtime_after);
 }
 
 #[test]

@@ -24,13 +24,18 @@ records actual publication and its date. Unassigned future changes belong under 
   `history_daily_days`. Keep recent full snapshots daily and older ones weekly, and never
   drop a day on which a project or package appeared or disappeared.
 - Import earlier published states from the repository's Git history with `import-history`.
+- Show projects, packages and technologies as an interactive field with three formations, owner and
+  role filters, an immersive mode and links from each technology to its projects. Browsers without
+  WebGL2 use a 2D canvas.
 
 ### Changed
 
 - License Sourcefield under the Mozilla Public License 2.0. Earlier versions remain under MIT.
 - Raise the maximum `history_limit` from 256 to 1,024. Earlier versions reject a history
   with more than 256 entries or with a daily record.
-
+- Replace the interactive page. It no longer embeds the README artwork.
+- Build the browser runtime from plain modules. `validate_artifact.py` uses `--require-runtime`
+  instead of `--require-wasm`, and consumers no longer need `docs/pkg/` in `.gitignore`.
 - Bind new capture and replay schemas to the same six input roles. Existing schema 1
   profiles remain valid. Upgrade every reader before sharing a schema 2 manifest.
 - Limit permissive fallback to matching evidence younger than 36 hours or a tighter expiry.
@@ -66,6 +71,10 @@ records actual publication and its date. Unassigned future changes belong under 
   LuaRocks history without usable revisions. Support versioned Homebrew names,
   plus signs and compound versions up to 256 bytes.
 - Count published packages and modules once across channels and omit incomparable totals.
+
+### Removed
+
+- Remove the WebAssembly simulation and its Binaryen and wasm-bindgen build tools.
 
 ## 0.2.1
 

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { openArtwork, readState, watchContext } from './artwork.mjs';
 
 /** Read actual SVG transforms and pulse opacity at deterministic animation times. */
 async function checkMotion(page, state) {
     return page.evaluate(state => {
-        const svg = document.querySelector('#profile-view svg');
+        const svg = document.querySelector('#artwork svg');
         const animations = svg.getAnimations({ subtree: true });
         const rings = [...svg.querySelectorAll(
             '[data-ring], [data-project-ring], .rotate[data-package-row], [data-package-row] .rotate',
@@ -131,7 +132,7 @@ async function checkHeadingClearance(page, state) {
     }
 
     const result = await page.evaluate(state => {
-        const svg = document.querySelector('#profile-view svg');
+        const svg = document.querySelector('#artwork svg');
         const labels = state.nodes.filter(node => node.kind === 'domain').map(node =>
             node.scope === 'organization' ? node.label.toUpperCase() : 'PERSONAL PROJECTS');
         const headings = [...svg.querySelectorAll('text')].filter(element =>
@@ -148,26 +149,10 @@ async function checkHeadingClearance(page, state) {
             overlaps, boxes: boxes.map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height })) };
     }, state);
 
-    // The mobile application intentionally replaces the spatial SVG with semantic navigation.
-    // Hidden SVG bounds are reported as unmeasurable rather than treated as proof of clearance.
-    if (result.rendered > 0) {
-        assert.ok(result.measuredNodes > 0);
-        assert.deepEqual(result.overlaps, [], 'Orbital divider headings must remain clear of visible nodes');
-    }
+    assert.ok(result.rendered > 0 && result.measuredNodes > 0);
+    assert.deepEqual(result.overlaps, [], 'Orbital divider headings must remain clear of visible nodes');
 
     return result;
-}
-
-/** Read anchored SVG geometry independently of transient CSS animation transforms. */
-async function geometry(page) {
-    return page.evaluate(() => [...document.querySelectorAll(
-        '#profile-view [data-node-decoration], #profile-view [data-edge-id] path, #profile-view [data-connection] path',
-    )].map(element => [element.getAttribute('transform'), element.getAttribute('d')]));
-}
-
-/** Wait for paint frames rather than an arbitrary delay before comparing layout. */
-async function paint(page) {
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
 /** The last sorted port closes at the first port one turn later, even for a single project. */
@@ -184,7 +169,7 @@ export function measurePortGaps(angles, authored = 0) {
 /** Check browser path geometry, radial tangency, evenly spaced ports, and package trunks. */
 async function checkConnections(page, state) {
     const results = await page.evaluate(state => {
-        const svg = document.querySelector('#profile-view svg');
+        const svg = document.querySelector('#artwork svg');
 
         /** Measure SVG coordinates without depending on the viewport scale. */
         function distance(left, right) {
@@ -392,262 +377,35 @@ async function checkConnections(page, state) {
     return results;
 }
 
-/** Probe preprocessing and DOM guards through the actual profile fetch and attachment path. */
-async function checkProfileSanitization(context, base) {
-    const wrap = body => `<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
-    const geometry = '<rect id="svg-probe-shape" width="4" height="3" />';
-    const stylesheet = '@import url("https://example.invalid/svg-probe.css"); rect { fill: red; }';
-    const fixtures = [
-        { name: 'ordinary geometry', source: wrap(geometry), accepted: true, parses: 1 },
-        { name: 'generated CSS', source: wrap(`<style>${stylesheet}</style>${geometry}`), accepted: true, parses: 1 },
-        { name: 'multiple CSS blocks', source: wrap(`<style type="text/css">${stylesheet}</style>`
-            + `<STYLE>${stylesheet}</STYLE>${geometry}`), accepted: true, parses: 1 },
-        { name: 'event attributes', source: wrap('<g onload="globalThis.svgProbeExecuted = true">'
-            + `${geometry}</g>`), accepted: false, parses: 0 },
-        { name: 'recreated event attributes', source: wrap('<g o<style>discard</style>'
-            + `nload="globalThis.svgProbeExecuted = true">${geometry}</g>`), accepted: false, parses: 0 },
-        { name: 'root event attributes', source: '<svg xmlns="http://www.w3.org/2000/svg"'
-            + ` onload="globalThis.svgProbeExecuted = true">${geometry}</svg>`, accepted: false, parses: 0 },
-        { name: 'qualified event attributes', source: wrap('<g xmlns:s="http://www.w3.org/2000/svg"'
-            + ` s:onload="globalThis.svgProbeExecuted = true">${geometry}</g>`), accepted: false, parses: 0 },
-        { name: 'multiline event attributes', source: wrap("<g data-note='>'\nOnClIcK\t=\n"
-            + `'globalThis.svgProbeExecuted = true'>${geometry}</g>`), accepted: false, parses: 0 },
-        { name: 'quoted metadata and text', source: wrap('<g data-note=" > style=example onload=example">'
-            + '<text> style=example onclick=example </text>' + geometry + '</g>'), accepted: true, parses: 1,
-            metadata: { note: ' > style=example onload=example', text: ' style=example onclick=example ' } },
-        { name: 'inline style attribute', source: wrap('<g style="fill: red">' + geometry + '</g>'),
-            accepted: false, parses: 0 },
-        { name: 'inline style after quoted angle', source: wrap('<g data-note=">" style="fill: red">'
-            + geometry + '</g>'), accepted: false, parses: 0 },
-        { name: 'safe links and resources', source: wrap('<defs><linearGradient id="safe-gradient" /></defs>'
-            + '<a href="https://example.invalid/svg-probe-link"><rect id="svg-probe-shape" width="4"'
-            + ' fill="url(#safe-gradient)" /></a>'), accepted: true, parses: 1 },
-        { name: 'recreated style tag', source: wrap(`<sty<style>discard</style>le>${stylesheet}`
-            + '</sty<style>discard</style>le>' + geometry), accepted: false, parses: 0 },
-        { name: 'nested style tag', source: wrap(`<style><style>discard</style>${stylesheet}</style>`),
-            accepted: false, parses: 0 },
-        { name: 'unclosed style tag', source: wrap(`<style>${stylesheet}`), accepted: false, parses: 0 },
-        { name: 'self-closing style tag', source: wrap('<style />'), accepted: false, parses: 0 },
-        { name: 'unpaired closing style tag', source: wrap('</style>'), accepted: false, parses: 0 },
-        { name: 'non-style XML names', source: wrap('<stylesheet /><styleable />' + geometry),
-            accepted: true, parses: 1 },
-        { name: 'qualified style tag', source: wrap(`<s:style xmlns:s="http://www.w3.org/2000/svg">`
-            + `${stylesheet}</s:style>`), accepted: false, parses: 0 },
-        { name: 'entity declarations', source: '<!DOCTYPE svg [<!ENTITY css "&#60;style&#62;rect {}&#60;/style&#62;">]>'
-            + wrap('&css;'), accepted: false, parses: 0 },
-        { name: 'stylesheet instruction', source: '<?xml-stylesheet type="text/css"'
-            + ' href="https://example.invalid/svg-probe.css"?>' + wrap(geometry), accepted: false, parses: 0 },
-        { name: 'invalid root', source: '<html xmlns="http://www.w3.org/1999/xhtml" />',
-            accepted: false, parses: 1 },
-        { name: 'malformed XML', source: '<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>',
-            accepted: false, parses: 1, parserError: true },
-        { name: 'script', source: wrap('<script>globalThis.svgProbeExecuted = true</script>'),
-            accepted: false, parses: 1 },
-        { name: 'recreated script tag', source: wrap('<scr<style>discard</style>ipt>'
-            + 'globalThis.svgProbeExecuted = true</scr<style>discard</style>ipt>'), accepted: false, parses: 1 },
-        { name: 'foreign content', source: wrap('<foreignObject><iframe src="https://example.invalid/svg-probe" />'
-            + '</foreignObject>'), accepted: false, parses: 1 },
-        { name: 'external image', source: wrap('<image href="https://example.invalid/svg-probe.png" />'),
-            accepted: false, parses: 1 },
-        { name: 'external use', source: wrap('<use href="https://example.invalid/svg-probe.svg#shape" />'),
-            accepted: false, parses: 1 },
-        { name: 'animated mutation', source: wrap('<set attributeName="onload"'
-            + ' to="globalThis.svgProbeExecuted = true" />'), accepted: false, parses: 1 },
-        { name: 'executable link', source: wrap('<a href="javascript:globalThis.svgProbeExecuted = true">'
-            + geometry + '</a>'), accepted: false, parses: 1 },
-        { name: 'external resource', source: wrap('<rect fill="url(https://example.invalid/svg-probe.svg)" />'),
-            accepted: false, parses: 1 },
-    ];
-    const results = [];
-
-    for (const fixture of fixtures) {
-        const page = await context.newPage();
-        const errors = [];
-        const requests = [];
-        page.on('pageerror', error => errors.push(error.message));
-        page.on('console', message => {
-            if (message.type() === 'error') errors.push(message.text());
-        });
-        page.on('request', request => {
-            const url = new URL(request.url());
-            if (url.origin !== new URL(base).origin || url.pathname.includes('svg-probe')) {
-                requests.push(request.url());
-            }
-        });
-        await page.route('**/*svg-probe*', route => route.abort());
-        // These isolated markup probes intentionally contain no profile or distribution panels.
-        await page.route('**/profile-state.json', async route => {
-            const response = await route.fetch();
-            const state = await response.json();
-            delete state.sections;
-            state.stats.package_count = state.nodes.filter(node => node.kind === 'package').length;
-            await route.fulfill({ json: { ...state, schema_version: 3 } });
-        });
-        await page.route('**/sourcefield.*.svg', route => route.fulfill({
-            contentType: 'image/svg+xml', body: fixture.source,
-        }));
-        await page.addInitScript(() => {
-            globalThis.svgProbeExecuted = false;
-            globalThis.svgProbeParses = 0;
-            globalThis.svgProbePolicyViolations = [];
-            globalThis.svgProbeParserErrors = [];
-            const parse = DOMParser.prototype.parseFromString;
-            DOMParser.prototype.parseFromString = function (...args) {
-                globalThis.svgProbeParses++;
-                const parsed = parse.apply(this, args);
-
-                if (parsed.querySelector('parsererror')) {
-                    globalThis.svgProbeParserErrors.push({
-                        styleElements: parsed.querySelectorAll('style').length,
-                        styledElements: parsed.querySelectorAll('[style]').length,
-                    });
-                }
-
-                return parsed;
-            };
-            document.addEventListener('securitypolicyviolation', event => {
-                globalThis.svgProbePolicyViolations.push(event.violatedDirective);
-            });
-        });
-
-        try {
-            await page.goto(base);
-            await page.waitForFunction(() => document.querySelector('#profile-view svg')
-                || document.querySelector('#profile-view').textContent.includes('The field image is unavailable.'));
-            await paint(page);
-            const result = await page.evaluate(() => {
-                const svg = document.querySelector('#profile-view svg');
-                return {
-                    accepted: Boolean(svg), parses: globalThis.svgProbeParses,
-                    executed: globalThis.svgProbeExecuted, policyViolations: globalThis.svgProbePolicyViolations,
-                    parserErrors: globalThis.svgProbeParserErrors,
-                    styles: svg?.querySelectorAll('style, [style]').length ?? 0,
-                    handlers: svg ? [...svg.querySelectorAll('*')].flatMap(element => [...element.attributes])
-                        .filter(attribute => attribute.localName.toLowerCase().startsWith('on')).length : 0,
-                    width: svg?.querySelector('#svg-probe-shape')?.getAttribute('width') ?? null,
-                    metadata: {
-                        note: svg?.querySelector('[data-note]')?.getAttribute('data-note') ?? null,
-                        text: svg?.querySelector('text')?.textContent ?? null,
-                    },
-                };
-            });
-
-            assert.equal(result.accepted, fixture.accepted, fixture.name);
-            assert.equal(result.parses, fixture.parses, fixture.name);
-            assert.equal(result.executed, false, fixture.name);
-            if (fixture.parserError) {
-                assert.equal(result.parserErrors.length, 1, fixture.name);
-                // Chromium's XML diagnostic document carries built-in styles; the host still rejects it.
-                assert.ok(result.parserErrors[0].styleElements + result.parserErrors[0].styledElements > 0);
-                assert.ok(result.policyViolations.every(value => ['style-src-elem', 'style-src-attr'].includes(value)));
-                assert.ok(errors.every(value => value.includes('Applying inline style violates')));
-            } else {
-                assert.deepEqual(result.parserErrors, [], fixture.name);
-                assert.deepEqual(result.policyViolations, [], fixture.name);
-                assert.deepEqual(errors, [], fixture.name);
-            }
-            assert.deepEqual(requests, [], fixture.name);
-            assert.equal(result.styles, 0, fixture.name);
-            assert.equal(result.handlers, 0, fixture.name);
-            assert.deepEqual(result.metadata, fixture.metadata ?? { note: null, text: null }, fixture.name);
-            if (fixture.accepted) assert.equal(result.width, '4', fixture.name);
-            results.push({ name: fixture.name, ...result, errors, requests });
-        } finally {
-            await page.close();
-        }
-    }
-
-    return results;
-}
-
 /**
- * Verify approved field geometry and animation behavior through theme and motion transitions.
+ * Verify the geometry and motion of the generated README artwork in both themes.
  * @param {{browser: import('playwright').Browser, base: string, output: string}} options Runtime and artifact location.
- * @returns {Promise<object>} Motion, lifecycle, geometry, and browser error evidence.
+ * @returns {Promise<object>} Motion, geometry, and browser error evidence.
  */
 export async function runFieldChecks({ browser, base, output }) {
-    const context = await browser.newContext({ viewport: { width: 1500, height: 1100 }, colorScheme: 'dark' });
+    const context = await browser.newContext({ viewport: { width: 1500, height: 1100 } });
 
     try {
-        const page = await context.newPage();
-        const errors = [];
-        page.on('pageerror', error => errors.push(error.message));
-        page.on('console', message => {
-            if (message.type() === 'error') {
-                errors.push(message.text());
-            }
-        });
+        const errors = await watchContext(context);
+        const state = await readState(context, base);
+        const result = {};
 
-        await page.goto(base);
-        await page.waitForSelector('#profile-view svg');
+        for (const flavor of ['dark', 'light']) {
+            const page = await openArtwork(context, base, flavor);
+            result[flavor] = await checkMotion(page, state);
+            result.connections = await checkConnections(page, state);
+            result.headingClearance = await checkHeadingClearance(page, state);
+            await page.screenshot({ path: join(output, `artwork-${flavor}.png`), fullPage: true });
+            await page.emulateMedia({ reducedMotion: 'reduce' });
 
-        const stateResponse = await page.request.get(new URL('profile-state.json', base).href);
-        assert.equal(stateResponse.ok(), true);
-        const state = await stateResponse.json();
-        const result = {
-            dark: await checkMotion(page, state), connections: await checkConnections(page, state),
-            headingClearance: await checkHeadingClearance(page, state),
-            sanitization: await checkProfileSanitization(context, base),
-        };
-        const before = await geometry(page);
+            assert.equal(await page.evaluate(() => document.getAnimations()
+                .filter(animation => animation.playState === 'running').length), 0);
+            await page.close();
+        }
 
-        await paint(page);
-
-        assert.deepEqual(await geometry(page), before);
-        await page.locator('[data-layer="systems"]').click();
-        await paint(page);
-        await page.locator('#stage').hover();
-        await page.mouse.move(800, 450);
-        await page.mouse.down();
-        await page.mouse.move(850, 480);
-        await page.mouse.up();
-        await page.locator('[data-layer="overview"]').click();
-
-        assert.deepEqual(await geometry(page), before);
-        result.anchoredOverview = true;
-        result.returnFromSystems = await checkMotion(page, state);
-        await page.locator('#motion-button').click();
-
-        assert.equal(await page.evaluate(() => document.querySelector('#profile-view svg')
-            .getAnimations({ subtree: true }).every(animation => animation.playState === 'paused')), true);
-        result.pause = true;
-        await page.screenshot({ path: join(output, 'field-desktop-dark.png'), fullPage: true });
-
-        const darkSvg = await page.locator('#profile-view svg').elementHandle();
-
-        await page.emulateMedia({ colorScheme: 'light' });
-        await darkSvg.waitForElementState('hidden');
-        await darkSvg.dispose();
-        await page.waitForSelector('#profile-view svg');
-        await paint(page);
-
-        assert.equal(await page.evaluate(() => document.querySelector('#profile-view svg')
-            .getAnimations({ subtree: true }).every(animation => animation.playState === 'paused')), true);
-        await page.screenshot({ path: join(output, 'field-desktop-light.png'), fullPage: true });
-        await page.locator('#motion-button').click();
-        result.light = await checkMotion(page, state);
-
-        await page.emulateMedia({ reducedMotion: 'reduce' });
-        await page.waitForFunction(() => document.querySelector('#motion-button').disabled);
-
-        assert.equal(await page.locator('#motion-button').isDisabled(), true);
-        assert.equal(await page.evaluate(() => document.querySelector('#profile-view svg')
-            .getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0);
-
-        await page.reload();
-        await page.waitForSelector('#profile-view svg');
-        await page.emulateMedia({ reducedMotion: 'no-preference' });
-        await page.waitForFunction(() => !document.querySelector('#motion-button').disabled);
-
-        result.initialReducedRestoration = await checkMotion(page, state);
-        await page.setViewportSize({ width: 390, height: 844 });
-        await paint(page);
-        result.mobileHeadingClearance = await checkHeadingClearance(page, state);
-        await page.screenshot({ path: join(output, 'field-mobile.png'), fullPage: true });
-
-        result.errors = errors;
         assert.deepEqual(errors, []);
-        return result;
+
+        return { ...result, reducedMotion: true, errors };
     } finally {
         await context.close();
     }

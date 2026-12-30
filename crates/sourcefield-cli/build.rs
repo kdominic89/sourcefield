@@ -15,23 +15,21 @@ const INPUTS: &[&str] = &[
     "runtime/index.html",
     "runtime/app.css",
     "runtime/app.js",
-    "runtime/simulation-fallback.js",
+    "runtime/builtin-icons.js",
+    "runtime/icons.js",
+    "runtime/model.js",
+    "runtime/scene-layout.js",
+    "runtime/scene-renderer.js",
+    "runtime/scene.js",
     "runtime/favicon.svg",
     "runtime/site.webmanifest",
-    "crates/sourcefield-wasm/src/lib.rs",
     "crates/sourcefield-core/src/model.rs",
-    "Cargo.toml",
-    "Cargo.lock",
-    ".cargo/config.toml",
-    "rust-toolchain.toml",
-    "crates/sourcefield-wasm/Cargo.toml",
-    "scripts/build-wasm.sh",
-    "scripts/build_wasm.py",
-    "scripts/sourcefield_tools/binaryen.py",
+    "scripts/runtime_manifest.py",
     "scripts/sourcefield_tools/runtime.py",
-    "tools/binaryen.json",
-    "tools/sourcefield-wasm/Cargo.toml",
 ];
+
+/// Workspace files that select the native compilation but never reach the browser.
+const BUILD_INPUTS: &[&str] = &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
 
 /// Fingerprint source rather than filesystem metadata so clean checkouts agree.
 pub fn main() {
@@ -107,7 +105,11 @@ fn collect_generator_sources(root: &Path, directory: &Path, names: &mut BTreeSet
 /// Bind local replay to the entire generator, not only browser-compatible schema changes.
 /// An unreleased native implementation edit must invalidate an older captured generation.
 pub fn generator_fingerprint(root: &Path) -> String {
-    let mut names = runtime_inputs(root).into_iter().collect::<BTreeSet<_>>();
+    let mut names = INPUTS
+        .iter()
+        .chain(BUILD_INPUTS)
+        .map(|name| (*name).to_owned())
+        .collect::<BTreeSet<_>>();
     collect_generator_sources(root, &root.join("crates"), &mut names);
     // The native verifier checks this exact lock. A change must invalidate replay identity.
     names.insert("tools/publication-proof/package-lock.json".into());
@@ -127,25 +129,6 @@ pub fn generator_fingerprint(root: &Path) -> String {
     }
 
     hex::encode(digest.finalize())
-}
-
-/// Discover future host-tool modules in the same sorted order as sourcefield_tools/runtime.py.
-fn runtime_inputs(root: &Path) -> Vec<String> {
-    let mut helper_sources = BTreeSet::new();
-    let directory = root.join("tools/sourcefield-wasm");
-    collect_generator_sources(root, &directory, &mut helper_sources);
-    helper_sources.retain(|name| !INPUTS.contains(&name.as_str()));
-    assert!(
-        helper_sources.contains("tools/sourcefield-wasm/src/main.rs"),
-        "binding helper main.rs is required"
-    );
-    println!("cargo:rerun-if-changed={}", directory.display());
-
-    INPUTS
-        .iter()
-        .map(|name| (*name).to_owned())
-        .chain(helper_sources)
-        .collect()
 }
 
 /// Reject substituted source components and bound allocations just like the Python manifest reader.
@@ -190,9 +173,9 @@ pub fn runtime_fingerprint(root: &Path) -> String {
     let mut digest = Sha256::new();
     digest.update(b"sourcefield-runtime-source-v1\0");
 
-    for name in runtime_inputs(root) {
-        let path = root.join(&name);
-        let bytes = read_regular(root, &name);
+    for name in INPUTS {
+        let path = root.join(name);
+        let bytes = read_regular(root, name);
         println!("cargo:rerun-if-changed={}", path.display());
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());

@@ -1,11 +1,8 @@
 # Verification contract
 
 `bash scripts/verify.sh` checks shell/Python/JavaScript syntax, Python negative and positive tests,
-Node browser tests, rustfmt, all-target compilation, WASM compilation, native/doc tests, Clippy with
-warnings denied and public/private API documentation. Build WASM first with
-`bash scripts/build-wasm.sh` when verifying a release runtime. The binding adapter is part of the
-root workspace, so these same Rust gates cover it. macOS and Windows CI also run the real browser
-build and portable provisioning tests. Tests must use synthetic content inside temporary
+Node browser tests, rustfmt, all-target compilation, native/doc tests, Clippy with
+warnings denied and public/private API documentation. Tests must use synthetic content inside temporary
 consumer roots.
 
 Run `ruff check .` from the repository root for a local Python lint check. The source archive
@@ -39,15 +36,14 @@ and mocked trust-command tests do not substitute for hosted attestation verifica
 
 For browser changes, exercise the generated personal and organization sites at their intended Pages
 base paths. Verify light/dark themes, reduced motion, keyboard navigation, mobile sizing, history
-selection and JavaScript fallback, then repeat with the actual WASM bundle. Inspect node/label/curve
+selection and all three formations with WebGL2 and with the 2D canvas. Inspect node/label/curve
 geometry at normal README width. Test an empty site destination and a runtime upgrade.
 
-The SVG boundary rejects inline styles and event attribute names before `DOMParser`, including
-qualified names, mixed case and whitespace variants. Quoted metadata and text mentioning those
-names stay inert and accepted. Chromium may evaluate script/style policy during XML parsing, so
-cleanup after parsing cannot replace this boundary. Browser probes retain strict assertions for
-zero execution, external requests and unexpected CSP violations; malformed-XML diagnostics retain
-only their explicitly identified browser-generated style exception.
+The browser gate checks the field in every formation: entries inside the stage, separate artwork,
+readable package names and a painted canvas. It also covers dragging, zoom, the owner filter,
+immersive mode, a lost graphics context, one complete supernova and idle frames without drawing.
+Every page must finish without an error or a content security policy violation. The README artwork
+is checked in its own document, because the page does not embed it.
 
 For performance work, record toolchain, OS/CPU, input sizes, warmup, sample count and measurement
 method. Compare identical input captures, include growth/capacity boundaries and assess peak memory
@@ -79,8 +75,8 @@ cards also require visible titles and counts within their assigned columns with 
 between them. Missing measurements fail the fixture gate.
 Detailed rows also cover plans without a NuGet target. The Python artifact checks bind
 each version to the configured repository and owner before checking the rendered links.
-Release jobs depend on this gate. Fixture generation is offline. Initial provisioning of Rust,
-WASM and browser test tools requires network access.
+Release jobs depend on this gate. Fixture generation is offline. Initial provisioning of Rust
+and browser test tools requires network access.
 
 On Ubuntu 24.04, AppArmor restricts user namespaces for downloaded Chromium builds. The workflow
 resolves the pinned browser with Playwright's public `chromium.executablePath()` API and installs a
@@ -118,49 +114,16 @@ For renderer measurements use the same release build settings, input state and i
 count for both revisions. The `triplet` mode of the `render_measure` example measures all
 three SVG projections. It reports requested heap bytes, not process RSS.
 
-## Browser build-tool boundary
-
-The build driver selects an explicit native target for `sourcefield-wasm-build` and an explicit
-`wasm32-unknown-unknown` target for the browser crate, with locked release builds for both.
-It derives their paths from Cargo artifact records rather than assuming a target directory.
-The adapter emits web ES modules, TypeScript declarations and the existing default module URL.
-Binaryen consumes the existing `-O` preset and six enabled feature flags from `tools/binaryen.json`.
-Optimization remains required; a failed compilation, binding stage or optimization must not publish
-a new successful runtime manifest from stale files.
-
-The optimizer manifest records the numeric tool version and exact release tag separately.
-A packaging revision such as `version_134.a` is part of the archive name, extraction root and
-cache identity. The build holds a kernel lock on `build/.wasm-build.lock`. The file persists
-between runs. Its presence does not indicate a busy build. Never unlink it during a build.
-
-Provisioning authenticates the official Binaryen archive before reading its tar members. Only the
-pinned regular executable and required macOS `libbinaryen.dylib` are written to the ignored build
-cache, and their size and digests are rechecked before use. Immediately before execution, the driver
-copies and authenticates those files into a private per-build tree. Tests cover mismatched archives,
-unsafe members, substituted paths, modified caches and replacement during compilation, including
-required libraries. They also cover failed build stages and inherited Cargo target defaults. An
-installed PATH tool cannot replace this verified optimizer.
-
-After fetching Cargo dependencies and completing a browser build, run
-`bash scripts/build-wasm.sh --offline` to verify that cached inputs suffice for a disconnected
-rebuild. Test this separately from initial network provisioning. Source packaging must include the
-adapter, build driver, manifest and shared provisioning module while excluding their compiled outputs.
-Native/Python source fingerprints include these producer inputs and newly added adapter Rust sources.
-
-Content pins establish agreement with the reviewed official artifacts; they do not prove that
-publishers, the compiler or native optimizer contain no unknown vulnerabilities. A Cargo advisory
-scan covers known Rust advisories in the selected lockfile, not Binaryen's C++ implementation.
-
 ## Artifact and preview commands
 
 The Pages validator checks both theme SVGs against the generated assets and checks runtime files
-against the bundle manifest. With `--require-wasm`, both the binding module and its compiled WASM
-payload are required. The source packer rejects archive or checksum destinations that alias a
+against the bundle manifest. With `--require-runtime`, the manifest and every file it names
+are required. The source packer rejects archive or checksum destinations that alias a
 source file, including paths through a parent directory.
 
 After generation, run native validation followed by the supplemental Python artifact validator.
 With default paths, use `sourcefield validate --root CONSUMER` and then
-`python3 scripts/validate_artifact.py --root CONSUMER --require-wasm`.
+`python3 scripts/validate_artifact.py --root CONSUMER --require-runtime`.
 For custom paths, select each command's independent inputs explicitly:
 
 ```sh
@@ -174,7 +137,7 @@ python3 scripts/validate_artifact.py --root CONSUMER \
   --assets output/assets \
   --docs output/site \
   --readme profile/README.md \
-  --require-wasm
+  --require-runtime
 ```
 
 `--assets` does not change the native validator's default `--state`; pass both for a relocated state.
@@ -210,18 +173,17 @@ and publications separated by genuine fresh clones. Git operations are confined 
 repositories with a local bare remote. The fixture commits the synthetic observation bytes at
 `assets/source-snapshot.json` with its matching ownership digest, modeling a generated consumer
 that already retains observations at the production-selected input path.
-Each checkout, candidate and publication must preserve those bytes exactly. Runtime WASM/glue
-remains ignored while ownership is retained; the second checkout regenerates those missing files.
+Each checkout, candidate and publication must preserve those bytes exactly. The fixture
+starts with the browser files of an earlier release, one of them ignored by Git and missing in each
+clone. Publication must replace them and remove their ownership.
 This executable publication check is separate from `scripts/verify.sh`; run it explicitly after
-building the matching native/WASM pair to cover the workflow's fresh-checkout path locally.
+building the native CLI to cover the workflow's fresh-checkout path locally.
 
 Pull requests run native Rust tests on Linux, macOS and Windows, plus portable Python distribution
-checks. Linux additionally runs the complete WASM/browser gate. Hosted results are required before
+checks. Linux additionally runs the complete browser gate. Hosted results are required before
 claiming cross-platform execution; a local macOS run does not establish Windows success.
 
 Dependabot covers Cargo, GitHub Actions, the Rust toolchain and the browser npm manifest/lockfile.
-The separate read-only tool-freshness workflow checks the Binaryen manifest against the official
-release metadata. The root lockfile also covers the exact binding adapter dependency.
 Existing `cargo clippy`, compiler/rustdoc gates,
 Python AST parsing and Node syntax/tests remain required. No additional linter or audit executable
 is silently introduced: dependency-advisory scanning is not claimed by these checks. A dedicated

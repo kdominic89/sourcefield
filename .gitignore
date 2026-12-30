@@ -1,7 +1,6 @@
-# Rust build output and generated WebAssembly bindings.
+# Rust build output.
 target/
 /dist/
-/docs/pkg/
 **/*.rs.bk
 *.dSYM/
 *.profraw
@@ -59,8 +58,7 @@ Thumbs.db
 Desktop.ini
 .directory
 
-# Generated browser bindings, transaction state and local verification output.
-/runtime/pkg/
+# Transaction state and local verification output.
 /build/
 /.sourcefield/
 

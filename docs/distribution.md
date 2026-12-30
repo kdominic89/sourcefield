@@ -109,7 +109,7 @@ permissions, schedule and environment. For organization profiles, select both `R
 Publication is serialized per consumer and validates the expected source HEAD before pushing.
 The manifest separates generated `files` from explicitly staged `authored_files` (managed READMEs).
 Only generated ownership authorizes cleanup; omission of a README never authorizes its deletion.
-Compiled `docs/pkg/` stays ignored by Git while the Pages artifact includes it. Keep the retained
+The browser files are part of the generated ownership. Keep the retained
 input capture and generated ownership manifest tracked. Deployment follows the generated commit;
 a push conflict stops deployment rather than publishing a candidate from obsolete inputs.
 

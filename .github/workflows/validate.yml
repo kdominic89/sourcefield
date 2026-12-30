@@ -16,9 +16,9 @@ jobs:
           persist-credentials: false
       - name: Install the repository-pinned toolchain
         run: rustup show active-toolchain
-      - name: Build the complete WASM runtime
-        run: bash scripts/build-wasm.sh
-      - name: Verify native, WASM, Python, browser modules and API documentation
+      - name: Write the runtime manifest
+        run: python3 scripts/runtime_manifest.py
+      - name: Verify native, Python, browser modules and API documentation
         run: bash scripts/verify.sh
       - name: Provision the pinned existing browser test tool
         run: |
@@ -41,7 +41,7 @@ jobs:
             /etc/apparmor.d/sourcefield-playwright
           sudo apparmor_parser --replace /etc/apparmor.d/sourcefield-playwright
           printf 'SOURCEFIELD_BROWSER=%s\n' "$browser" >> "$GITHUB_ENV"
-      - name: Verify actual WASM/browser behavior for both variants and multiple organizations
+      - name: Verify actual browser behavior for both variants and multiple organizations
         run: |
           cargo build --locked -p sourcefield-cli
           python3 scripts/verify_publication.py --binary target/debug/sourcefield
@@ -91,7 +91,5 @@ jobs:
           python -B -m unittest discover -s tests -p 'test_shared_artifacts.py'
           python -B -m unittest discover -s tests -p 'test_transport_contracts.py'
           python -B -m unittest discover -s tests -p 'test_python_structure.py'
-          python -B -m unittest discover -s tests -p 'test_build_wasm.py'
-          python -B -m unittest discover -s tests -p 'test_binaryen.py'
-      - name: Verify the pinned WASM build tools on the actual platform
-        run: python scripts/build_wasm.py
+          python -B -m unittest discover -s tests -p 'test_runtime_manifest.py'
+          python scripts/runtime_manifest.py

@@ -11,9 +11,9 @@ pub(crate) const MAX_PACKAGE_ID_BYTES: usize = 100;
 
 /// Maximum number of retained semantic history entries accepted by configuration and storage.
 pub const MAX_HISTORY_ENTRIES: usize = 1_024;
-/// Maximum graph nodes accepted by generation and interactive simulation.
+/// Maximum graph nodes accepted by generation and the interactive field.
 pub const MAX_GRAPH_NODES: usize = 512;
-/// Maximum graph edges accepted by generation and interactive simulation.
+/// Maximum graph edges accepted by generation and the interactive field.
 pub const MAX_GRAPH_EDGES: usize = 8192;
 /// Vertical distance between package rows without explicit authored positions, in design pixels.
 pub const PACKAGE_ROW_SPACING: f32 = 90.0;

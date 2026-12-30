@@ -33,13 +33,11 @@ ROOT_FILES = {
     "SOURCES.md",
     "MAINTAINING.md",
     "scripts/publication-report.yml",
-    ".cargo/config.toml",
     ".github/dependabot.yml",
     ".github/pull_request_template.md",
     ".github/ISSUE_TEMPLATE/bug_report.md",
     ".github/ISSUE_TEMPLATE/feature_request.md",
     ".github/ISSUE_TEMPLATE/config.yml",
-    "tools/binaryen.json",
     "tools/publication-proof/package.json",
     "tools/publication-proof/package-lock.json",
     "tools/browser/package.json",
@@ -50,7 +48,6 @@ ROOT_FILES = {
 
 TREE_TYPES = {
     "crates": {".rs", ".toml", ".cjs"},
-    "tools/sourcefield-wasm": {".rs", ".toml"},
     "config": {".toml", ".json"},
     "scripts": {".py", ".sh", ".mjs"},
     "tests": {".py", ".js", ".mjs", ".json", ".html", ".toml"},

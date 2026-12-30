@@ -38,7 +38,6 @@ class PagesBundleTests(unittest.TestCase):
             path.write_bytes(b"fixture")
 
         (self.docs / "index.html").write_bytes((ROOT / "runtime/index.html").read_bytes())
-        (self.docs / "pkg/sourcefield_wasm_bg.wasm").write_bytes(b"\0asm\x01\0\0\0")
         self.hashes = {name: digest_file(self.docs / name) for name in RUNTIME_FILES}
         self.write_manifest()
 
@@ -52,7 +51,7 @@ class PagesBundleTests(unittest.TestCase):
         target = self.root / "pages"
         self.docs.rename(target)
 
-        warning = validator.validate_wasm(self.root, True, target)
+        warning = validator.validate_runtime(True, target)
 
         self.assertIsNone(warning)
 
@@ -77,19 +76,19 @@ class PagesBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"differ.*sourcefield\.static\.svg"):
             validator.require_files(self.root)
 
-    def test_missing_glue_fails(self) -> None:
-        """Compiled modules require their JavaScript loader."""
-        (self.docs / "pkg/sourcefield_wasm.js").unlink()
+    def test_missing_module_fails(self) -> None:
+        """The page cannot start without every module that it imports."""
+        (self.docs / "scene.js").unlink()
 
-        with self.assertRaisesRegex(AssertionError, r"missing required.*sourcefield_wasm\.js"):
-            validator.validate_wasm(self.root, True)
+        with self.assertRaisesRegex(AssertionError, r"missing required.*scene\.js"):
+            validator.validate_runtime(True, self.docs)
 
     def test_missing_manifest_fails(self) -> None:
-        """The file list is mandatory for a compiled bundle."""
+        """The file list is mandatory when the caller asks for it."""
         self.manifest.unlink()
 
         with self.assertRaisesRegex(AssertionError, r"missing required.*runtime-manifest"):
-            validator.validate_wasm(self.root, True)
+            validator.validate_runtime(True, self.docs)
 
     def test_incomplete_inventory_fails(self) -> None:
         """A missing entry cannot exempt a required asset from verification."""
@@ -97,41 +96,39 @@ class PagesBundleTests(unittest.TestCase):
         self.write_manifest()
 
         with self.assertRaisesRegex(AssertionError, "inventory"):
-            validator.validate_wasm(self.root, True)
+            validator.validate_runtime(True, self.docs)
 
     def test_mismatched_runtime_fails(self) -> None:
-        """The module header alone cannot prove wrapper or asset identity."""
-        (self.docs / "pkg/sourcefield_wasm.js").write_bytes(b"other")
+        """A changed module cannot keep the identity of the released one."""
+        (self.docs / "scene.js").write_bytes(b"other")
 
-        with self.assertRaisesRegex(AssertionError, r"digest.*sourcefield_wasm\.js"):
-            validator.validate_wasm(self.root, True)
+        with self.assertRaisesRegex(AssertionError, r"digest.*scene\.js"):
+            validator.validate_runtime(True, self.docs)
 
-    def test_present_manifest_prevents_downgrade_to_fallback(self) -> None:
+    def test_present_manifest_is_always_checked(self) -> None:
         """A missing module in a published bundle is a failure even in preview mode."""
-        (self.docs / "pkg/sourcefield_wasm_bg.wasm").unlink()
+        (self.docs / "scene.js").unlink()
 
-        with self.assertRaisesRegex(AssertionError, r"missing required.*sourcefield_wasm_bg\.wasm"):
-            validator.validate_wasm(self.root, False)
+        with self.assertRaisesRegex(AssertionError, r"missing required.*scene\.js"):
+            validator.validate_runtime(False, self.docs)
 
-    def test_linked_binding_is_rejected(self) -> None:
+    def test_linked_module_is_rejected(self) -> None:
         """Matching digests cannot authorize a dependency outside the site."""
-        binding = self.docs / "pkg/sourcefield_wasm.js"
+        module = self.docs / "scene.js"
         outside = self.root / "other.js"
-        binding.rename(outside)
-        binding.symlink_to(outside)
+        module.rename(outside)
+        module.symlink_to(outside)
 
         with self.assertRaisesRegex(AssertionError, "symlink"):
-            validator.validate_wasm(self.root, True)
+            validator.validate_runtime(True, self.docs)
 
-    def test_absent_optional_bundle_warns(self) -> None:
-        """Support source-only previews with no compiled module or manifest."""
-        (self.docs / "pkg/sourcefield_wasm_bg.wasm").unlink()
-        (self.docs / "pkg/sourcefield_wasm.js").unlink()
+    def test_absent_optional_manifest_warns(self) -> None:
+        """Support local previews, but say that their digests were not checked."""
         self.manifest.unlink()
 
-        warning = validator.validate_wasm(self.root, False)
+        warning = validator.validate_runtime(False, self.docs)
 
-        self.assertIn("compiled WebAssembly", warning or "")
+        self.assertIn("manifest is absent", warning or "")
 
 
 if __name__ == "__main__":

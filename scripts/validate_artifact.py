@@ -34,7 +34,6 @@ from sourcefield_tools.section_art import validate_section_art
 from sourcefield_tools.workflow_policy import validate_workflows
 
 SVG_FILES = ("sourcefield.dark.svg", "sourcefield.light.svg", "sourcefield.static.svg")
-BROWSER_FILES = tuple(name for name in RUNTIME_FILES if not name.startswith("pkg/"))
 
 
 class HtmlResources(HTMLParser):
@@ -72,7 +71,7 @@ def require_files(root: Path, assets: Path | None = None, docs: Path | None = No
     assets = assets or root / "assets"
     docs = docs or root / "docs"
     paths = [assets / name for name in (*SVG_FILES, "profile-state.json")]
-    paths.extend(docs / name for name in (*BROWSER_FILES, *SVG_FILES, "profile-state.json"))
+    paths.extend(docs / name for name in (*RUNTIME_FILES, *SVG_FILES, "profile-state.json"))
     paths.extend((config or root / "config/profile.toml", readme or root / "README.md"))
 
     for path in paths:
@@ -590,7 +589,7 @@ def validate_public_secret_surface(root: Path, assets: Path | None = None,
     roots = [assets or root / "assets", docs or root / "docs", (config_path or root / "config/profile.toml").parent]
     for base in roots:
         for path in base.rglob("*"):
-            if not path.is_file() or path.suffix.lower() in {".png", ".wasm", ".zip"}:
+            if not path.is_file() or path.suffix.lower() in {".png", ".zip"}:
                 continue
 
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -625,26 +624,13 @@ def validate_runtime_files(docs: Path) -> None:
             fail(f"runtime asset digest differs from the manifest: {name}")
 
 
-def validate_wasm(root: Path, require_wasm: bool, docs: Path | None = None) -> str | None:
-    """Verify the complete compiled runtime or report a source-only fallback preview."""
-    docs = docs or root / "docs"
-    path = docs / "pkg/sourcefield_wasm_bg.wasm"
-    compiled = (path, docs / "pkg/sourcefield_wasm.js", docs / "runtime-manifest.json")
-    if not require_wasm and not any(item.exists() or item.is_symlink() for item in compiled):
-        return (
-            "compiled WebAssembly is not checked in; the local JavaScript bootstrap works "
-            "immediately and the update workflow builds the Rust module"
-        )
+def validate_runtime(require_manifest: bool, docs: Path) -> str | None:
+    """Verify the published runtime against its manifest, or report a preview without one."""
+    manifest = docs / "runtime-manifest.json"
+    if not require_manifest and not manifest.exists() and not manifest.is_symlink():
+        return "the runtime manifest is absent; the page files are present but their digests were not checked"
 
     validate_runtime_files(docs)
-
-    with path.open("rb") as handle:
-        payload = handle.read(8)
-    if len(payload) < 8 or payload[:4] != b"\x00asm":
-        fail("docs/pkg/sourcefield_wasm_bg.wasm is not a valid WebAssembly binary")
-
-    if payload[4:8] != b"\x01\x00\x00\x00":
-        fail("docs/pkg/sourcefield_wasm_bg.wasm uses an unsupported WebAssembly binary version")
 
     return None
 
@@ -705,8 +691,7 @@ def write_report(
             (
                 "This command checks artifact structure and selected source policies only. "
                 "It does not execute JavaScript, compile Rust, authenticate producers, or prove "
-                "browser behavior. scripts/verify.sh enforces native checks. "
-                "scripts/build-wasm.sh builds the release WebAssembly module."
+                "browser behavior. scripts/verify.sh enforces native checks."
             ),
             "",
         ]
@@ -721,9 +706,9 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--report", type=Path)
     parser.add_argument(
-        "--require-wasm",
+        "--require-runtime",
         action="store_true",
-        help="Fail when the compiled WebAssembly runtime module is not present.",
+        help="Fail when the runtime manifest is not present.",
     )
     parser.add_argument(
         "--approved-profile", type=Path, metavar="CONTRACT", help="Enforce an independent editorial JSON contract."
@@ -781,11 +766,11 @@ def main() -> int:
         validate_readme_and_site(root, config, assets, docs, readme)
         passed.append("README fallbacks and GitHub Pages runtime resources are local and complete")
 
-        wasm_warning = validate_wasm(root, args.require_wasm, docs)
-        if wasm_warning:
-            warnings.append(wasm_warning)
+        runtime_warning = validate_runtime(args.require_runtime, docs)
+        if runtime_warning:
+            warnings.append(runtime_warning)
         else:
-            passed.append("compiled runtime files match the complete manifest and WebAssembly header")
+            passed.append("runtime files match the complete manifest")
 
         validate_public_secret_surface(root, assets, docs, config_path)
         passed.append("no common GitHub token signatures were detected in generated public data")

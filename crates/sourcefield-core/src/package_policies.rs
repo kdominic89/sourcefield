@@ -380,16 +380,39 @@ fn go_version(name: &str, version: &str) -> Result<Semantic, PackageError> {
     Ok(key)
 }
 
+/// Go compares retract bounds by SemVer precedence alone. They can span
+/// multiple path majors or include build metadata that a pin cannot use.
+fn retraction_bound(value: &str) -> Result<Semantic, PackageError> {
+    let raw = value.strip_prefix('v').ok_or(Invalid)?;
+
+    if let Some(version) = semantic(raw) {
+        return Ok(version);
+    }
+
+    // Go also permits vN and vN.M, without suffixes, as shorthand.
+    let number = |part: &str| {
+        if (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Invalid);
+        }
+
+        part.parse::<u64>().map_err(|_| Invalid)
+    };
+
+    let (major, minor) = raw.split_once('.').unwrap_or((raw, "0"));
+
+    Ok(Semantic::new(number(major)?, number(minor)?, 0))
+}
+
 /// Sorted, disjoint intervals shared by compatibility and version selection.
 struct Retractions(Vec<(Semantic, Semantic)>);
 
 impl Retractions {
-    fn parse(name: &str, ranges: &[(String, String)]) -> Result<Self, PackageError> {
+    fn parse(ranges: &[(String, String)]) -> Result<Self, PackageError> {
         let mut intervals = Vec::with_capacity(ranges.len());
 
         for (lo, hi) in ranges {
-            let start = go_version(name, lo)?;
-            let end = go_version(name, hi)?;
+            let start = retraction_bound(lo)?;
+            let end = retraction_bound(hi)?;
 
             if end < start {
                 return Err(Invalid);
@@ -430,7 +453,7 @@ pub fn go_compatibility_probe<'a>(
     versions: &'a [String],
     ranges: &[(String, String)],
 ) -> Result<Option<&'a str>, PackageError> {
-    let retracted = Retractions::parse(name, ranges)?;
+    let retracted = Retractions::parse(ranges)?;
     let mut best = None;
     let mut legacy = BTreeSet::new();
 
@@ -462,7 +485,7 @@ pub fn select_go<'a>(
     versions: &'a [String],
     ranges: &[(String, String)],
 ) -> Result<&'a str, PackageError> {
-    let retracted = Retractions::parse(name, ranges)?;
+    let retracted = Retractions::parse(ranges)?;
     let mut candidates = Vec::with_capacity(versions.len());
     let pin = (pseudo(selector) && !versions.iter().any(|v| v == selector)).then_some(selector);
 
@@ -807,6 +830,47 @@ mod tests {
 
             assert!(!accepted, "{name} {pin}");
         }
+    }
+
+    #[test]
+    fn go_retraction_bounds_use_semantic_precedence_across_majors() {
+        let releases = ["v1.0.0".into(), "v2.0.0+incompatible".into()];
+        let ranges = [("v1.2".into(), "v2.0.0+build.5".into())];
+
+        let selected = select_go("example.org/demo", "latest", &releases, &ranges);
+
+        assert_eq!(selected, Ok("v1.0.0"));
+    }
+
+    #[test]
+    fn go_retraction_bounds_reject_malformed_versions() {
+        let versions = ["v1.0.0".into()];
+        let invalid = [
+            "1.0.0",
+            "v01",
+            "v1.02",
+            "v1.",
+            "v1.0-rc",
+            "v1.0.0+",
+            "v1.0.0junk",
+        ];
+
+        let results = invalid.map(|bound| {
+            let ranges = [(bound.to_owned(), "v2.0.0".into())];
+
+            select_go("example.org/demo", "latest", &versions, &ranges)
+        });
+
+        assert_eq!(results, [Err(Invalid); 7]);
+    }
+
+    #[test]
+    fn go_metadata_in_retraction_bounds_does_not_relax_pin_grammar() {
+        let pin = "v0.0.7+incompatible";
+
+        let accepted = valid_selector(GoModules, "example.org/demo", pin, None);
+
+        assert!(!accepted);
     }
 
     #[test]

@@ -144,8 +144,20 @@ workflow = ".github/workflows/check-listing.yml"
   for a tag without a file. Read retractions from the eligible head, then
   repeat selection without withdrawn tags. A renamed head can retract an old
   pin, but only the selected module must match the requested path and version.
-  Root modules such as `gotest.tools` and historical gopkg.in v1 pseudo-pins
+  Compare retraction bounds by version precedence. For example, a retraction
+  of `v0.0.7+incompatible` also excludes `v0.0.7`. Exact selectors still
+  have to match the path major. Root modules such as `gotest.tools`, paths
+  such as `git.sr.ht/~sbinet/gg` and historical gopkg.in v1 pseudo-pins
   are valid. Without tags, specify a pseudo-version explicitly.
+
+  An auxiliary go.mod can return 404 even when the pinned release exists.
+  For an exact pin only, check its own go.mod, module identity and .info
+  version. The pin can be live even in strict mode. The CLI warns and the
+  observation records `go:retractions-unchecked:v1` in `facts.evidence`.
+  The release may have been withdrawn without the proxy reporting it.
+  Such a result cannot seed fallback or override a known withdrawal.
+  A missing selected file still means missing. Access errors, invalid
+  metadata and temporary outages never enable this exception.
   Earlier captures remain replayable. Go fallback requires a successful poll
   under this selection policy and cannot override a newly observed retraction.
 - LuaRocks ignores historical keys without a usable revision. A selected

@@ -104,7 +104,12 @@ class DistributionChecks(unittest.TestCase):
         accepted = []
         for vector in vectors:
             try:
-                validate_destination(vector["provider"], vector["name"], vector["version"], vector["url"])
+                # Supply the expected host so malformed Go names must fail on their own.
+                url = vector["url"]
+                if not url and vector["provider"] == "go-modules":
+                    url = f"https://pkg.go.dev/{vector['name']}@{vector['version']}"
+
+                validate_destination(vector["provider"], vector["name"], vector["version"], url)
             except AssertionError:
                 accepted.append(False)
             else:

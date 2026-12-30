@@ -477,6 +477,16 @@ where
 
     require_live(&config, &snapshot, mode.is_strict())?;
 
+    // Keep diagnostics separate from the captured warnings that reject a
+    // strict refresh. Never print a registry response or an authored name.
+    if snapshot
+        .observations
+        .iter()
+        .any(|row| sourcefield_collector::go_retractions_unchecked(&row.facts))
+    {
+        eprintln!("Warning: Go retractions unknown for one or more pins. See captured evidence.");
+    }
+
     let generation_time = if mode.is_replay() {
         read_json::<ProfileState>(&assets_dir.join("profile-state.json"))?.generated_at
     } else if mode.is_offline() {

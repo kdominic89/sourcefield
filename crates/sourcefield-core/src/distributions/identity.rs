@@ -11,6 +11,25 @@ fn component(part: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+/// Go permits source-host usernames with a tilde but rejects Windows short names.
+fn go_component(part: &str) -> bool {
+    if part.is_empty() || part.starts_with('.') || part.ends_with('.') {
+        return false;
+    }
+
+    // x/mod checks only the last tilde before the first extension.
+    let stem = part.split_once('.').map_or(part, |(stem, _)| stem);
+    if let Some((_, suffix)) = stem.rsplit_once('~')
+        && !suffix.is_empty()
+        && suffix.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return false;
+    }
+
+    part.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._-~".contains(&byte))
+}
+
 fn pair(value: &str, delimiter: char) -> bool {
     value
         .split_once(delimiter)
@@ -134,7 +153,7 @@ impl Provider {
                 domain
                     && match self {
                         Self::GoModules => {
-                            !host.contains('_') && !host.starts_with('-') && parts.all(component)
+                            !host.contains('_') && !host.starts_with('-') && parts.all(go_component)
                         }
                         _ => host != name && parts.all(component),
                     }

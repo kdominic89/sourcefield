@@ -44,7 +44,7 @@ pub(super) async fn fetch(
         modules: BTreeMap::new(),
     };
 
-    let version = index.resolve(selector, retractions).await?;
+    let (version, evidence) = index.resolve(selector, retractions).await?;
     let info = ctx
         .json(&format!("{url}/{}.info", escaped(version)))
         .await?;
@@ -53,7 +53,10 @@ pub(super) async fn fetch(
         return Err(Failure::Invalid);
     }
 
-    Ok(Selection::new(version))
+    let mut selected = Selection::new(version);
+    selected.facts.evidence.push(evidence.into());
+
+    Ok(selected)
 }
 
 /// A compatibility probe, retraction authority and final release can be the
@@ -64,7 +67,7 @@ struct Index<'a> {
     name: &'a str,
     versions: &'a [String],
     compatible: usize,
-    modules: BTreeMap<&'a str, Module>,
+    modules: BTreeMap<&'a str, Option<Module>>,
 }
 
 impl<'a> Index<'a> {
@@ -74,28 +77,50 @@ impl<'a> Index<'a> {
         &mut self,
         selector: &'a str,
         ranges: &mut Vec<(String, String)>,
-    ) -> Result<&'a str, Failure> {
+    ) -> Result<(&'a str, &'static str), Failure> {
+        let mut evidence = super::GO_POLICY;
         let version = if self.versions.is_empty() {
             // An untagged module can still supply an explicit pseudo-version.
             select_go(self.name, selector, self.versions, &[])?
         } else {
-            let authority = self.choose("latest", &[]).await?;
-            *ranges = std::mem::take(&mut self.module(authority).await?.retractions);
-
-            if selector == "latest" && ranges.is_empty() {
-                authority
-            } else {
-                // A self-retraction can move the compatibility probe to an
-                // older tag that predates the module transition.
-                self.choose(selector, ranges).await?
+            match self.authority(ranges).await {
+                Ok(head) if selector == "latest" && ranges.is_empty() => head,
+                Ok(_) => {
+                    // A self-retraction can move the probe to a pre-module tag.
+                    self.choose(selector, ranges).await?
+                }
+                Err(Failure::Missing) if !matches!(selector, "latest" | "prerelease") => {
+                    // Only an auxiliary .mod returned 404. Keep known withdrawals
+                    // and still require the selected pin's own .mod and .info.
+                    evidence = crate::GO_RETRACTIONS_UNCHECKED;
+                    select_go(self.name, selector, self.versions, ranges)?
+                }
+                Err(error) => return Err(error),
             }
         };
 
-        if !self.module(version).await?.matches {
+        let name = self.name;
+        let versions = self.versions;
+        let selected = self.module(version).await?;
+
+        if !selected.matches {
             return Err(Failure::Invalid);
         }
 
-        Ok(version)
+        if evidence == crate::GO_RETRACTIONS_UNCHECKED && !selected.retractions.is_empty() {
+            // A pin can explicitly retract itself even when the head is missing.
+            select_go(name, version, versions, &selected.retractions)?;
+        }
+
+        Ok((version, evidence))
+    }
+
+    /// Keep a missing compatibility probe or head distinct from missing pin metadata.
+    async fn authority(&mut self, ranges: &mut Vec<(String, String)>) -> Result<&'a str, Failure> {
+        let head = self.choose("latest", &[]).await?;
+        *ranges = std::mem::take(&mut self.module(head).await?.retractions);
+
+        Ok(head)
     }
 
     /// The highest compatible version, even a prerelease, determines whether
@@ -120,15 +145,23 @@ impl<'a> Index<'a> {
 
     /// Share a decoded module across both passes without retaining the response buffer.
     async fn module(&mut self, version: &'a str) -> Result<&mut Module, Failure> {
-        match self.modules.entry(version) {
-            Entry::Occupied(entry) => Ok(entry.into_mut()),
+        // Cache 404s within this selection too. If the missing file belongs
+        // to the pin itself, it cannot become optional or be queried twice.
+        let module = match self.modules.entry(version) {
+            Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let url = format!("{}/{}.mod", self.url, escaped(version));
-                let body = self.ctx.get(&url).await?;
+                let value = match self.ctx.get(&url).await {
+                    Ok(body) => Some(parse_module(text(&body)?, self.name)?),
+                    Err(Failure::Missing) => None,
+                    Err(error) => return Err(error),
+                };
 
-                Ok(entry.insert(parse_module(text(&body)?, self.name)?))
+                entry.insert(value)
             }
-        }
+        };
+
+        module.as_mut().ok_or(Failure::Missing)
     }
 }
 

@@ -122,8 +122,9 @@ live qualification command.
 Configuration accepts up to 512 sections, 32 distinct selectors per member and 4,096
 selector slots across sections. Omitted selectors consume one slot. Discovery counts toward
 the same collection budget. Each npm inventory can list up to 512 members.
-Names are ASCII and at most 214 bytes. Selectors
-and targets are at most 128 bytes and cannot have empty, `.` or `..` path components.
+Names are ASCII and at most 214 bytes. Targets are limited to 128 bytes.
+Selectors allow up to 128 bytes, except Homebrew selectors, which allow 256 bytes.
+Selectors and targets cannot contain empty, `.` or `..` path components.
 Provider grammars can be narrower. Unknown fields and duplicate identities are errors.
 
 The [offline walkthrough](../README.md) shows how to generate and validate a disposable

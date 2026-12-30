@@ -75,12 +75,7 @@ pub(super) async fn fetch(
                 Err(error) => Err(*error),
             }
         }
-        Provider::GoModules => {
-            let mut selected = go::fetch(ctx, &name, selector, &mut batch.go_retractions).await?;
-
-            selected.facts.evidence.push(GO_POLICY.into());
-            Ok(selected)
-        }
+        Provider::GoModules => go::fetch(ctx, &name, selector, &mut batch.go_retractions).await,
         Provider::Packagist => registries::composer(ctx, &name, selector).await,
         Provider::Hex => registries::hex(ctx, &name, selector).await,
         Provider::Opam => opam::fetch(ctx, &name, selector).await,

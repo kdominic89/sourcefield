@@ -4,6 +4,8 @@ use super::*;
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
+    pin::Pin,
+    task::Poll,
 };
 
 const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
@@ -259,4 +261,68 @@ async fn ordinary_reads_cannot_turn_a_tag_denial_into_absence() {
     // Assert
     assert!(matches!(response, Err(Failure::Invalid)));
     assert_eq!(ctx.requests(), [url]);
+}
+
+/// A dropped HTTP dispatcher must never try to access the underlying socket.
+struct Unpolled;
+
+impl hyper::rt::Read for Unpolled {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        unreachable!("dispatcher was dropped")
+    }
+}
+
+impl hyper::rt::Write for Unpolled {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        unreachable!("dispatcher was dropped")
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        unreachable!("dispatcher was dropped")
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        unreachable!("dispatcher was dropped")
+    }
+}
+
+#[tokio::test]
+async fn closing_the_connection_before_dispatch_is_retryable_without_an_io_cause() {
+    // Arrange
+    // A real TCP close races the request write and may report EOF or reset instead.
+    // Drop the dispatcher first to always exercise hyper's unadorned canceled error.
+    let (mut client, connection) = hyper::client::conn::http1::handshake(Unpolled)
+        .await
+        .unwrap();
+
+    drop(connection);
+    let request = hyper::Request::new(reqwest::Body::from(""));
+    let error = client.send_request(request).await.unwrap_err();
+
+    // Act
+    let retryable = retryable_causes(Some(&error), false);
+
+    // Assert
+    assert!(error.is_canceled());
+    assert!(retryable);
+}
+
+#[test]
+fn nested_invalid_framing_overrides_an_outer_interruption() {
+    // Arrange
+    let malformed = std::io::Error::from(std::io::ErrorKind::InvalidData);
+
+    // Act
+    let retryable = retryable_causes(Some(&malformed), true);
+
+    // Assert
+    assert!(!retryable);
 }

@@ -1064,6 +1064,143 @@ async fn go_does_not_infer_synthetic_metadata_when_the_compatibility_probe_is_mi
     assert!(urls[1].ends_with("/v1.0.0.mod"));
 }
 
+#[tokio::test]
+async fn go_retraction_metadata_does_not_disqualify_the_entire_module() {
+    let docs = vec![
+        "v0.0.7\nv0.0.13".into(),
+        format!("{MODULAR}retract [v0.0.7+incompatible, v0.0.7+incompatible]\n"),
+        json!({"Version":"v0.0.13"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v0.0.13");
+}
+
+#[tokio::test]
+async fn go_retraction_metadata_cannot_hide_a_withdrawn_pin() {
+    let docs = vec![
+        "v0.0.7\nv0.0.13".into(),
+        format!("{MODULAR}retract v0.0.7+incompatible\n"),
+    ];
+
+    let (release, urls) = run(GoModules, BASE, "v0.0.7", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(urls.len(), 2);
+}
+
+#[tokio::test]
+async fn go_pin_survives_a_missing_compatibility_probe() {
+    let pin = "v2.0.0+incompatible";
+    let docs = vec![
+        MIXED.into(),
+        String::new(),
+        SYNTHETIC.into(),
+        json!({"Version":pin}).to_string(),
+    ];
+
+    let (release, urls) = run(GoModules, BASE, pin, None, docs).await;
+    let selected = release.unwrap();
+
+    assert_eq!(selected.version, pin);
+    assert_eq!(selected.facts.evidence, ["go:retractions-unchecked:v1"]);
+    assert!(urls[1].ends_with("/v1.0.0.mod"));
+    assert!(urls[2].ends_with("/v2.0.0+incompatible.mod"));
+    assert!(urls[3].ends_with("/v2.0.0+incompatible.info"));
+}
+
+#[tokio::test]
+async fn go_pin_survives_a_missing_legacy_authority() {
+    let pin = "v2.0.0+incompatible";
+    let docs = vec![
+        MIXED.into(),
+        SYNTHETIC.into(),
+        String::new(),
+        SYNTHETIC.into(),
+        json!({"Version":pin}).to_string(),
+    ];
+
+    let (release, urls) = run(GoModules, BASE, pin, None, docs).await;
+    let selected = release.unwrap();
+
+    assert_eq!(selected.version, pin);
+    assert_eq!(selected.facts.evidence, ["go:retractions-unchecked:v1"]);
+    assert!(urls[2].ends_with("/v2.0.3+incompatible.mod"));
+}
+
+#[tokio::test]
+async fn go_missing_authority_cannot_excuse_a_missing_selected_module() {
+    let docs = vec![MIXED.into(), String::new()];
+
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(urls.len(), 2);
+}
+
+#[tokio::test]
+async fn go_missing_authority_cannot_excuse_a_mismatched_pin_identity() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        String::new(),
+        "module example.com/other".into(),
+    ];
+
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(urls.len(), 3);
+}
+
+#[tokio::test]
+async fn go_missing_authority_cannot_excuse_a_mismatched_pin_version() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        String::new(),
+        MODULAR.into(),
+        json!({"Version":"v1.1.0"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn go_missing_authority_cannot_override_the_pins_own_retraction() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        String::new(),
+        format!("{MODULAR}retract v1.0.0\n"),
+    ];
+
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(urls.len(), 3);
+}
+
+#[tokio::test]
+async fn go_missing_authority_never_promotes_a_floating_prerelease() {
+    let docs = vec!["v1.0.0-rc.1\nv1.1.0".into(), String::new()];
+
+    let (release, urls) = run(GoModules, BASE, "prerelease", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(urls.len(), 2);
+}
+
+#[tokio::test]
+async fn go_unlisted_exact_tag_stays_missing_without_an_authority() {
+    let docs = vec!["v1.1.0".into(), String::new()];
+
+    let (release, urls) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(urls.len(), 2);
+}
+
 fn composer(delta: Value) -> String {
     json!({"minified":"composer/2.0","packages":{"kit/log":[
         {"name":"kit/log","version":"dev-main","version_normalized":"dev-main"},

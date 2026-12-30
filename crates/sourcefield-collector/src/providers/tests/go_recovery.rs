@@ -200,3 +200,107 @@ async fn go_withdrawn_pin_fails_strict_collection_atomically() {
     assert!(result.is_err());
     assert_eq!(serde_json::to_vec(&candidate).unwrap(), before);
 }
+
+/// A compatibility probe can fail even though a listed pin remains addressable.
+fn missing_head(status: u16) -> Transport {
+    Transport::fixture(
+        Provider::GoModules,
+        vec![
+            (200, HeaderMap::new(), b"v1.0.0\nv1.1.0".to_vec()),
+            (status, HeaderMap::new(), Vec::new()),
+            (
+                200,
+                HeaderMap::new(),
+                format!("module {NAME}\n").into_bytes(),
+            ),
+            (200, HeaderMap::new(), br#"{"Version":"v1.0.0"}"#.to_vec()),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn go_checked_pin_can_publish_with_explicitly_unknown_retraction_status() {
+    let (group, _) = previous("v1.0.0", "v1.0.0");
+    let mut snapshot = Snapshot::default();
+    let ctx = missing_head(404);
+
+    collect_enabled(
+        [&group].into_iter(),
+        &mut snapshot,
+        &Snapshot::default(),
+        true,
+        ctx.test_run(),
+    )
+    .await
+    .unwrap();
+
+    let row = &snapshot.observations[0];
+    assert_eq!(row.status, "live");
+    assert_eq!(row.version, "v1.0.0");
+    assert_eq!(row.facts.evidence, [crate::GO_RETRACTIONS_UNCHECKED]);
+    assert!(!row.verified);
+}
+
+#[tokio::test]
+async fn go_missing_head_cannot_reinstate_a_previously_withdrawn_pin() {
+    let (group, mut prior) = previous("v1.0.0", "v1.0.0");
+    prior.observations[0].status = "withdrawn".into();
+    prior.observations[0].version.clear();
+    prior.observations[0].facts = ReleaseFacts::default();
+    prior.sources[0].status = DataStatus::Missing;
+    let mut candidate = Snapshot::default();
+
+    collect_enabled(
+        [&group].into_iter(),
+        &mut candidate,
+        &prior,
+        false,
+        missing_head(404).test_run(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(candidate.observations[0].status, "withdrawn");
+    assert!(candidate.observations[0].version.is_empty());
+}
+
+#[tokio::test]
+async fn go_denied_authority_does_not_dispatch_an_unchecked_pin() {
+    let (group, prior) = previous("v1.0.0", "v1.0.0");
+    let mut candidate = Snapshot::default();
+    let ctx = missing_head(403);
+
+    collect_enabled(
+        [&group].into_iter(),
+        &mut candidate,
+        &prior,
+        false,
+        ctx.test_run(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(candidate.observations[0].status, "invalid");
+    assert_eq!(ctx.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn go_pin_without_retraction_evidence_cannot_seed_fallback() {
+    let (group, mut prior) = previous("v1.0.0", "v1.0.0");
+    prior.observations[0].facts.evidence = vec![crate::GO_RETRACTIONS_UNCHECKED.into()];
+    let ctx = Transport::fixture(Provider::GoModules, vec![outage()]);
+    let mut candidate = Snapshot::default();
+
+    collect_enabled(
+        [&group].into_iter(),
+        &mut candidate,
+        &prior,
+        false,
+        ctx.test_run(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(candidate.observations[0].status, "unavailable");
+    assert!(candidate.observations[0].version.is_empty());
+}

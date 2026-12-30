@@ -39,8 +39,11 @@ records actual publication and its date. Unassigned future changes belong under 
   from the same revision. Reject incomplete or conflicting responses.
 - Respect Go module boundaries and retractions, including historical pins
   across module renames. Accept root-only Go modules and legacy gopkg.in pins.
-- Retry interrupted reads within the existing limit. Keep malformed responses
-  and denied access ineligible for fallback.
+- Accept Go paths with tildes and compare retraction bounds independently
+  of module path majors. Flag exact pins with missing retraction metadata
+  and exclude them from fallback.
+- Retry early disconnects and interrupted reads within the existing limit.
+  Keep malformed responses and denied access ineligible for fallback.
 - Confirm scoped npm absence through the public package document and ignore
   LuaRocks history without usable revisions. Support versioned Homebrew names,
   plus signs and compound versions up to 256 bytes.

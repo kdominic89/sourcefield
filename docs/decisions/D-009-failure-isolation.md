@@ -52,6 +52,11 @@ document establishes withdrawal. Treat a live document, conflicting identity,
 denial or inconclusive diagnostic as invalid. Never infer absence from the
 401 itself or retry the denied route.
 
+An exact Go pin can have live identity and version evidence even when
+a separate compatibility or retraction file returns 404. Record the
+unknown retraction status and disallow fallback from that observation.
+A pin cannot use this exception to reverse a known withdrawal.
+
 HTTP `max-age` controls freshness of the HTTP representation. The application stores
 normalized observations separately. Apply the 36-hour rule to these observations,
 including a successful local check tied to the exact published capture. Never extend a

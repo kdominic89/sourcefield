@@ -144,8 +144,8 @@ impl<'a> Roster<'a> {
     async fn resolve(run: &Arc<Run>, binding: &'a Distribution, previous: &Snapshot) -> Self {
         let authority = distribution_authority(binding);
         let source_key = format!("distribution:{}", binding.id);
-        let allowed = previous.schema_version == 2
-            && previous.mode != SnapshotMode::Preview
+        let captured = previous.schema_version == 2 && previous.mode != SnapshotMode::Preview;
+        let allowed = captured
             && previous.sources.iter().any(|source| {
                 source.source == source_key
                     && matches!(
@@ -157,7 +157,15 @@ impl<'a> Roster<'a> {
             .observations
             .iter()
             .filter(|item| {
-                allowed && item.distribution == binding.id && item.authority == authority
+                // A fully withdrawn distribution has no live coverage. Keep that
+                // negative evidence without admitting any additional fallback rows.
+                let withdrawn = captured
+                    && binding.provider == Provider::GoModules
+                    && item.status == "withdrawn";
+
+                (allowed || withdrawn)
+                    && item.distribution == binding.id
+                    && item.authority == authority
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -425,6 +433,18 @@ impl Job {
         };
 
         match result {
+            // The pin's own metadata can confirm identity but cannot undo a
+            // withdrawal previously confirmed by the retraction authority.
+            Ok(selection)
+                if self.provider == Provider::GoModules
+                    && crate::go_retractions_unchecked(&selection.facts)
+                    && self
+                        .prior
+                        .iter()
+                        .any(|row| row.selector == selector && row.status == "withdrawn") =>
+            {
+                observation.status = "withdrawn".into();
+            }
             Ok(selection) if self.admissible(&selection, selector, now) => {
                 observation.status = "live".into();
                 observation.version = selection.version;
@@ -536,11 +556,12 @@ impl Job {
                 .iter()
                 .any(|fact| fact == "github-attestation:v1")
             || self.provider == Provider::GoModules
-                && !item
-                    .facts
-                    .evidence
-                    .iter()
-                    .any(|fact| fact == packages::GO_POLICY)
+                && (crate::go_retractions_unchecked(&item.facts)
+                    || !item
+                        .facts
+                        .evidence
+                        .iter()
+                        .any(|fact| fact == packages::GO_POLICY))
             || self.provider == Provider::NuGet
                 && !item
                     .facts

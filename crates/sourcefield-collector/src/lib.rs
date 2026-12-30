@@ -29,6 +29,19 @@ use sourcefield_core::{
     RepositorySnapshot, Snapshot, SnapshotMode, SourceStatus,
 };
 
+/// Evidence for an exact Go pin whose own metadata was valid but whose
+/// retraction authority returned 404. Never reuse this as a checked fallback.
+const GO_RETRACTIONS_UNCHECKED: &str = "go:retractions-unchecked:v1";
+
+/// Whether a Go pin was resolved without the current retraction list.
+/// This applies to captured evidence during replay as well as fresh lookups.
+pub fn go_retractions_unchecked(facts: &sourcefield_core::ReleaseFacts) -> bool {
+    facts
+        .evidence
+        .iter()
+        .any(|fact| fact == GO_RETRACTIONS_UNCHECKED)
+}
+
 const GITHUB_API: &str = "https://api.github.com";
 const GITHUB_GRAPHQL: &str = "https://api.github.com/graphql";
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;

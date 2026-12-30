@@ -430,6 +430,10 @@ the authorized repository, workflow and build commit.
   distinguish build tags from versions. The [source distribution format](https://packaging.python.org/en/latest/specifications/source-distribution-format/)
   distinguishes current names from legacy archives. Check the complete release
   against the project inventory before admitting artifacts.
+- [packaging's specifier parser](https://github.com/pypa/packaging/blob/main/src/packaging/specifiers.py)
+  skips empty clauses. [pip's package finder](https://github.com/pypa/pip/blob/main/src/pip/_internal/index/package_finder.py)
+  ignores invalid `Requires-Python` specifiers. [Compressed tags](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/#compressed-tag-sets)
+  use dots between alternatives in a wheel filename.
 - The [PyPI index API](https://docs.pypi.org/api/index-api/) defines the JSON
   representation. [If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5)
   and [combining parts](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3)

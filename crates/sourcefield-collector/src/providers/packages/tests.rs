@@ -223,6 +223,117 @@ async fn assert_public_file_only(filename: &str, listed: &[&str], selector: &str
     assert_eq!(selected.facts.artifacts, ["example_kit-2.0.tar.gz"]);
 }
 
+/// Exercise both exact and floating selection against a Python 3.12 target.
+async fn python_target(index: Value, selector: &str) -> Result<Selection, Failure> {
+    run(
+        PyPi,
+        "example-kit",
+        selector,
+        Some("3.12"),
+        vec![index.to_string()],
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn python_malformed_metadata_does_not_demote_the_latest_release() {
+    // Arrange
+    let mut index = python_history("example_kit-3.0.tar.gz", &["2.0", "3.0"]);
+    index["files"][0]["requires-python"] = json!(">=3.6.*");
+
+    // Act
+    let release = python_target(index, "latest").await;
+
+    // Assert
+    assert_eq!(release.unwrap().version, "3.0");
+}
+
+#[tokio::test]
+async fn python_legacy_requirement_does_not_block_a_different_pin() {
+    // Arrange
+    let mut index = python_history("example_kit-1.0.tar.gz", &["1.0", "2.0"]);
+    index["files"][0]["requires-python"] = json!(">= '2.7'");
+
+    // Act
+    let release = python_target(index, "2.0").await;
+
+    // Assert
+    assert_eq!(release.unwrap().facts.artifacts, ["example_kit-2.0.tar.gz"]);
+}
+
+#[tokio::test]
+async fn python_trailing_comma_does_not_admit_an_incompatible_pin() {
+    // Arrange
+    let mut index = python_history("example_kit-3.0.tar.gz", &["2.0", "3.0"]);
+    index["files"][0]["requires-python"] = json!(">=3.13,");
+
+    // Act
+    let release = python_target(index, "3.0").await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+}
+
+#[tokio::test]
+async fn python_invalid_metadata_cannot_restore_a_yanked_file() {
+    // Arrange
+    let mut index = python_history("example_kit-3.0.tar.gz", &["2.0", "3.0"]);
+    index["files"][0]["requires-python"] = json!(">=3.6.*");
+    index["files"][0]["yanked"] = json!(true);
+
+    // Act
+    let release = python_target(index, "3.0").await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+}
+
+#[tokio::test]
+async fn python_non_text_requirement_is_a_schema_error() {
+    // Arrange
+    let mut index = python_history("example_kit-3.0.tar.gz", &["2.0", "3.0"]);
+    index["files"][0]["requires-python"] = json!(false);
+
+    // Act
+    let release = python_target(index, "latest").await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn python_legacy_comma_tags_cannot_block_a_stable_release() {
+    let wheel = "example_kit-0.0b0-py27,py36,py37-none-any.whl";
+
+    assert_public_file_only(wheel, &["0.0b0", "2.0"], "latest").await;
+}
+
+#[tokio::test]
+async fn python_unsupported_tags_do_not_contribute_files_to_an_eligible_pin() {
+    // Arrange
+    let mut index = python_history("example_kit-2.0-py3,py312-none-any.whl", &["2.0"]);
+    index["files"][0]["hashes"] = json!({});
+
+    // Act
+    let release = python_target(index, "2.0").await;
+
+    // Assert
+    assert_eq!(release.unwrap().facts.artifacts, ["example_kit-2.0.tar.gz"]);
+}
+
+#[tokio::test]
+async fn python_unsupported_wheel_alone_cannot_satisfy_an_exact_pin() {
+    // Arrange
+    let index = python_history("example_kit-3.0-py3,py312-none-any.whl", &["2.0", "3.0"]);
+
+    // Act
+    let release = python_target(index, "3.0").await;
+
+    // Assert
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+}
+
 #[tokio::test]
 async fn python_ignores_local_wheels_even_if_the_index_lists_them() {
     assert_public_file_only(

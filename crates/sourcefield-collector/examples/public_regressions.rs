@@ -15,8 +15,11 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const NPM: [&str; 5] = ["react", "typescript", "next", "vite", "@types/node"];
 
 // Historical pins remain independent controls even when a new release moves latest.
-const PYPI: [(&str, &str); 15] = [
+const PYPI: [(&str, &str); 18] = [
     ("aiohttp", "3.7.4.post0"),
+    ("awswrangler", "3.19.0"),
+    ("openpyxl", "3.1.5"),
+    ("semver", "3.0.2"),
     ("celery", "3.1.26-1"),
     ("cffi", "1.17.1"),
     ("fabric", "3.2.2"),
@@ -77,7 +80,7 @@ async fn check(config: &Config, previous: &Snapshot) -> Result<Snapshot> {
     validate_state(&state)?;
 
     assert_eq!(snapshot.mode, SnapshotMode::Live);
-    assert_eq!(state.sections.len(), 2);
+    assert_eq!(state.sections.len(), config.distributions.len());
 
     println!("Strict refresh {now}");
 
@@ -112,6 +115,17 @@ async fn check(config: &Config, previous: &Snapshot) -> Result<Snapshot> {
     Ok(snapshot)
 }
 
+/// Verify a cold refresh and a repeat against the same selection policy.
+async fn check_twice(config: &Config) -> Result<()> {
+    validate_config(config)?;
+
+    let first = check(config, &Snapshot::default()).await?;
+
+    check(config, &first).await?;
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut config = load_config(concat!(
@@ -130,25 +144,28 @@ async fn main() -> Result<()> {
         })
         .collect();
 
-    let pypi = PYPI
-        .into_iter()
-        .map(|(name, pin)| DistributionMember {
-            name: name.into(),
-            selectors: vec!["latest".into(), pin.into()],
-            ..Default::default()
-        })
-        .collect();
+    let pypi = |target: Option<&str>| {
+        PYPI.into_iter()
+            .map(|(name, pin)| DistributionMember {
+                name: name.into(),
+                selectors: vec!["latest".into(), pin.into()],
+                target: target.map(str::to_owned),
+                ..Default::default()
+            })
+            .collect()
+    };
 
     config.distributions = vec![
         distribution(Provider::Npm, npm),
-        distribution(Provider::PyPi, pypi),
+        distribution(Provider::PyPi, pypi(None)),
     ];
 
-    validate_config(&config)?;
+    check_twice(&config).await?;
 
-    let first = check(&config, &Snapshot::default()).await?;
+    // A target activates Requires-Python and wheel filtering. Start fresh so
+    // untargeted observations cannot conceal a failure in this second pass.
+    config.distributions = vec![distribution(Provider::PyPi, pypi(Some("3.12")))];
 
-    check(&config, &first).await?;
-
-    Ok(())
+    println!("Python target 3.12");
+    check_twice(&config).await
 }

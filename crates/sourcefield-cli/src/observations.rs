@@ -57,7 +57,17 @@ where
         ExecutionMode::OfflinePreview => {
             let mut captured = captured.clone();
             captured.mode = SnapshotMode::Preview;
-            captured.fetched_at.clear();
+
+            // A cached row needs the original capture time to verify its age during
+            // preview and replay. Preview mode still prevents reuse as live evidence.
+            if !captured
+                .observations
+                .iter()
+                .any(|row| row.status == "fallback")
+            {
+                captured.fetched_at.clear();
+            }
+
             for source in &mut captured.sources {
                 source.status = DataStatus::Preview;
             }

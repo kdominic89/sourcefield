@@ -1206,44 +1206,245 @@ async fn go_unterminated_retraction_string_invalidates_the_authority() {
     assert_eq!(release.unwrap_err(), Failure::Invalid);
 }
 
+const PIN: &str = "v0.0.0-20240101010203-0123456789ab";
+const PIN_INFO: &str = r#"{"Version":"v0.0.0-20240101010203-0123456789ab"}"#;
+const HEAD_INFO: &str = r#"{"Version":"v0.0.0-20250101010203-123456789abc"}"#;
+
 /// An empty successful index is distinct from the 404 used by the shared fixture.
-fn untagged_module(pin: &str, module: String) -> Transport {
-    Transport::fixture(
-        GoModules,
-        vec![
-            (200, Default::default(), Vec::new()),
-            (200, Default::default(), module.into_bytes()),
-            (
-                200,
-                Default::default(),
-                json!({"Version":pin}).to_string().into_bytes(),
-            ),
-        ],
-    )
+fn untagged_module(responses: &[(u16, &str)]) -> Transport {
+    let list = (200, Default::default(), Vec::new());
+    let replies = responses
+        .iter()
+        .map(|&(status, body)| (status, Default::default(), body.as_bytes().to_vec()));
+
+    Transport::fixture(GoModules, std::iter::once(list).chain(replies).collect())
+}
+
+#[tokio::test]
+async fn go_untagged_authority_checks_the_pin_without_upgrading_it() {
+    let ctx = untagged_module(&[
+        (200, HEAD_INFO),
+        (200, MODULAR),
+        (200, MODULAR),
+        (200, PIN_INFO),
+    ]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new())
+        .await
+        .unwrap();
+
+    let urls = ctx.requests();
+    assert_eq!(release.version, PIN);
+    assert!(!crate::go_retractions_unchecked(&release.facts));
+    assert_eq!(urls.len(), 5);
+    assert_eq!(urls[1], "https://proxy.golang.org/example.com/kit/@latest");
+    assert!(urls[2].ends_with("/@v/v0.0.0-20250101010203-123456789abc.mod"));
+    assert!(urls[3].ends_with(&format!("/@v/{PIN}.mod")));
+    assert!(urls[4].ends_with(&format!("/@v/{PIN}.info")));
+}
+
+#[tokio::test]
+async fn go_untagged_authority_can_retract_an_older_pin_across_a_rename() {
+    let body = format!("module example.org/renamed\nretract {PIN}\n");
+    let ctx = untagged_module(&[(200, HEAD_INFO), (200, &body)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(ctx.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn go_untagged_matching_head_reuses_the_module_and_checks_exact_info() {
+    let ctx = untagged_module(&[(200, PIN_INFO), (200, MODULAR), (200, PIN_INFO)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new())
+        .await
+        .unwrap();
+
+    assert_eq!(release.version, PIN);
+    assert!(!crate::go_retractions_unchecked(&release.facts));
+    assert_eq!(ctx.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn go_untagged_matching_head_cannot_retract_itself_silently() {
+    let body = format!("{MODULAR}retract {PIN}\n");
+    let ctx = untagged_module(&[(200, PIN_INFO), (200, &body)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(ctx.requests().len(), 3);
 }
 
 #[tokio::test]
 async fn go_untagged_pseudo_pin_cannot_overrule_its_own_withdrawal() {
-    let pin = "v0.0.0-20240101010203-0123456789ab";
-    let ctx = untagged_module(pin, format!("{MODULAR}retract {pin}\n"));
+    let body = format!("{MODULAR}retract {PIN}\n");
+    let ctx = untagged_module(&[(404, ""), (200, &body)]);
 
-    let release = super::go::fetch(&ctx, BASE, pin, &mut Vec::new()).await;
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
 
     assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(ctx.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn go_untagged_missing_latest_marks_an_otherwise_valid_pin_unchecked() {
+    let ctx = untagged_module(&[(404, ""), (200, MODULAR), (200, PIN_INFO)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new())
+        .await
+        .unwrap();
+
+    assert_eq!(release.version, PIN);
+    assert_eq!(release.facts.evidence, [crate::GO_RETRACTIONS_UNCHECKED]);
+}
+
+#[tokio::test]
+async fn go_untagged_missing_auxiliary_module_marks_the_pin_unchecked() {
+    let ctx = untagged_module(&[(200, HEAD_INFO), (404, ""), (200, MODULAR), (200, PIN_INFO)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new())
+        .await
+        .unwrap();
+
+    assert_eq!(release.facts.evidence, [crate::GO_RETRACTIONS_UNCHECKED]);
+}
+
+#[tokio::test]
+async fn go_untagged_matching_head_requires_the_selected_module() {
+    let ctx = untagged_module(&[(200, PIN_INFO), (404, "")]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(ctx.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn go_untagged_invalid_tip_cannot_supply_a_module_url() {
+    let versions = [
+        "latest",
+        "prerelease",
+        "",
+        "../mod",
+        "v2.0.1",
+        "v1.0.0+build",
+        "v1",
+    ];
+
+    for version in versions {
+        let body = json!({"Version":version}).to_string();
+        let ctx = untagged_module(&[(200, &body)]);
+
+        let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+        assert_eq!(release.unwrap_err(), Failure::Invalid);
+        assert!(ctx.requests()[1].ends_with("/@latest"));
+        assert_eq!(ctx.requests().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn go_untagged_selected_module_cannot_borrow_the_authority_identity() {
+    let ctx = untagged_module(&[
+        (200, HEAD_INFO),
+        (200, MODULAR),
+        (200, "module example.com/other"),
+    ]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn go_untagged_same_head_cannot_replace_the_pins_version_info() {
+    let ctx = untagged_module(&[(200, PIN_INFO), (200, MODULAR), (200, HEAD_INFO)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn go_untagged_automatic_and_absent_tag_selectors_do_not_query_latest() {
+    for selector in ["latest", "prerelease", "v1.0.0"] {
+        let ctx = untagged_module(&[]);
+
+        let release = super::go::fetch(&ctx, BASE, selector, &mut Vec::new()).await;
+
+        assert_eq!(release.unwrap_err(), Failure::Missing);
+        assert_eq!(ctx.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn go_untagged_auxiliary_gone_is_not_a_pin_withdrawal() {
+    let ctx = untagged_module(&[(200, HEAD_INFO), (410, "")]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert_eq!(ctx.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn go_untagged_malformed_latest_cannot_authorize_a_pin() {
+    let ctx = untagged_module(&[(200, r#"{"Version":"v1.0.0","Version":"v1.1.0"}"#)]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
     assert_eq!(ctx.requests().len(), 2);
 }
 
 #[tokio::test]
-async fn go_untagged_pseudo_pin_does_not_claim_a_checked_authority() {
-    let pin = "v0.0.0-20240101010203-0123456789ab";
-    let ctx = untagged_module(pin, MODULAR.into());
+async fn go_untagged_authority_can_be_a_tag_published_after_the_listing() {
+    let ctx = untagged_module(&[
+        (200, r#"{"Version":"v1.0.0"}"#),
+        (200, MODULAR),
+        (200, MODULAR),
+        (200, PIN_INFO),
+    ]);
 
-    let release = super::go::fetch(&ctx, BASE, pin, &mut Vec::new()).await;
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new())
+        .await
+        .unwrap();
 
-    assert_eq!(
-        release.unwrap().facts.evidence,
-        [crate::GO_RETRACTIONS_UNCHECKED]
-    );
+    assert_eq!(release.version, PIN);
+    assert!(ctx.requests()[2].ends_with("/@v/v1.0.0.mod"));
+}
+
+#[tokio::test]
+async fn go_untagged_authority_can_lift_a_historical_self_retraction() {
+    let body = format!("{MODULAR}retract {PIN}\n");
+    let ctx = untagged_module(&[
+        (200, HEAD_INFO),
+        (200, MODULAR),
+        (200, &body),
+        (200, PIN_INFO),
+    ]);
+
+    let release = super::go::fetch(&ctx, BASE, PIN, &mut Vec::new())
+        .await
+        .unwrap();
+
+    assert_eq!(release.version, PIN);
+    assert!(!crate::go_retractions_unchecked(&release.facts));
+}
+
+#[tokio::test]
+async fn go_listed_revisions_do_not_turn_into_tags() {
+    let docs = vec![format!("{PIN} 2024-01-01T01:02:03Z\n")];
+
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+    assert_eq!(urls.len(), 1);
 }
 
 #[tokio::test]

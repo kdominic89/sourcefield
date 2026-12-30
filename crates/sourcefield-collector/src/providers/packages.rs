@@ -18,6 +18,16 @@ use sourcefield_core::{DistributionMember, Provider};
 /// Keep them replayable but require a new observation before allowing fallback.
 pub(super) const GO_POLICY: &str = "go:module-aware-retractions:v1";
 
+/// Earlier pseudo-pin captures could claim a complete check without
+/// reading @latest. Keep the existing fallback policy for ordinary tags.
+pub(super) fn go_policy(selector: &str) -> &'static str {
+    if package_policies::go_pseudo_version(selector) {
+        return "go:pseudo-retractions:v1";
+    }
+
+    GO_POLICY
+}
+
 impl From<PackageError> for Failure {
     fn from(error: PackageError) -> Self {
         match error {

@@ -567,7 +567,7 @@ impl Job {
                         .facts
                         .evidence
                         .iter()
-                        .any(|fact| fact == packages::GO_POLICY))
+                        .any(|fact| fact == packages::go_policy(selector)))
             || self.provider == Provider::NuGet
                 && !item
                     .facts

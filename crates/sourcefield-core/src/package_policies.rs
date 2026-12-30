@@ -137,7 +137,12 @@ pub fn select<'a>(
                 (key.1 < 4, Rank::Composer(key))
             }
             Provider::LuaRocks => {
-                let (parts, revision, dev) = rock(version).ok_or(Invalid)?;
+                // Old manifests include unrevisioned keys such as "git" and "3.1.1".
+                // A public rock needs its own revision. Never infer one from a sibling.
+                let Some((parts, revision, dev)) = rock(version) else {
+                    continue;
+                };
+
                 if dev {
                     continue;
                 }

@@ -1,7 +1,7 @@
 ---
 id: D-007
 status: accepted
-date: 2026-12-29
+date: 2026-12-30
 decision-makers: ["Dominic Kalkbrenner"]
 consulted: []
 informed: []
@@ -79,6 +79,8 @@ or preview measurements show inaccessible content.
 
 - 2026-12-29: Decision recorded with status accepted.
 - 2026-12-29: Linked the section layout, rendering and browser checks.
+- 2026-12-30: Extended the unreleased section with its project, member summaries and provider
+  counters. Unused fields are omitted, and counters keep their own period.
 
 ### Implementation References
 

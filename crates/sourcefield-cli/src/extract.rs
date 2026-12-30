@@ -362,6 +362,12 @@ fn split_with_lookup(
             consumer.presentation.curves.insert(key.clone(), handles);
         }
 
+        for id in &mut consumer.presentation.featured {
+            if *id == original {
+                id.clone_from(&key);
+            }
+        }
+
         let anchor = consumer
             .layout
             .overrides
@@ -397,6 +403,10 @@ fn split_with_lookup(
         local_references(scope, &mut project.implemented_with);
         local_references(scope, &mut project.integrates);
         local_references(scope, &mut project.targets);
+
+        for item in &mut project.connections {
+            local_references(scope, std::slice::from_mut(&mut item.technology));
+        }
 
         for component in &mut project.components {
             local_references(scope, &mut component.integrates);
@@ -763,6 +773,7 @@ fn project_references(project: &sourcefield_core::ProjectConfig) -> impl Iterato
         .iter()
         .chain(&project.integrates)
         .chain(&project.targets)
+        .chain(project.connections.iter().map(|item| &item.technology))
         .chain(
             project
                 .components
@@ -1115,6 +1126,49 @@ mod tests {
                     .iter()
                     .any(|target| target == "sample-labs/component-only"))
         );
+    }
+
+    #[test]
+    fn extraction_keeps_connections_and_featured_projects() {
+        // Arrange
+        let mut config = config();
+        let mut extra = config.technologies[0].clone();
+        extra.id = "connection-only".into();
+        extra.affinities.clear();
+        config.technologies.push(extra);
+        let project = config
+            .projects
+            .iter_mut()
+            .find(|project| project.domain == "sample-labs")
+            .unwrap();
+        project.connections = vec![sourcefield_core::ConnectionConfig {
+            technology: "connection-only".into(),
+            role: sourcefield_core::ConnectionRole::Targets,
+            purpose: "Supported server".into(),
+            package: None,
+        }];
+        let id = project.id.clone();
+        config.presentation.featured = vec![format!("project:{id}")];
+        let (manifest, consumer) = split(&config, "sample-labs").unwrap();
+
+        // Act
+        let (resolved, _) =
+            compose_organizations(&consumer, &[manifest], &Default::default()).unwrap();
+
+        // Assert
+        let id = format!("sample-labs/{}", local_id("sample-labs", &id));
+        let project = resolved
+            .projects
+            .iter()
+            .find(|project| project.id == id)
+            .unwrap();
+
+        assert_eq!(
+            project.connections[0].technology,
+            "sample-labs/connection-only"
+        );
+        assert_eq!(resolved.presentation.featured, [format!("project:{id}")]);
+        assert!(sourcefield_core::validate_config(&resolved).is_ok());
     }
 
     #[test]

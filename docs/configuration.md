@@ -105,8 +105,9 @@ live qualification command.
   PyPI also collapses runs of `.`, `-` and `_` to a single dash. Use the native spelling
   for other providers. For npm, an allowed name or scope cannot overlap a different
   inventory's claim or an explicit member in another section.
-- A member accepts optional `label`, `group`, `selectors`, `target`, `planned` and
-  `report`. The label is display text. A group controls presentation. A single target
+- A member accepts optional `label`, `summary`, `group`, `selectors`, `target`, `planned` and
+  `report`. The label is display text. The summary is one line that explains the package in
+  its details, at most 214 bytes long. A group controls presentation. A single target
   constrains the member's lookups. Provider-specific syntax and identity rules apply.
   Configure an explicit tag or digest for each image, including a literal `latest` tag.
 - Every section needs members or an authorized npm `manifest`. Marketplace and
@@ -129,10 +130,62 @@ Provider grammars can be narrower. Unknown fields and duplicate identities are e
 
 The [offline walkthrough](../README.md) shows how to generate and validate a disposable
 preview. For real data, run an authorized live refresh and inspect each source status.
+Each row carries the counters its provider reports, such as npm downloads in the last week or
+NuGet downloads in total. A counter always keeps its period. Values with different periods or
+from different providers are never added.
 Keep the matched generator, configuration, captured inputs and output together. A capture
 with observations needs snapshot schema 2. A state with distribution sections needs
 state schema 4. Older readers cannot be assumed to accept these fields. Restore a complete
 compatible generation for rollback.
+
+## Technology roles and purposes
+
+A project lists technologies in `implemented_with`, `integrates` and `targets`. Add a connection
+to explain what a technology does there, to give it a second role or to limit it to one package.
+
+```toml
+[[projects.connections]]
+technology = "rust"
+role = "implemented-with"
+purpose = "Query engine"
+
+[[projects.connections]]
+technology = "postgresql"
+role = "targets"
+purpose = "Supported server"
+package = "Example.Database.PostgreSQL"
+```
+
+Place these tables below their `[[projects]]` entry. An organization manifest uses the same form
+with its local technology IDs. Every technology must be declared.
+
+| Role | Meaning | Shown as |
+| --- | --- | --- |
+| `implemented-with` | Used to write or build the project | Built with |
+| `integrates` | A tool, service or library the project works with | Integrates |
+| `targets` | A platform, database, format or language the project supports | Supports |
+
+- A connection without a package adds its purpose to the plain reference of the same role. If
+  there is none, it adds a relationship that the interactive page can show. The README drawing
+  keeps its existing routes.
+- A `package` must match the NuGet group with the project's own ID, by name or discovery prefix.
+  Its relationship appears once the package is part of the inventory. Snapshots without the
+  package leave it out, so history never claims support early.
+- A purpose is one line of at most 80 bytes. It may be omitted. Each combination of technology,
+  role and package may occur once per project. The details of a project, package or group list
+  every relationship with its role, with or without a purpose.
+
+Name up to four leading projects in display order. The value is a complete graph ID, including the
+organization for an import. The page lists them first. This choice belongs to the profile, so an
+organization manifest cannot make it.
+
+```toml
+[presentation]
+featured = ["project:example-labs/database", "project:editor-theme"]
+```
+
+Profiles that omit these fields keep their output and history identity. Generators before 0.3.0
+reject them. Upgrade every importer before adding a connection to a shared manifest.
 
 ## Input consistency
 

@@ -16,6 +16,10 @@ records actual publication and its date. Unassigned future changes belong under 
   attestations. Support signed listing reports for VS Code Marketplace and WinGet.
 - Share compact, grouped and detailed selections across SVG, README and browser navigation.
   Preserve existing NuGet release lines and read mixed history without rewriting archives.
+- Explain why a project uses a technology with roles and purposes, optionally for a single
+  NuGet package. Name leading projects for the interactive page.
+- Carry the project, a short package summary and provider counters with their periods in
+  distribution sections.
 
 ### Changed
 

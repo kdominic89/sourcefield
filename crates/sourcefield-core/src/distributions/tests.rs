@@ -635,3 +635,67 @@ fn homebrew_pin_keeps_the_original_limit_for_other_providers() {
     // Assert
     assert_eq!(destination, None);
 }
+
+#[test]
+fn summary_project_and_counters_reach_the_section() {
+    // Arrange
+    let (mut config, mut snapshot) = fixture();
+    let project = config
+        .projects
+        .iter()
+        .find(|item| item.visibility == crate::Visibility::Public)
+        .unwrap()
+        .clone();
+    let metric = PublicationMetric {
+        kind: "downloads".into(),
+        period: "last-week".into(),
+        value: 12,
+    };
+    config.distributions[0].domain = project.domain;
+    config.distributions[0].project = Some(project.id.clone());
+    config.distributions[0].members[0].summary = "Accessible button".into();
+
+    for item in &mut snapshot.observations {
+        item.authority = distribution_authority(&config.distributions[0]);
+    }
+    snapshot.observations[0].facts.metrics = vec![metric.clone()];
+
+    // Act
+    let mut state = build_state(&config, &snapshot, DATE).unwrap();
+
+    // Assert
+    assert_eq!(
+        state.sections[0].project.as_deref(),
+        Some(project.id.as_str())
+    );
+    assert!(
+        state.sections[0]
+            .rows
+            .iter()
+            .all(|row| row.summary == "Accessible button")
+    );
+    assert_eq!(state.sections[0].rows[0].metrics, [metric]);
+    assert!(state.sections[0].rows[1].metrics.is_empty());
+    assert!(validate_state(&state).is_ok());
+
+    state.sections[0].rows[1].summary = "Other".into();
+    assert!(validate_state(&state).is_err());
+
+    state.sections[0].rows[1].summary = "Accessible button".into();
+    state.sections[0].project = Some("absent".into());
+    assert!(validate_state(&state).is_err());
+}
+
+#[test]
+fn unused_section_fields_are_absent_from_the_state() {
+    // Arrange
+    let (config, snapshot) = fixture();
+
+    // Act
+    let state = build_state(&config, &snapshot, DATE).unwrap();
+    let section = serde_json::to_value(&state.sections[0]).unwrap();
+
+    // Assert
+    assert!(section.get("project").is_none());
+    assert_eq!(section["rows"][0].as_object().unwrap().len(), 9);
+}

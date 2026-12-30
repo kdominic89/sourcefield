@@ -100,6 +100,9 @@ pub struct OrganizationProject {
     /// Organization-local target technology identifiers.
     #[serde(default)]
     pub targets: Vec<String>,
+    /// Technology roles with a purpose or package scope, in addition to the plain references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<crate::ConnectionConfig>,
     /// Approved categorization labels.
     #[serde(default)]
     pub tags: Vec<String>,
@@ -466,6 +469,12 @@ pub fn compose_organizations(
                     .collect()
             };
 
+            let mut connections = project.connections.clone();
+
+            for item in &mut connections {
+                item.technology = technology_reference(base, &organization.id, &item.technology);
+            }
+
             let mut components = project.components.clone();
 
             for component in &mut components {
@@ -496,6 +505,7 @@ pub fn compose_organizations(
                 implemented_with: map_ids(&project.implemented_with),
                 integrates: map_ids(&project.integrates),
                 targets: map_ids(&project.targets),
+                connections,
                 tags: project.tags.clone(),
                 show_in_readme: project.show_in_readme,
                 components,

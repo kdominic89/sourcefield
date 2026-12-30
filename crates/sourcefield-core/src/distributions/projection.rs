@@ -70,17 +70,29 @@ fn field<'a>(item: &'a Observation, prefix: &str) -> Option<&'a str> {
         .find_map(|s| s.strip_prefix(prefix))
 }
 
+/// Counters come from public sources, but their unit and period become visible text.
+pub(super) fn metrics_ok(metrics: &[super::PublicationMetric]) -> bool {
+    metrics.len() <= 32
+        && metrics.iter().all(|m| {
+            [&m.kind, &m.period]
+                .into_iter()
+                .all(|s| !s.is_empty() && bounded(s))
+        })
+}
+
+fn bounded(text: &str) -> bool {
+    text.len() <= 512 && text.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+}
+
 fn admitted(item: &Observation, d: &Distribution, fetched_at: &str) -> bool {
     let facts = &item.facts;
-    let bounded =
-        |text: &str| text.len() <= 512 && text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
     let public = matches!(item.status.as_str(), "live" | "fallback");
     if !super::evidence::chronology(item, fetched_at)
         || !d.provider.release_token(&item.selector)
         || d.provider.canonical(&item.name).is_none()
         || facts.evidence.len() > 256
         || facts.artifacts.len() > 256
-        || facts.metrics.len() > 32
+        || !metrics_ok(&facts.metrics)
         || !facts
             .evidence
             .iter()
@@ -88,9 +100,6 @@ fn admitted(item: &Observation, d: &Distribution, fetched_at: &str) -> bool {
             .chain(&facts.digest)
             .chain(&facts.revision)
             .all(|s| bounded(s))
-        || facts.metrics.iter().any(|m| {
-            !bounded(&m.kind) || !bounded(&m.period) || m.kind.is_empty() || m.period.is_empty()
-        })
     {
         return false;
     }
@@ -161,6 +170,8 @@ fn row(
         status: status.into(),
         deprecated: release.is_some_and(|i| i.facts.deprecated),
         verified: release.is_some_and(|i| i.verified),
+        summary: member.map(|m| m.summary.clone()).unwrap_or_default(),
+        metrics: release.map(|i| i.facts.metrics.clone()).unwrap_or_default(),
     })
 }
 
@@ -258,6 +269,7 @@ pub(crate) fn project_sections(
             layout,
             rows,
             count,
+            project: d.project.clone(),
         });
     }
 

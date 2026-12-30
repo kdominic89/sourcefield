@@ -119,6 +119,7 @@ layout = "{layout}"
         text += f"""
 [[distributions.members]]
 name = "{member['name']}"
+summary = "Synthetic {provider} member"
 selectors = ["{selector}"]
 group = "{group}"
 """
@@ -148,6 +149,7 @@ def evidence(provider: str) -> dict:
 
     return {
         "nuget": {"metrics": [{"kind": "downloads", "period": "lifetime", "value": 0}]},
+        "npm": {"metrics": [{"kind": "downloads", "period": "last-week", "value": 7}]},
         "crates-io": {"digest": digest},
         "pypi": {"artifacts": ["Example_Lib.Tools-2.0.0.tar.gz"]},
         "hex": {"digest": digest},
@@ -284,6 +286,13 @@ def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, import
     expected = [member["url"] for members in cases.values() for member in members]
     if [row["url"] for section in state["sections"] for row in section["rows"]] != expected:
         raise AssertionError("provider response order or release target changed")
+
+    for section in state["sections"]:
+        counters = evidence(section["provider"]).get("metrics", [])
+        if section["project"] != prefix + "demo" or any(
+                row["summary"] != f'Synthetic {section["provider"]} member' or row.get("metrics", []) != counters
+                for row in section["rows"]):
+            raise AssertionError("section lost its project, summary or counters")
 
     if sum(node["kind"] == "project" for node in state["nodes"]) != 1:
         raise AssertionError("distribution created another project")

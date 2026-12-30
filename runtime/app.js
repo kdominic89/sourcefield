@@ -714,6 +714,20 @@ function detailItem(node, value) {
     return item;
 }
 
+/** Name each technology with its role, followed by the purpose if one was authored. */
+function connectionItems(node) {
+    const roles = { 'implemented-with': 'Built with', integrates: 'Integrates', targets: 'Supports' };
+
+    return (app.state?.edges ?? []).filter(edge => edge.to === node.id && roles[edge.kind]).map(edge => {
+        const item = document.createElement('li');
+        const technology = app.nodeById.get(edge.from)?.node.label ?? edge.from;
+        const purpose = edge.purpose ? `: ${edge.purpose}` : '';
+        item.textContent = `${roles[edge.kind]} ${technology}${purpose}`;
+
+        return item;
+    });
+}
+
 /** Present approved node content using text nodes and safe public links. */
 function openDetails(node) {
     app.dirty = true;
@@ -727,7 +741,10 @@ function openDetails(node) {
 
         return element;
     }));
-    detailList.replaceChildren(...(node.details ?? []).map(value => detailItem(node, value)));
+    detailList.replaceChildren(
+        ...(node.details ?? []).map(value => detailItem(node, value)),
+        ...connectionItems(node),
+    );
 
     const maintainer = app.state?.organizations?.find(organization => organization.id === node.domain)?.maintainer;
 
@@ -1209,8 +1226,10 @@ function inspectPublication(section, row) {
     openDetails({
         kind: section.provider,
         label: row.label || row.name,
-        summary: publicationName(section, row),
-        tags: [section.label, row.group].filter(Boolean),
+        summary: [row.summary, publicationName(section, row)].filter(Boolean).join('\n'),
+        details: (row.metrics ?? []).map(metric =>
+            `${metric.value.toLocaleString('en-US')} ${metric.kind} (${metric.period})`),
+        tags: [section.label, row.group, app.nodeById.get(`project:${section.project}`)?.node.label].filter(Boolean),
         url: row.url,
     });
 
@@ -1314,6 +1333,9 @@ function renderNavigation() {
     list.replaceChildren();
     const nodes = app.nodes.filter(node => node.kind !== 'domain' &&
         (app.domain === null || node.domain === app.domain || node.domain == null));
+    const featured = app.state.presentation?.featured ?? [];
+    const rank = node => featured.includes(node.id) ? featured.indexOf(node.id) : featured.length;
+    nodes.sort((left, right) => rank(left) - rank(right));
 
     for (const node of nodes) {
         const item = document.createElement('li');
@@ -1825,6 +1847,23 @@ function isText(value) {
     return typeof value === 'string';
 }
 
+/** Leading projects must exist in the same snapshot, so an older one cannot point elsewhere. */
+function validFeatured(state) {
+    const featured = state.presentation?.featured ?? [];
+    const projects = new Set(state.nodes.filter(node => node?.kind === 'project').map(node => node.id));
+
+    return Array.isArray(featured) && featured.length <= 4 && new Set(featured).size === featured.length &&
+        featured.every(id => projects.has(id));
+}
+
+/** Only technology relationships carry a purpose, always as one short line. */
+function validPurpose(edge) {
+    if (edge.purpose === undefined) return true;
+
+    return ['implemented-with', 'integrates', 'targets'].includes(edge.kind) && edge.purpose !== '' &&
+        publicationLabel(edge.purpose) && new TextEncoder().encode(edge.purpose).length <= 80;
+}
+
 /** Reject malformed presentation fields before any visible view or engine is replaced. */
 function validatePresentation(state) {
     const { presentation, profile } = state;
@@ -1839,6 +1878,7 @@ function validatePresentation(state) {
         (handle != null && (!isText(handle) || !handle.isWellFormed())) ||
         (presentation?.publication_layout !== undefined &&
             !['legacy', 'compact', 'detailed'].includes(presentation.publication_layout)) ||
+        !validFeatured(state) ||
         !optionalList(presentation?.main_stack, isText) ||
         !optionalList(presentation?.supporting_stack, isText) ||
         !optionalList(presentation?.platforms, isText) ||
@@ -1956,9 +1996,29 @@ function publicationLabel(value) {
         !/\p{Cc}/u.test(value) && new TextEncoder().encode(value).length <= 214;
 }
 
+/** Admit exactly the known fields. Optional ones are absent instead of empty. */
+function hasFields(value, required, optional) {
+    const keys = Object.keys(value);
+
+    return required.every(key => keys.includes(key)) &&
+        keys.every(key => required.includes(key) || optional.includes(key));
+}
+
+/** Counters keep the source's own unit and period, which are shown as text. */
+function validMetrics(metrics) {
+    const text = value => isText(value) && /^[\x20-\x7e]{1,512}$/.test(value);
+
+    return Array.isArray(metrics) && metrics.length > 0 && metrics.length <= 32 && metrics.every(metric =>
+        metric && hasFields(metric, ['kind', 'period', 'value'], []) && text(metric.kind) && text(metric.period) &&
+        Number.isInteger(metric.value) && metric.value >= 0);
+}
+
 /** A plan or unsuccessful selection must never inherit an older version or destination. */
 function validPublicationRow(provider, row) {
-    if (!row || Object.keys(row).length !== 9 || !publicationLabel(row.label) || !row.label ||
+    const required = ['name', 'label', 'group', 'selector', 'version', 'url', 'status', 'deprecated', 'verified'];
+    if (!row || !hasFields(row, required, ['summary', 'metrics']) ||
+        (row.summary !== undefined && (!row.summary || !publicationLabel(row.summary))) ||
+        (row.metrics !== undefined && !validMetrics(row.metrics)) || !publicationLabel(row.label) || !row.label ||
         !publicationLabel(row.group) || !releaseToken(provider, row.selector) ||
         (row.verified && provider !== 'npm') || typeof row.verified !== 'boolean' || typeof row.deprecated !== 'boolean') return false;
 
@@ -1967,7 +2027,7 @@ function validPublicationRow(provider, row) {
     }
 
     return ['planned', 'missing', 'invalid', 'unavailable', 'withdrawn'].includes(row.status) &&
-        row.version === '' && row.url === null && !row.verified && !row.deprecated;
+        row.version === '' && row.url === null && !row.verified && !row.deprecated && row.metrics === undefined;
 }
 
 /** Only package and module providers contribute to the graph's package inventory. */
@@ -2011,8 +2071,12 @@ function validateSections(state) {
 
     for (const section of sections) {
         if (!isText(section?.id) || section.id.length > 128 || !/^[\w-]+(?:\/[\w-]+)?$/.test(section.id) ||
-            Object.keys(section).length !== 7 || ids.has(section.id) || !publicationLabel(section.label) ||
+            !hasFields(section, ['id', 'domain', 'label', 'provider', 'layout', 'rows', 'count'], ['project']) ||
+            ids.has(section.id) || !publicationLabel(section.label) ||
             !section.label || !isText(section.domain) || !domains.has('domain:' + section.domain) ||
+            (section.project !== undefined && !state.nodes.some(node => node?.kind === 'project' &&
+                node.id === 'project:' + section.project && node.domain === section.domain &&
+                node.visibility === 'public')) ||
             !['grouped', 'compact', 'detailed'].includes(section.layout) ||
             !Array.isArray(section.rows) || !section.rows.length) {
             throw new Error('Invalid publication section');
@@ -2033,7 +2097,8 @@ function validateSections(state) {
             const member = members.get(key) ?? { section, row, selectors: new Set() };
 
             if (member.section !== section || member.row.name !== row.name || member.row.label !== row.label ||
-                member.row.group !== row.group || member.selectors.has(row.selector) ||
+                member.row.group !== row.group || member.row.summary !== row.summary ||
+                member.selectors.has(row.selector) ||
                 (member.row.status === 'planned') !== (row.status === 'planned')) {
                 throw new Error('Ambiguous publication member');
             }
@@ -2117,7 +2182,8 @@ function validateState(state) {
     }
 
     if (!state.nodes.length || state.edges.some(edge => !identifiers.has(edge.from) ||
-        !identifiers.has(edge.to) || !Number.isFinite(edge.weight) || edge.weight < 0 || edge.weight > 1)) {
+        !identifiers.has(edge.to) || !validPurpose(edge) || !Number.isFinite(edge.weight) ||
+        edge.weight < 0 || edge.weight > 1)) {
         throw new Error('Invalid edge');
     }
 

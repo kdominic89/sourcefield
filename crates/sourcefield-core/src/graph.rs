@@ -183,6 +183,7 @@ pub fn build_prepared_state(
             kind: EdgeKind::Contains,
             weight: project.weight,
             show_in_readme: project.show_in_readme,
+            purpose: None,
         });
 
         let count = project.components.len().max(1);
@@ -226,6 +227,7 @@ pub fn build_prepared_state(
                 kind: EdgeKind::Component,
                 weight: 0.55,
                 show_in_readme: project.show_in_readme,
+                purpose: None,
             });
             for (technologies, kind) in [
                 (&component.integrates, EdgeKind::Integrates),
@@ -238,6 +240,7 @@ pub fn build_prepared_state(
                         kind,
                         weight: 0.25,
                         show_in_readme: false,
+                        purpose: None,
                     });
                 }
             }
@@ -250,6 +253,7 @@ pub fn build_prepared_state(
                 kind: EdgeKind::ImplementedWith,
                 weight: 0.75,
                 show_in_readme: project.show_in_readme,
+                purpose: None,
             });
         }
 
@@ -260,6 +264,7 @@ pub fn build_prepared_state(
                 kind: EdgeKind::Integrates,
                 weight: 0.35,
                 show_in_readme: false,
+                purpose: None,
             });
         }
 
@@ -270,6 +275,7 @@ pub fn build_prepared_state(
                 kind: EdgeKind::Targets,
                 weight: 0.35,
                 show_in_readme: false,
+                purpose: None,
             });
         }
     }
@@ -327,6 +333,7 @@ pub fn build_prepared_state(
             kind: EdgeKind::Contains,
             weight: 1.0,
             show_in_readme: publication.show_in_readme,
+            purpose: None,
         });
 
         let lines = crate::release_repository(config, publication)
@@ -390,6 +397,7 @@ pub fn build_prepared_state(
                 kind: EdgeKind::Publishes,
                 weight: 0.5,
                 show_in_readme: publication.show_in_readme,
+                purpose: None,
             });
         }
 
@@ -400,8 +408,14 @@ pub fn build_prepared_state(
                 kind: EdgeKind::ImplementedWith,
                 weight: 0.7,
                 show_in_readme: publication.show_in_readme,
+                purpose: None,
             });
         }
+    }
+
+    // Package scopes resolve only after discovery has added every package node.
+    for project in &config.projects {
+        crate::connections::connect(project, &nodes, &mut edges);
     }
 
     for technology in &config.technologies {
@@ -460,6 +474,7 @@ pub fn build_prepared_state(
                     0.12
                 },
                 show_in_readme: technology.show_in_readme,
+                purpose: None,
             });
         }
     }
@@ -702,6 +717,7 @@ fn add_discovered_repositories(
             kind: EdgeKind::Contains,
             weight: 0.12,
             show_in_readme: false,
+            purpose: None,
         });
     }
 }
@@ -901,6 +917,9 @@ fn normalized_config(mut value: Config) -> Config {
         project.integrates.sort();
         project.targets.sort();
         project.tags.sort();
+        project.connections.sort_by(|a, b| {
+            (a.role, &a.technology, &a.package).cmp(&(b.role, &b.technology, &b.package))
+        });
         for component in &mut project.components {
             component.integrates.sort();
             component.targets.sort();

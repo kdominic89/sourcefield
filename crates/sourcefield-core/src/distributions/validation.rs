@@ -236,6 +236,7 @@ pub(crate) fn validate_distributions(config: &Config) -> Result<()> {
                 || !owners.insert((d.provider, key))
                 || !label(&m.label)
                 || !label(&m.group)
+                || !label(&m.summary)
                 || m.selectors.len() > 32
                 || !m.planned && report != m.report.is_some()
                 || m.report.as_ref().is_some_and(|r| !source_ok(r))
@@ -340,6 +341,14 @@ pub(crate) fn validate_sections(state: &ProfileState) -> Result<()> {
                 .nodes
                 .iter()
                 .any(|node| node.id == format!("domain:{}", section.domain))
+            || section.project.as_ref().is_some_and(|project| {
+                !state.nodes.iter().any(|node| {
+                    node.kind == crate::NodeKind::Project
+                        && node.id.strip_prefix("project:") == Some(project)
+                        && node.domain.as_ref() == Some(&section.domain)
+                        && node.visibility == Some(Visibility::Public)
+                })
+            })
         {
             return Err(invalid("state section"));
         }
@@ -362,12 +371,12 @@ pub(crate) fn validate_sections(state: &ProfileState) -> Result<()> {
                 return Err(invalid("cross-section duplicate"));
             }
 
-            let binding = (&row.name, &row.group);
+            let binding = (&row.name, &row.group, &row.summary);
             if grouping
                 .insert(name.clone(), binding)
                 .is_some_and(|prior| prior != binding)
             {
-                return Err(invalid("conflicting member spelling or group"));
+                return Err(invalid("conflicting member spelling, group or summary"));
             }
 
             let linked = matches!(row.status.as_str(), "live" | "fallback");
@@ -376,6 +385,8 @@ pub(crate) fn validate_sections(state: &ProfileState) -> Result<()> {
                 || !label(&row.label)
                 || row.label.is_empty()
                 || !label(&row.group)
+                || !label(&row.summary)
+                || !super::projection::metrics_ok(&row.metrics)
                 || linked != row.url.is_some()
                 || row.verified && section.provider != Provider::Npm
                 || row.url.as_ref().is_some_and(|url| {
@@ -387,7 +398,8 @@ pub(crate) fn validate_sections(state: &ProfileState) -> Result<()> {
                         "missing" | "planned" | "invalid" | "withdrawn" | "unavailable"
                     ) || !row.version.is_empty()
                         || row.verified
-                        || row.deprecated)
+                        || row.deprecated
+                        || !row.metrics.is_empty())
             {
                 return Err(invalid("state selection or link"));
             }

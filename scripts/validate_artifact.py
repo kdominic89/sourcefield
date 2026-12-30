@@ -271,6 +271,32 @@ def validate_package_inventory(config: dict[str, Any], state: dict[str, Any]) ->
     validate_release_owners(config, state)
 
 
+def validate_connections(config: dict[str, Any], edges: list[dict[str, Any]], nodes: set[str]) -> None:
+    """Require every authored role and purpose, and no purpose without an author."""
+    names = {node.lower(): node for node in nodes if node.startswith("package:")}
+    expected = {}
+    for project in config.get("projects", []):
+        for item in project.get("connections", []):
+            package = item.get("package")
+            target = names.get(f"package:{package}".lower()) if package else f"project:{project['id']}"
+            # A scoped package can be planned. Its relationship appears together with the package.
+            if target is not None:
+                key = f"technology:{item['technology']}", target, item["role"]
+                expected[key] = item.get("purpose") or None
+
+    actual = {}
+    for edge in edges:
+        key = edge["from"], edge["to"], edge.get("kind")
+        if key in expected or "purpose" in edge:
+            if key in actual:
+                fail(f"duplicate technology relationship: {key}")
+
+            actual[key] = edge.get("purpose")
+
+    if actual != expected:
+        fail("state technology relationships differ from configuration")
+
+
 def validate_state(root: Path, config: dict[str, Any], assets: Path | None = None,
                    docs: Path | None = None) -> dict[str, Any]:
     """Check configured identities, geometry and graph references in both public copies."""
@@ -338,6 +364,11 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
     presentation = state.get("presentation", {})
     if presentation.get("publication_layout", "legacy") != layout:
         fail("state publication layout differs from configuration")
+
+    if presentation.get("featured", []) != authored.get("featured", []):
+        fail("state featured projects differ from configuration")
+
+    validate_connections(config, edges, id_set)
 
     if presentation.get("curves", {}) != authored.get("curves", {}):
         fail("state curve controls differ from configuration")

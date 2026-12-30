@@ -382,50 +382,54 @@ fn go_version(name: &str, version: &str) -> Result<Semantic, PackageError> {
 
 /// Go compares retract bounds by SemVer precedence alone. They can span
 /// multiple path majors or include build metadata that a pin cannot use.
-fn retraction_bound(value: &str) -> Result<Semantic, PackageError> {
-    let raw = value.strip_prefix('v').ok_or(Invalid)?;
+fn retraction_bound(value: &str) -> Option<Semantic> {
+    let raw = value.strip_prefix('v')?;
 
     if let Some(version) = semantic(raw) {
-        return Ok(version);
+        return Some(version);
     }
 
     // Go also permits vN and vN.M, without suffixes, as shorthand.
     let number = |part: &str| {
         if (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(Invalid);
+            return None;
         }
 
-        part.parse::<u64>().map_err(|_| Invalid)
+        part.parse::<u64>().ok()
     };
 
     let (major, minor) = raw.split_once('.').unwrap_or((raw, "0"));
 
-    Ok(Semantic::new(number(major)?, number(minor)?, 0))
+    Some(Semantic::new(number(major)?, number(minor)?, 0))
 }
 
 /// Sorted, disjoint intervals shared by compatibility and version selection.
-struct Retractions(Vec<(Semantic, Semantic)>);
+struct Retractions(Vec<(Option<Semantic>, Semantic)>);
 
 impl Retractions {
-    fn parse(ranges: &[(String, String)]) -> Result<Self, PackageError> {
+    fn parse(ranges: &[(String, String)]) -> Self {
         let mut intervals = Vec::with_capacity(ranges.len());
 
         for (lo, hi) in ranges {
-            let start = retraction_bound(lo)?;
-            let end = retraction_bound(hi)?;
+            // Go orders an invalid version below every valid version. An
+            // invalid upper bound never matches. A bad lower token leaves
+            // the interval open below, including the earliest prerelease.
+            let Some(end) = retraction_bound(hi) else {
+                continue;
+            };
 
-            if end < start {
-                return Err(Invalid);
+            let start = retraction_bound(lo);
+
+            if start.as_ref().is_none_or(|bound| bound <= &end) {
+                intervals.push((start, end));
             }
-
-            intervals.push((start, end));
         }
 
         intervals.sort_unstable();
 
         // Merge in place so overlapping intervals cannot force a scan per tag.
         intervals.dedup_by(|(start, end), (_, previous_end)| {
-            if *start > *previous_end {
+            if start.as_ref().is_some_and(|lower| lower > previous_end) {
                 return false;
             }
 
@@ -436,13 +440,15 @@ impl Retractions {
             true
         });
 
-        Ok(Self(intervals))
+        Self(intervals)
     }
 
     fn contains(&self, key: &Semantic) -> bool {
         let index = self.0.partition_point(|(_, end)| end < key);
 
-        self.0.get(index).is_some_and(|(lo, _)| lo <= key)
+        self.0
+            .get(index)
+            .is_some_and(|(lo, _)| lo.as_ref().is_none_or(|lower| lower <= key))
     }
 }
 
@@ -453,7 +459,7 @@ pub fn go_compatibility_probe<'a>(
     versions: &'a [String],
     ranges: &[(String, String)],
 ) -> Result<Option<&'a str>, PackageError> {
-    let retracted = Retractions::parse(ranges)?;
+    let retracted = Retractions::parse(ranges);
     let mut best = None;
     let mut legacy = BTreeSet::new();
 
@@ -485,7 +491,7 @@ pub fn select_go<'a>(
     versions: &'a [String],
     ranges: &[(String, String)],
 ) -> Result<&'a str, PackageError> {
-    let retracted = Retractions::parse(ranges)?;
+    let retracted = Retractions::parse(ranges);
     let mut candidates = Vec::with_capacity(versions.len());
     let pin = (pseudo(selector) && !versions.iter().any(|v| v == selector)).then_some(selector);
 
@@ -843,7 +849,7 @@ mod tests {
     }
 
     #[test]
-    fn go_retraction_bounds_reject_malformed_versions() {
+    fn go_ignores_single_retractions_with_invalid_versions() {
         let versions = ["v1.0.0".into()];
         let invalid = [
             "1.0.0",
@@ -856,12 +862,31 @@ mod tests {
         ];
 
         let results = invalid.map(|bound| {
-            let ranges = [(bound.to_owned(), "v2.0.0".into())];
+            let ranges = [(bound.to_owned(), bound.to_owned())];
 
             select_go("example.org/demo", "latest", &versions, &ranges)
         });
 
-        assert_eq!(results, [Err(Invalid); 7]);
+        assert_eq!(results, [Ok("v1.0.0"); 7]);
+    }
+
+    #[test]
+    fn go_invalid_lower_bound_precedes_every_valid_version() {
+        let versions = ["v0.0.0-0", "v1.0.0", "v1.1.0"].map(String::from);
+        let ranges = [("unknown".into(), "v1.0.0".into())];
+
+        let results = versions
+            .each_ref()
+            .map(|pin| select_go("example.org/demo", pin, &versions, &ranges));
+
+        assert_eq!(
+            results,
+            [
+                Err(PackageError::Withdrawn),
+                Err(PackageError::Withdrawn),
+                Ok("v1.1.0")
+            ]
+        );
     }
 
     #[test]
@@ -896,13 +921,13 @@ mod tests {
     }
 
     #[test]
-    fn go_rejects_reversed_legacy_retractions() {
+    fn go_ignores_reversed_legacy_retractions() {
         let versions = ["v1.0.0", "v2.0.0+incompatible"].map(String::from);
         let ranges = [("v2.1.0+incompatible".into(), "v2.0.0+incompatible".into())];
 
         let selected = go_compatibility_probe("example.com/kit", &versions, &ranges);
 
-        assert_eq!(selected, Err(Invalid));
+        assert_eq!(selected, Ok(Some("v1.0.0")));
     }
 
     #[test]

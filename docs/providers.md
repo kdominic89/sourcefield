@@ -146,18 +146,27 @@ workflow = ".github/workflows/check-listing.yml"
   pin, but only the selected module must match the requested path and version.
   Compare retraction bounds by version precedence. For example, a retraction
   of `v0.0.7+incompatible` also excludes `v0.0.7`. Exact selectors still
-  have to match the path major. Root modules such as `gotest.tools`, paths
-  such as `git.sr.ht/~sbinet/gg` and historical gopkg.in v1 pseudo-pins
-  are valid. Without tags, specify a pseudo-version explicitly.
+  have to match the path major. Skip unreadable directives individually.
+  Reversed intervals match nothing. As in Go, an invalid version token
+  sorts below every valid version. For example, `[bad, v1.1.0]` still
+  withdraws releases through `v1.1.0`. A malformed module identity or
+  unterminated block still fails the lookup.
+
+  Root modules such as `gotest.tools`, paths such as `git.sr.ht/~sbinet/gg`
+  and historical gopkg.in v1 pseudo-pins are valid. Without tags, specify
+  a pseudo-version explicitly. Its own module file can retract it, but
+  there is no tagged authority to confirm the full retraction list.
 
   An auxiliary go.mod can return 404 even when the pinned release exists.
   For an exact pin only, check its own go.mod, module identity and .info
-  version. The pin can be live even in strict mode. The CLI warns and the
-  observation records `go:retractions-unchecked:v1` in `facts.evidence`.
+  version. In both cases the pin can be live even in strict mode.
+  The CLI warns and the observation records `go:retractions-unchecked:v1` in `facts.evidence`.
   The release may have been withdrawn without the proxy reporting it.
   Such a result cannot seed fallback or override a known withdrawal.
-  A missing selected file still means missing. Access errors, invalid
-  metadata and temporary outages never enable this exception.
+  A known withdrawal stays in effect through outages, missing files
+  and failed checks until a complete check clears the same exact pin.
+  Otherwise a missing selected file means missing. Access errors,
+  invalid metadata and temporary outages never enable this exception.
   Earlier captures remain replayable. Go fallback requires a successful poll
   under this selection policy and cannot override a newly observed retraction.
 - LuaRocks ignores historical keys without a usable revision. A selected

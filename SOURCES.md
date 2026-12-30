@@ -443,6 +443,12 @@ the authorized repository, workflow and build commit.
   [retraction lookup](https://go.dev/src/cmd/go/internal/modload/modfile.go#L210)
   and [path major check](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/module.go#L597)
   distinguish legacy tags, renamed modules and historical gopkg.in pseudo-versions.
+- Go's [dependency parser](https://go.dev/src/cmd/vendor/golang.org/x/mod/modfile/rule.go#L502)
+  reads each retraction independently. Its
+  [tokenizer](https://go.dev/src/cmd/vendor/golang.org/x/mod/modfile/read.go#L512),
+  [interval grammar](https://go.dev/src/cmd/vendor/golang.org/x/mod/modfile/rule.go#L813)
+  and [comparison rules](https://go.dev/src/cmd/vendor/golang.org/x/mod/semver/semver.go#L117)
+  distinguish malformed syntax from invalid version tokens.
 - Go's [version precedence](https://go.dev/src/cmd/vendor/golang.org/x/mod/semver/semver.go)
   and [module path rules](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/module.go#L252)
   govern retraction bounds and path components. The diagnostic for an

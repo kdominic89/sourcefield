@@ -1091,6 +1091,162 @@ async fn go_retraction_metadata_cannot_hide_a_withdrawn_pin() {
 }
 
 #[tokio::test]
+async fn go_ignores_unreadable_directives_when_selecting_latest() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0\nv1.2.0".into(),
+        format!("{MODULAR}retract [v1.1.0, v1.0.0]\nretract [v1.2.0]\nretract nonsense\nretract\n"),
+        json!({"Version":"v1.2.0"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v1.2.0");
+}
+
+#[tokio::test]
+async fn go_bad_block_entries_do_not_cancel_valid_retractions() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0\nv1.2.0".into(),
+        format!("{MODULAR}retract (\n [broken]\n v1.2.0\n [v1.1.0,]\n)\n"),
+        MODULAR.into(),
+        json!({"Version":"v1.1.0"}).to_string(),
+    ];
+
+    let (release, urls) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v1.1.0");
+    assert!(urls[2].ends_with("/v1.1.0.mod"));
+}
+
+#[tokio::test]
+async fn go_quoted_intervals_keep_both_endpoints_despite_trailing_tokens() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0\nv1.2.0".into(),
+        format!("{MODULAR}retract [\"v1.1.0\", \"v1.2.0\"] extra\n"),
+        MODULAR.into(),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v1.0.0");
+}
+
+#[tokio::test]
+async fn go_extra_tokens_do_not_hide_a_retracted_pin() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        format!(r#"{MODULAR}retract "v1.0.0\x2bbuild" extra"#),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+}
+
+#[tokio::test]
+async fn go_unterminated_retraction_block_still_invalidates_the_module() {
+    let docs = vec!["v1.0.0".into(), format!("{MODULAR}retract (\n v1.0.0\n")];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+#[tokio::test]
+async fn go_compact_directives_keep_their_retractions() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0\nv1.2.0".into(),
+        format!("{MODULAR}retract[v1.1.0,v1.1.0]\nretract(\n v1.2.0,extra\n)\n"),
+        MODULAR.into(),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v1.0.0");
+}
+
+#[tokio::test]
+async fn go_long_unknown_version_does_not_invalidate_a_dependency() {
+    let unknown = "b".repeat(132);
+    let docs = vec![
+        "v1.0.0".into(),
+        format!("{MODULAR}retract \"{unknown}\"\n"),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap().version, "v1.0.0");
+}
+
+#[tokio::test]
+async fn go_quoted_lower_token_keeps_separators_and_comment_markers() {
+    let docs = vec![
+        "v1.0.0\nv1.1.0".into(),
+        format!("{MODULAR}retract [\"bad // token, here\", v1.0.0]\n"),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "v1.0.0", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+}
+
+#[tokio::test]
+async fn go_unterminated_retraction_string_invalidates_the_authority() {
+    let docs = vec![
+        "v1.0.0".into(),
+        format!("{MODULAR}retract \"v1.0.0\n"),
+        json!({"Version":"v1.0.0"}).to_string(),
+    ];
+
+    let (release, _) = run(GoModules, BASE, "latest", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
+/// An empty successful index is distinct from the 404 used by the shared fixture.
+fn untagged_module(pin: &str, module: String) -> Transport {
+    Transport::fixture(
+        GoModules,
+        vec![
+            (200, Default::default(), Vec::new()),
+            (200, Default::default(), module.into_bytes()),
+            (
+                200,
+                Default::default(),
+                json!({"Version":pin}).to_string().into_bytes(),
+            ),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn go_untagged_pseudo_pin_cannot_overrule_its_own_withdrawal() {
+    let pin = "v0.0.0-20240101010203-0123456789ab";
+    let ctx = untagged_module(pin, format!("{MODULAR}retract {pin}\n"));
+
+    let release = super::go::fetch(&ctx, BASE, pin, &mut Vec::new()).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Withdrawn);
+    assert_eq!(ctx.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn go_untagged_pseudo_pin_does_not_claim_a_checked_authority() {
+    let pin = "v0.0.0-20240101010203-0123456789ab";
+    let ctx = untagged_module(pin, MODULAR.into());
+
+    let release = super::go::fetch(&ctx, BASE, pin, &mut Vec::new()).await;
+
+    assert_eq!(
+        release.unwrap().facts.evidence,
+        [crate::GO_RETRACTIONS_UNCHECKED]
+    );
+}
+
+#[tokio::test]
 async fn go_pin_survives_a_missing_compatibility_probe() {
     let pin = "v2.0.0+incompatible";
     let docs = vec![

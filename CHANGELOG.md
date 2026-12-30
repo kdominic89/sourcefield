@@ -41,7 +41,9 @@ records actual publication and its date. Unassigned future changes belong under 
   across module renames. Accept root-only Go modules and legacy gopkg.in pins.
 - Accept Go paths with tildes and compare retraction bounds independently
   of module path majors. Flag exact pins with missing retraction metadata
-  and exclude them from fallback.
+  and exclude them from fallback. Keep confirmed pin withdrawals across
+  failed refreshes. Ignore malformed Go retraction directives individually
+  so valid neighboring withdrawals still apply.
 - Retry early disconnects and interrupted reads within the existing limit.
   Keep malformed responses and denied access ineligible for fallback.
 - Confirm scoped npm absence through the public package document and ignore

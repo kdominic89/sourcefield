@@ -53,9 +53,15 @@ denial or inconclusive diagnostic as invalid. Never infer absence from the
 401 itself or retry the denied route.
 
 An exact Go pin can have live identity and version evidence even when
-a separate compatibility or retraction file returns 404. Record the
+a separate compatibility or retraction file returns 404 or there is
+no tagged authority for a pseudo-version. Record the
 unknown retraction status and disallow fallback from that observation.
-A pin cannot use this exception to reverse a known withdrawal.
+A pin cannot use this exception to reverse a known withdrawal. For the
+same authority, distribution, module and exact selector, retain the
+withdrawal and its original date across inconclusive refreshes. This
+negative result supplies no release facts and never qualifies as live
+evidence. Only a successful check of the pin and its retraction status
+can restore it. A fresh withdrawal can confirm the status again.
 
 HTTP `max-age` controls freshness of the HTTP representation. The application stores
 normalized observations separately. Apply the 36-hour rule to these observations,

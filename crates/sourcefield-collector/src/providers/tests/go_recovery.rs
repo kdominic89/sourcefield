@@ -241,13 +241,167 @@ async fn go_checked_pin_can_publish_with_explicitly_unknown_retraction_status() 
     assert!(!row.verified);
 }
 
-#[tokio::test]
-async fn go_missing_head_cannot_reinstate_a_previously_withdrawn_pin() {
+/// Only the negative observation carries over when the whole source is missing.
+fn withdrawn_pin() -> (Distribution, Snapshot) {
     let (group, mut prior) = previous("v1.0.0", "v1.0.0");
     prior.observations[0].status = "withdrawn".into();
     prior.observations[0].version.clear();
     prior.observations[0].facts = ReleaseFacts::default();
     prior.sources[0].status = DataStatus::Missing;
+
+    (group, prior)
+}
+
+/// Round-trip every intermediate capture so the next run sees only persisted evidence.
+async fn refresh_sequence(
+    group: &Distribution,
+    mut prior: Snapshot,
+    steps: Vec<Transport>,
+) -> Snapshot {
+    for step in steps {
+        let mut next = Snapshot {
+            schema_version: 2,
+            ..Default::default()
+        };
+
+        collect_enabled(
+            [group].into_iter(),
+            &mut next,
+            &prior,
+            false,
+            step.test_run(),
+        )
+        .await
+        .unwrap();
+
+        prior = serde_json::from_slice(&serde_json::to_vec(&next).unwrap()).unwrap();
+    }
+
+    prior
+}
+
+fn unavailable() -> Transport {
+    Transport::fixture(Provider::GoModules, vec![outage()])
+}
+
+#[tokio::test]
+async fn go_withdrawn_pin_keeps_the_original_observation_across_outages() {
+    let (group, prior) = withdrawn_pin();
+    let original = prior.observations[0].observed_at.clone();
+    let steps = vec![unavailable(), unavailable()];
+
+    let snapshot = refresh_sequence(&group, prior, steps).await;
+
+    let row = &snapshot.observations[0];
+    assert_eq!(row.status, "withdrawn");
+    assert_eq!(row.observed_at, original);
+    assert!(row.revalidated_at.is_none());
+    assert!(row.version.is_empty());
+    assert_eq!(row.facts, ReleaseFacts::default());
+    assert_eq!(snapshot.sources[0].status, DataStatus::Missing);
+}
+
+#[tokio::test]
+async fn go_unchecked_pin_cannot_reverse_a_withdrawal_after_an_outage() {
+    let (group, prior) = withdrawn_pin();
+    let steps = vec![unavailable(), missing_head(404)];
+
+    let snapshot = refresh_sequence(&group, prior, steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "withdrawn");
+    assert!(snapshot.observations[0].version.is_empty());
+}
+
+#[tokio::test]
+async fn go_inconclusive_checks_cannot_erase_a_prior_withdrawal() {
+    let (group, prior) = withdrawn_pin();
+    let absent = Transport::fixture(
+        Provider::GoModules,
+        vec![(404, HeaderMap::new(), Vec::new())],
+    );
+    let steps = vec![absent, missing_head(403), missing_head(404)];
+
+    let snapshot = refresh_sequence(&group, prior, steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "withdrawn");
+}
+
+#[tokio::test]
+async fn go_broken_quotation_cannot_clear_a_withdrawal() {
+    let (group, prior) = withdrawn_pin();
+    let broken = Transport::fixture(
+        Provider::GoModules,
+        vec![
+            (200, HeaderMap::new(), b"v1.0.0".to_vec()),
+            (
+                200,
+                HeaderMap::new(),
+                format!("module {NAME}\nretract \"v1.0.0\n").into_bytes(),
+            ),
+            (200, HeaderMap::new(), br#"{"Version":"v1.0.0"}"#.to_vec()),
+        ],
+    );
+
+    let snapshot = refresh_sequence(&group, prior, vec![broken, missing_head(404)]).await;
+
+    assert_eq!(snapshot.observations[0].status, "withdrawn");
+}
+
+#[tokio::test]
+async fn go_complete_recheck_can_restore_a_pin_after_an_outage() {
+    let (group, prior) = withdrawn_pin();
+    let checked = Transport::fixture(
+        Provider::GoModules,
+        vec![
+            (200, HeaderMap::new(), b"v1.0.0".to_vec()),
+            (
+                200,
+                HeaderMap::new(),
+                format!(
+                    "module {NAME}
+"
+                )
+                .into_bytes(),
+            ),
+            (200, HeaderMap::new(), br#"{"Version":"v1.0.0"}"#.to_vec()),
+        ],
+    );
+
+    let steps = vec![unavailable(), missing_head(404), checked];
+
+    let snapshot = refresh_sequence(&group, prior, steps).await;
+
+    let row = &snapshot.observations[0];
+    assert_eq!(row.status, "live");
+    assert_eq!(row.version, "v1.0.0");
+    assert_eq!(row.facts.evidence, [packages::GO_POLICY]);
+}
+
+#[tokio::test]
+async fn go_withdrawal_does_not_cross_authorities() {
+    let (group, mut prior) = withdrawn_pin();
+    prior.observations[0].authority = "other".into();
+    let steps = vec![unavailable()];
+
+    let snapshot = refresh_sequence(&group, prior, steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "unavailable");
+}
+
+#[tokio::test]
+async fn go_latest_does_not_inherit_a_pin_withdrawal() {
+    let (mut group, prior) = withdrawn_pin();
+    group.members[0].selectors = vec!["latest".into()];
+    let steps = vec![unavailable()];
+
+    let snapshot = refresh_sequence(&group, prior, steps).await;
+
+    assert_eq!(snapshot.observations[0].status, "unavailable");
+}
+
+#[tokio::test]
+async fn go_missing_head_cannot_reinstate_a_previously_withdrawn_pin() {
+    let (group, prior) = withdrawn_pin();
     let mut candidate = Snapshot::default();
 
     collect_enabled(

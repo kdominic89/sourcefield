@@ -80,7 +80,9 @@ impl<'a> Index<'a> {
     ) -> Result<(&'a str, &'static str), Failure> {
         let mut evidence = super::GO_POLICY;
         let version = if self.versions.is_empty() {
-            // An untagged module can still supply an explicit pseudo-version.
+            // Without a tagged authority, the pseudo-version can confirm
+            // its own identity and self-retraction, but cannot clear a withdrawal.
+            evidence = crate::GO_RETRACTIONS_UNCHECKED;
             select_go(self.name, selector, self.versions, &[])?
         } else {
             match self.authority(ranges).await {
@@ -193,22 +195,16 @@ fn parse_module(body: &str, name: &str) -> Result<Module, Failure> {
     let mut ranges = Vec::new();
 
     for raw in body.lines() {
-        let line = raw.split("//").next().unwrap_or_default().trim();
-
-        if line.is_empty() {
-            continue;
-        }
-
-        if block && line == ")" {
-            block = false;
-            continue;
-        }
-
-        let (key, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let value = value.trim();
-        let range = match key {
-            _ if block => line,
-            "module" => {
+        let mut tokens = [""; 6];
+        let count = module_tokens(raw, &mut tokens)?;
+        let range = match &tokens[..count] {
+            [] => continue,
+            [")"] if block => {
+                block = false;
+                continue;
+            }
+            line if block => line,
+            ["module", value] => {
                 let path = value
                     .strip_prefix('"')
                     .and_then(|s| s.strip_suffix('"'))
@@ -221,28 +217,24 @@ fn parse_module(body: &str, name: &str) -> Result<Module, Failure> {
                 declared = Some(path);
                 continue;
             }
-            "retract" if value == "(" => {
+            ["module", ..] => return Err(Failure::Invalid),
+            ["retract", "("] => {
                 block = true;
                 continue;
             }
-            "retract" => value,
+            ["retract", rest @ ..] => rest,
             _ => continue,
         };
 
-        let (lo, hi) = if let Some(start) = range.strip_prefix('[') {
-            start
-                .strip_suffix(']')
-                .and_then(|v| v.split_once(','))
-                .ok_or(Failure::Invalid)?
-        } else {
-            (range, range)
-        };
+        // A dependency can use newer directive syntax. As in Go's ParseLax,
+        // isolate an unreadable interval without discarding adjacent entries.
+        if let Some(interval) = retract_interval(range) {
+            if ranges.len() >= 65536 {
+                return Err(Failure::Invalid);
+            }
 
-        if lo.len() > 128 || hi.len() > 128 || ranges.len() >= 65536 {
-            return Err(Failure::Invalid);
+            ranges.push(interval);
         }
-
-        ranges.push((lo.trim().into(), hi.trim().into()));
     }
 
     if block {
@@ -256,4 +248,97 @@ fn parse_module(body: &str, name: &str) -> Result<Module, Failure> {
         synthetic: body == format!("module {name}\n"),
         retractions: ranges,
     })
+}
+
+/// Six tokens cover a complete interval. Scan the rest for unclosed quotes
+/// without allocating a token vector for every line of a large module file.
+fn module_tokens<'a>(mut line: &'a str, tokens: &mut [&'a str; 6]) -> Result<usize, Failure> {
+    let mut count = 0;
+
+    loop {
+        line = line.trim_start();
+
+        if line.is_empty() || line.starts_with("//") {
+            return Ok(count);
+        }
+
+        let length = match line.as_bytes()[0] {
+            quote @ (b'"' | b'`') => {
+                let mut bytes = line.bytes().enumerate().skip(1);
+
+                loop {
+                    match bytes.next() {
+                        Some((i, byte)) if byte == quote => break i + 1,
+                        Some((_, b'\\')) if quote == b'"' => {
+                            bytes.next();
+                        }
+                        Some(_) => (),
+                        None => return Err(Failure::Invalid),
+                    }
+                }
+            }
+            b'[' | b']' | b'(' | b')' | b'{' | b'}' | b',' => 1,
+            _ => line
+                .char_indices()
+                .find(|&(i, c)| {
+                    c.is_whitespace() || "[](){},".contains(c) || line[i..].starts_with("//")
+                })
+                .map_or(line.len(), |(i, _)| i),
+        };
+
+        if let Some(slot) = tokens.get_mut(count) {
+            *slot = &line[..length];
+            count += 1;
+        }
+
+        line = &line[length..];
+    }
+}
+
+/// A dependency may append tokens after the first complete version or interval.
+fn retract_interval(tokens: &[&str]) -> Option<(String, String)> {
+    match tokens {
+        ["[", low, ",", high, "]", ..] => Some((retract_version(low)?, retract_version(high)?)),
+        [token, ..] => {
+            let version = retract_version(token)?;
+
+            Some((version.clone(), version))
+        }
+        [] => None,
+    }
+}
+
+/// Go permits quoted tokens. Only numeric escapes can encode SemVer characters.
+fn retract_version(token: &str) -> Option<String> {
+    if matches!(token, "[" | "]" | "(" | ")" | "," | "{" | "}") {
+        return None;
+    }
+
+    let Some(quoted) = token.strip_prefix('"') else {
+        return (!token.contains(['"', '\'', '`'])).then(|| token.to_owned());
+    };
+
+    let mut rest = quoted.strip_suffix('"')?;
+    let mut version = String::with_capacity(rest.len());
+
+    while let Some((prefix, escaped)) = rest.split_once('\\') {
+        version.push_str(prefix);
+        let (digits, count, radix) = match escaped.as_bytes().first() {
+            Some(b'x') => (&escaped[1..], 2, 16),
+            Some(b'u') => (&escaped[1..], 4, 16),
+            Some(b'U') => (&escaped[1..], 8, 16),
+            Some(b'0'..=b'7') => (escaped, 3, 8),
+            _ => return None,
+        };
+
+        let (code, tail) = digits.split_at_checked(count)?;
+        let value = u32::from_str_radix(code, radix).ok()?;
+
+        version.push(char::from_u32(value)?);
+        rest = tail;
+    }
+
+    version.push_str(rest);
+
+    Some(version)
 }

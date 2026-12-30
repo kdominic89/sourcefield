@@ -433,18 +433,6 @@ impl Job {
         };
 
         match result {
-            // The pin's own metadata can confirm identity but cannot undo a
-            // withdrawal previously confirmed by the retraction authority.
-            Ok(selection)
-                if self.provider == Provider::GoModules
-                    && crate::go_retractions_unchecked(&selection.facts)
-                    && self
-                        .prior
-                        .iter()
-                        .any(|row| row.selector == selector && row.status == "withdrawn") =>
-            {
-                observation.status = "withdrawn".into();
-            }
             Ok(selection) if self.admissible(&selection, selector, now) => {
                 observation.status = "live".into();
                 observation.version = selection.version;
@@ -475,6 +463,24 @@ impl Job {
                 }
             }
             Err(error) => observation.status = error.status().into(),
+        }
+
+        // Only a checked live pin can undo a withdrawal. Preserve its original
+        // date through inconclusive polls without carrying any release facts.
+        if self.provider == Provider::GoModules
+            && !matches!(selector, "latest" | "prerelease")
+            && observation.status != "withdrawn"
+            && (observation.status != "live" || crate::go_retractions_unchecked(&observation.facts))
+            && let Some(previous) = self
+                .prior
+                .iter()
+                .find(|row| row.selector == selector && row.status == "withdrawn")
+        {
+            observation.status = "withdrawn".into();
+            observation.observed_at.clone_from(&previous.observed_at);
+            observation.version.clear();
+            observation.facts = ReleaseFacts::default();
+            observation.verified = false;
         }
 
         // A newly fetched restriction can shorten, but never extend, an older deadline.

@@ -1,3 +1,9 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+ * If a copy of the MPL was not distributed with this file, You can obtain one at
+ * https://mozilla.org/MPL/2.0/.
+ */
+
 /** Deterministic JavaScript fallback, explicitly distinct from the Rust/WASM engine. */
 export class Simulator {
     /** Copy caller-owned buffers and reject invalid coordinates before animation starts. */

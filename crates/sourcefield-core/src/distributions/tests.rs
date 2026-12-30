@@ -472,6 +472,44 @@ fn provider_identity_allows_go_module_roots_only_on_valid_hosts() {
 }
 
 #[test]
+fn go_links_preserve_tildes_outside_windows_short_names() {
+    // Arrange
+    let names = [
+        "git.sr.ht/~sbinet/gg",
+        "example.org/~123abc/Lib~",
+        "example.org/a~12~x/release.go~1",
+    ];
+
+    // Act
+    let links = names.map(|name| Provider::GoModules.destination(name, "v2.0.0+incompatible"));
+
+    // Assert
+    assert_eq!(
+        links,
+        names.map(|name| Some(format!("https://pkg.go.dev/{name}@v2.0.0%2Bincompatible")))
+    );
+}
+
+#[test]
+fn go_links_reject_short_names_and_invalid_tilde_placement() {
+    // Arrange
+    let names = [
+        "git.sr.ht/~1/gg",
+        "git.sr.ht/~abc~123.ext/gg",
+        "git.sr.ht/~user./gg",
+        "git.sr.ht/.~user/gg",
+        "git.sr.ht/%7Esbinet/gg",
+        "git~test.sr.ht/user/gg",
+    ];
+
+    // Act
+    let links = names.map(|name| Provider::GoModules.destination(name, "v1.0.0"));
+
+    // Assert
+    assert!(links.iter().all(Option::is_none));
+}
+
+#[test]
 fn provider_identity_keeps_the_mcp_path_mandatory() {
     // Arrange
     let name = "gotest.tools";

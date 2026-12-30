@@ -1851,8 +1851,10 @@ function validatePresentation(state) {
 
 /** Public identifiers retain their display spelling, even if lookup folds a provider-local alias. */
 function publicationIdentity(provider, name) {
-    if (!isText(name) || !/^[a-zA-Z0-9_@.:\-+/]{1,214}$/.test(name) ||
-        name.split('/').some(part => !part || part === '.' || part === '..')) return null;
+    if (!isText(name) || !/^[a-zA-Z0-9_@.:\-+~/]{1,214}$/.test(name)) return null;
+
+    const parts = name.split('/');
+    if (parts.some(part => !part || part === '.' || part === '..')) return null;
 
     const lower = name.toLowerCase();
     const pair = /^[\w.-]+\/[\w.-]+$/.test(name);
@@ -1864,7 +1866,11 @@ function publicationIdentity(provider, name) {
                 /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/.test(name) ? name : null;
         case 'crates-io': return /^[a-z][\w-]{0,63}$/i.test(name) ? lower : null;
         case 'pypi': return /^[\da-z](?:[\w.-]*[\da-z])?$/i.test(name) ? lower.replace(/[._-]+/g, '-') : null;
-        case 'go-modules': return /^(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[\w.-]+)*$/.test(name) ? name : null;
+        case 'go-modules':
+            // Go excludes Windows short names only before the first dot in each component.
+            return /^(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(parts[0]) &&
+                parts.every(part => /^[\w.~-]+$/.test(part) && !part.startsWith('.') && !part.endsWith('.') &&
+                    !/~\d+$/.test(part.split('.', 1)[0])) ? name : null;
         case 'mcp-registry': return /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:\/[\w.-]+)+$/.test(name) ? name : null;
         case 'packagist': return pair && name === lower ? name : null;
         case 'hex': return /^[a-z0-9_]+$/.test(name) ? name : null;

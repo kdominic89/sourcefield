@@ -1327,7 +1327,9 @@ test('published selections bind to the exact public URL for all providers', asyn
     const matches = harness.evaluate('validDestination');
 
     for (const { provider, name, version, url } of cases) {
-        const accepted = matches(provider, name, version, url);
+        // An empty URL alone would reject a malformed Go path without testing the name.
+        const candidate = !url && provider === 'go-modules' ? `https://pkg.go.dev/${name}@${version}` : url;
+        const accepted = matches(provider, name, version, candidate);
 
         assert.equal(accepted, url !== null, provider);
         if (!url) continue;

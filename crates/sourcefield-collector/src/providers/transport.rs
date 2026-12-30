@@ -899,19 +899,21 @@ impl Transport {
 
 /// Identify broken connections without treating protocol or construction errors as outages.
 pub(crate) fn transient(error: &reqwest::Error) -> bool {
-    use std::{error::Error, io::ErrorKind};
+    use std::error::Error;
 
     if error.is_builder() {
         return false;
     }
 
-    if error.is_connect() || error.is_timeout() {
-        return true;
-    }
+    retryable_causes(error.source(), error.is_connect() || error.is_timeout())
+}
 
-    // reqwest reports both a premature EOF and malformed response headers as request
-    // errors. Only typed causes distinguish them without matching diagnostic strings.
-    let mut cause = error.source();
+/// Inspect typed errors instead of matching version-specific diagnostics.
+fn retryable_causes(
+    mut cause: Option<&(dyn std::error::Error + 'static)>,
+    mut interrupted: bool,
+) -> bool {
+    use std::io::ErrorKind;
 
     while let Some(source) = cause {
         if let Some(http) = source.downcast_ref::<hyper::Error>() {
@@ -919,26 +921,30 @@ pub(crate) fn transient(error: &reqwest::Error) -> bool {
                 return false;
             }
 
-            if http.is_incomplete_message() || http.is_closed() || http.is_timeout() {
-                return true;
-            }
+            // A socket closed before dispatch can surface only as a canceled request.
+            // Keep walking: nested framing errors take precedence over a disconnect.
+            interrupted |= http.is_canceled()
+                || http.is_incomplete_message()
+                || http.is_closed()
+                || http.is_timeout();
         }
 
         if let Some(io) = source.downcast_ref::<std::io::Error>() {
-            return matches!(
-                io.kind(),
+            match io.kind() {
+                ErrorKind::InvalidData | ErrorKind::InvalidInput => return false,
                 ErrorKind::UnexpectedEof
-                    | ErrorKind::ConnectionReset
-                    | ErrorKind::ConnectionAborted
-                    | ErrorKind::BrokenPipe
-                    | ErrorKind::TimedOut
-            );
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::BrokenPipe
+                | ErrorKind::TimedOut => interrupted = true,
+                _ => (),
+            }
         }
 
         cause = source.source();
     }
 
-    false
+    interrupted
 }
 
 /// Apply the same fallback eligibility on either side of the response headers.

@@ -172,14 +172,16 @@ def observation(policy: dict, member: dict, version: str) -> dict:
     }
 
 
-def invoke(command: list, *, reject: bool = False) -> None:
-    """Run only the provided local build with credential inheritance disabled."""
+def invoke(command: list, *, reject: bool = False) -> str:
+    """Return diagnostics from the local build with credential inheritance disabled."""
     skip = {"PROFILE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "SOURCEFIELD_PRIVATE_COUNTS"}
     env = {key: value for key, value in os.environ.items() if key not in skip}
     result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30, check=False)
 
     if bool(result.returncode) != reject:
         raise AssertionError(f"unexpected exit {result.returncode} for {command}: {result.stderr}")
+
+    return result.stderr
 
 
 def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, imported: bool) -> None:
@@ -217,9 +219,24 @@ def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, import
 
     rows = [observation(policy, member, expected["version"]) for policy in bindings
             for member, expected in zip(policy["members"], cases[policy["provider"]], strict=True)]
+    # Exercise the diagnostic only in the individual pin fixture. Mixed
+    # profiles keep the same pin with complete evidence as a negative control.
+    unchecked = set(cases) == {"go-modules"}
+    if unchecked:
+        pin, = (row for row in rows if row["selector"] == row["version"])
+        pin["facts"]["evidence"] = ["go:retractions-unchecked:v1"]
+
     observed = {"schema_version": 2, "observations": rows[::-1], "fetched_at": "2026-01-01T12:00:00Z"}
     snapshot.write_text(json.dumps(observed))
-    invoke(generate)
+
+    diagnostics = invoke(generate)
+
+    if diagnostics.count("Go retractions unknown") != int(unchecked):
+        raise AssertionError("Go retraction diagnostic does not match the capture")
+
+    if unchecked and pin["name"] in diagnostics:
+        raise AssertionError("Go diagnostic exposed a configured module name")
+
     invoke(validate)
     original = (assets / "profile-state.json").read_bytes()
     state = json.loads(original)

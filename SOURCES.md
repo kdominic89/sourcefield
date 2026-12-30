@@ -443,6 +443,10 @@ the authorized repository, workflow and build commit.
   [retraction lookup](https://go.dev/src/cmd/go/internal/modload/modfile.go#L210)
   and [path major check](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/module.go#L597)
   distinguish legacy tags, renamed modules and historical gopkg.in pseudo-versions.
+- Go's [version precedence](https://go.dev/src/cmd/vendor/golang.org/x/mod/semver/semver.go)
+  and [module path rules](https://go.dev/src/cmd/vendor/golang.org/x/mod/module/module.go#L252)
+  govern retraction bounds and path components. The diagnostic for an
+  unavailable retraction list on an exact pin is Sourcefield policy.
 - [Homebrew catalog metadata](https://formulae.brew.sh/docs/api/) includes
   [compound cask versions](https://formulae.brew.sh/api/cask/bitfocus-buttons.json).
   The 256-byte cap is a local bound.

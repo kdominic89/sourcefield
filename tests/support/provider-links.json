@@ -31,9 +31,10 @@
   },
   {
     "provider": "go-modules",
-    "name": "example.org/Lib/v2",
-    "version": "v2.0.0",
-    "url": "https://pkg.go.dev/example.org/Lib/v2@v2.0.0"
+    "name": "git.sr.ht/~sbinet/gg",
+    "version": "v0.8.0",
+    "selector": "v0.8.0",
+    "url": "https://pkg.go.dev/git.sr.ht/~sbinet/gg@v0.8.0"
   },
   {
     "provider": "packagist",
@@ -172,6 +173,42 @@
     "name": "gotest.tools",
     "version": "v2.2.0+incompatible",
     "url": "https://pkg.go.dev/gotest.tools@v2.2.0%2Bincompatible"
+  },
+  {
+    "provider": "go-modules",
+    "name": "git.sr.ht/~1/gg",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "git.sr.ht/~abc~123.ext/gg",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "git.sr.ht/~user./gg",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "git.sr.ht/.~user/gg",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "git.sr.ht/%7Esbinet/gg",
+    "version": "v1.0.0",
+    "url": null
+  },
+  {
+    "provider": "go-modules",
+    "name": "git~test.sr.ht/user/gg",
+    "version": "v1.0.0",
+    "url": null
   },
   {
     "provider": "go-modules",

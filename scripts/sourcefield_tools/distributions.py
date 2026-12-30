@@ -23,6 +23,8 @@ PROVIDERS = {
 _PART = r"(?!\.{1,2}(?:/|:|$))[a-zA-Z0-9._-]+"
 _NPM = r"[a-z0-9-][a-z0-9._-]*"
 _GO_HOST = r"(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+"
+# Go excludes Windows short names only before the first dot in each component.
+_GO_PART = r"(?!\.)(?![^./]*~[0-9]+(?:[./]|$))[a-zA-Z0-9._~-]+(?<!\.)"
 _HOMEBREW_PART = r"[a-zA-Z0-9][a-zA-Z0-9._+-]*"
 _IMAGE = r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?"
 _NAMES = {
@@ -30,7 +32,7 @@ _NAMES = {
     "npm": rf"(?!node_modules$|favicon\.ico$)(?:@{_NPM}/)?{_NPM}",
     "crates-io": r"[a-zA-Z][a-zA-Z0-9_-]{0,63}",
     "pypi": r"[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?",
-    "go-modules": rf"{_GO_HOST}(?:/{_PART})*",
+    "go-modules": rf"{_GO_HOST}(?:/{_GO_PART})*",
     "packagist": rf"(?!.*[A-Z]){_PART}/{_PART}",
     "hex": r"[a-z0-9_]+",
     "opam": r"(?=.*[a-zA-Z])[a-zA-Z0-9_+-]+",

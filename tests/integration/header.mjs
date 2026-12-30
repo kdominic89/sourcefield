@@ -115,6 +115,7 @@ async function checkStatus(page, state) {
     const button = page.locator('#status-button');
     const label = text => page.waitForFunction(expected =>
         document.querySelector('#status-text').textContent === expected, text);
+    const answer = text => page.locator('#status-result[role="status"]', { hasText: text }).waitFor();
 
     await button.click();
     assert.match(await page.locator('#status-list').textContent(), new RegExp(state.semantic_hash.slice(0, 4)));
@@ -122,9 +123,12 @@ async function checkStatus(page, state) {
     await page.route('**/profile-state.json', route => route.fulfill({ status: 200, body: '{}' }));
     await page.locator('#status-check').click();
     await label('Offline');
+    await answer('The profile page is not reachable.');
     await page.unroute('**/profile-state.json');
     await page.locator('#status-check').click();
     await label(state.mode === 'live' ? 'Live' : 'Snapshot');
+    await answer('This is the newest state.');
+    assert.equal(await page.locator('#status-check').evaluate(element => element === document.activeElement), true);
 
     await page.locator('#status-close').click();
     assert.equal(await button.evaluate(element => element === document.activeElement), true);

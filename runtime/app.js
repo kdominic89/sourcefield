@@ -139,6 +139,18 @@ async function refresh() {
     renderStatus();
 }
 
+/** Check on request and say what came out, which the regular checks never do. */
+async function checkNow() {
+    if (app.checking) return;
+
+    const result = document.querySelector('#status-result');
+    const { published } = app;
+    result.textContent = 'Checking for a newer state.';
+    await refresh();
+    result.textContent = !app.online ? 'The profile page is not reachable.' :
+        app.published === published ? 'This is the newest state.' : 'A newer state was loaded.';
+}
+
 /** Keep the short status in the header and the rows of its dialog together. Both describe the publication. */
 function renderStatus() {
     const { published, playback } = app;
@@ -147,7 +159,6 @@ function renderStatus() {
     button.dataset.status = label.toLowerCase();
     button.setAttribute('aria-label', `Data status: ${label}`);
     document.querySelector('#status-text').textContent = label;
-    document.querySelector('#status-check').disabled = app.checking;
 
     const [first] = playback.choices;
     const rows = [
@@ -636,11 +647,14 @@ function bindDialogs() {
     closeOnBackdrop(status);
     document.querySelector('#search-button').addEventListener('click', () => app.palette.open());
     document.querySelector('#theme-button').addEventListener('click', toggleTheme);
-    document.querySelector('#status-check').addEventListener('click', refresh);
+    document.querySelector('#status-check').addEventListener('click', checkNow);
     document.querySelector('#status-close').addEventListener('click', () => status.close());
 
     for (const button of ['#status-button', '#footer-status']) {
-        document.querySelector(button).addEventListener('click', () => status.showModal());
+        document.querySelector(button).addEventListener('click', () => {
+            document.querySelector('#status-result').textContent = '';
+            status.showModal();
+        });
     }
 
     setInterval(() => {

@@ -104,12 +104,11 @@ export class Projects {
     card(project, large) {
         const { view } = this;
 
-        return h('button', {
-            type: 'button', class: large ? 'card large' : 'card', data: { open: project.id },
-            vars: { '--color': view.color(project) },
-        },
+        // The button names the card and covers it, so the heading stays a heading for screen readers.
+        return h('article', { class: large ? 'card large' : 'card', vars: { '--color': view.color(project) } },
         h('span', { class: 'art' }, view.artwork(project)), ownerTag(view, project),
-        h('span', { class: 'card-name', role: 'heading', 'aria-level': 3 }, project.name),
+        h('h3', { class: 'card-name' },
+            h('button', { type: 'button', data: { open: project.id } }, project.name)),
         h('span', { class: 'card-text' }, project.text),
         project.display_stack?.length > 0 && h('span', { class: 'stack' }, project.display_stack.join(' / ')),
         h('span', { class: 'facts' }, projectFacts(project)));

@@ -197,7 +197,7 @@ export async function checkMixedHistory(page, base, fallback) {
     await show(legacyEntry);
     await packages.waitFor({ state: 'hidden' });
     assert.deepEqual(await page.locator('.card-name').allTextContents(), ['Archive']);
-    await page.locator('.card').press('Enter');
+    await page.locator('.card button').press('Enter');
     await page.waitForSelector('.detail-panel.is-open');
     assert.equal(await page.locator('#detail-link').getAttribute('href'), legacy.nodes[1].url);
     await page.keyboard.press('Escape');

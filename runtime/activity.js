@@ -308,7 +308,7 @@ export class Activity {
         const column = h('button', {
             type: 'button', class: day.period ? 'covered' : null, data: { day: day.date, index },
             vars: { '--height': share.toFixed(4) },
-                'aria-label': [`${formatDate(day.date, LONG_DAY)}: ${amount(day)}`, ...names].join(', '),
+            'aria-label': [`${formatDate(day.date, LONG_DAY)}: ${amount(day)}`, ...names].join(', '),
         },
         h('span', { class: 'icons' }, shown.map(change => this.changeIcon(change)),
             changes.length > shown.length && h('small', {}, `+${changes.length - shown.length}`)),

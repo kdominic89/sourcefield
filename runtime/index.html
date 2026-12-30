@@ -70,7 +70,7 @@
         <a href="#setup"><svg class="glyph" aria-hidden="true"><use href="#i-laptop"/></svg><span>Setup</span></a>
       </nav>
       <div class="bar-tools">
-        <button id="search-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="/">
+        <button id="search-button" type="button" aria-label="Search" aria-haspopup="dialog" aria-keyshortcuts="/">
           <svg class="glyph" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span><kbd aria-hidden="true">/</kbd>
         </button>
         <button id="status-button" type="button" aria-haspopup="dialog"><i class="signal"></i><span id="status-text">Loading</span></button>
@@ -91,9 +91,6 @@
     <main>
 
     <section class="stage" id="stage" aria-label="Interactive project field">
-      <canvas id="field-canvas" aria-hidden="true"></canvas>
-      <div id="nodes"></div>
-
       <div class="hud stage-head">
         <div>
           <h1 id="profile-name"></h1>
@@ -101,6 +98,9 @@
         </div>
         <dl id="figures"></dl>
       </div>
+
+      <canvas id="field-canvas" aria-hidden="true"></canvas>
+      <div id="nodes"></div>
 
       <p class="hud controls archive" id="archive" hidden>
         <span id="archive-label"></span> <button id="archive-close" type="button">Back to latest</button>
@@ -270,6 +270,7 @@
     <h2 id="status-title">Data status</h2>
     <dl id="status-list"></dl>
     <p>This page shows the state that was published with it. It looks for a newer one every ten minutes while it is visible.</p>
+    <p id="status-result" role="status"></p>
     <div class="dialog-actions">
       <button id="status-check" class="primary" type="button">Check now</button>
       <button id="status-close" type="button">Close</button>

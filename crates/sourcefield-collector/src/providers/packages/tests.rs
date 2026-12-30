@@ -1184,6 +1184,68 @@ async fn opam_rejects_directory_or_checksum_conflicts() {
     }
 }
 
+/// Model historic, unrevisioned keys alongside one published rock.
+fn rock_history() -> Value {
+    json!({"repository":{"kit":{
+        "3.1.1":[{"arch":"rockspec"}],
+        "git":[{"arch":"src"}],
+        "3.2.1-1":[{"arch":"rockspec"}]
+    }}})
+}
+
+#[tokio::test]
+async fn rocks_legacy_keys_do_not_disqualify_the_latest_revision() {
+    let docs = vec![rock_history().to_string()];
+
+    let (release, _) = run(LuaRocks, "lab/kit", "latest", None, docs).await;
+
+    let selected = release.unwrap();
+    assert_eq!(selected.version, "3.2.1");
+    assert_eq!(selected.facts.revision.as_deref(), Some("1"));
+}
+
+#[tokio::test]
+async fn rocks_legacy_keys_never_supply_artifacts_for_a_pin() {
+    let docs = vec![rock_history().to_string()];
+
+    let (release, _) = run(LuaRocks, "lab/kit", "3.2.1-1", None, docs).await;
+
+    assert_eq!(release.unwrap().facts.artifacts, ["rockspec"]);
+}
+
+#[tokio::test]
+async fn rocks_without_any_revision_have_no_eligible_release() {
+    let mut index = rock_history();
+    index["repository"]["kit"]
+        .as_object_mut()
+        .unwrap()
+        .remove("3.2.1-1");
+
+    let (release, _) = run(LuaRocks, "lab/kit", "latest", None, vec![index.to_string()]).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Missing);
+}
+
+#[tokio::test]
+async fn rocks_require_an_explicit_revision_for_an_authored_pin() {
+    let docs = vec![rock_history().to_string()];
+
+    let (release, requests) = run(LuaRocks, "lab/kit", "3.1.1", None, docs).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+    assert!(requests.is_empty());
+}
+
+#[tokio::test]
+async fn rocks_still_reject_invalid_architectures_on_the_selected_release() {
+    let mut index = rock_history();
+    index["repository"]["kit"]["3.2.1-1"][0]["arch"] = json!("bad/arch");
+
+    let (release, _) = run(LuaRocks, "lab/kit", "latest", None, vec![index.to_string()]).await;
+
+    assert_eq!(release.unwrap_err(), Failure::Invalid);
+}
+
 fn rocks() -> String {
     json!({"repository":{"kit":{
         "dev-1":[{"arch":"rockspec"}],

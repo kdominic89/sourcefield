@@ -568,7 +568,7 @@ impl Transport {
         loop {
             // Reserve both slots until the last byte. Otherwise every slot could be
             // occupied by a reader waiting for the current project's buffer.
-            let (origin, global, project) = match partial.take() {
+            let (origin, global, mut project) = match partial.take() {
                 Some((origin, global, project)) => (origin, global, Some(project)),
                 None => (
                     host.acquire().await.map_err(|_| Failure::Invalid)?,
@@ -600,22 +600,31 @@ impl Transport {
 
                     match status {
                         StatusCode::PARTIAL_CONTENT if ranged => {
-                            let mut project = match project {
+                            let mut current = match project.take() {
                                 Some(project) => project,
                                 None => ranges::Project::reserve(&self.run, fields).await?,
                             };
 
                             let cacheable = supported_variance(fields);
-                            project.append(reply).await?;
 
-                            if project.more(&mut headers) {
-                                partial = Some((origin, global, project));
-                                saved = None;
-                                attempt = 0;
-                                continue;
+                            match current.append(reply).await {
+                                Ok(()) if current.more(&mut headers) => {
+                                    partial = Some((origin, global, current));
+                                    saved = None;
+                                    attempt = 0;
+                                    continue;
+                                }
+                                Ok(()) => {
+                                    return Ok((HeaderMap::new(), current.finish(cacheable)));
+                                }
+                                Err(Failure::Unavailable) => {
+                                    // Only a completed prefix needs a pinned representation and
+                                    // reservation. A failed initial read can restart from zero.
+                                    project = current.has_prefix().then_some(current);
+                                    backoff
+                                }
+                                Err(error) => return Err(error),
                             }
-
-                            return Ok((HeaderMap::new(), project.finish(cacheable)));
                         }
                         // A changed If-Range validator can yield a fresh 200 response.
                         // Never treat it or a 304 as the tail of the previous revision.
@@ -642,10 +651,12 @@ impl Transport {
 
                             let authenticated = headers.contains_key(AUTHORIZATION);
                             let scope = EvidenceScope::for_request(url, authenticated);
-                            let entry = self
-                                .decode(reply, !registry && !authenticated, scope)
-                                .await?;
-                            return Ok((exposed, entry));
+
+                            match self.decode(reply, !registry && !authenticated, scope).await {
+                                Ok(entry) => return Ok((exposed, entry)),
+                                Err(Failure::Unavailable) => backoff,
+                                Err(error) => return Err(error),
+                            }
                         }
                         StatusCode::UNAUTHORIZED
                             if registry && !headers.contains_key(AUTHORIZATION) =>
@@ -763,13 +774,7 @@ impl Transport {
         }
 
         let request = request.timeout(deadline.saturating_duration_since(Instant::now()));
-        let response = request.send().await.map_err(|error| {
-            if error.is_connect() || error.is_timeout() {
-                Failure::Unavailable
-            } else {
-                Failure::Invalid
-            }
-        })?;
+        let response = request.send().await.map_err(transport_failure)?;
 
         if response.url() != url {
             return Err(Failure::Invalid);
@@ -873,6 +878,59 @@ impl Transport {
     }
 }
 
+/// Identify broken connections without treating protocol or construction errors as outages.
+pub(crate) fn transient(error: &reqwest::Error) -> bool {
+    use std::{error::Error, io::ErrorKind};
+
+    if error.is_builder() {
+        return false;
+    }
+
+    if error.is_connect() || error.is_timeout() {
+        return true;
+    }
+
+    // reqwest reports both a premature EOF and malformed response headers as request
+    // errors. Only typed causes distinguish them without matching diagnostic strings.
+    let mut cause = error.source();
+
+    while let Some(source) = cause {
+        if let Some(http) = source.downcast_ref::<hyper::Error>() {
+            if http.is_parse() || http.is_user() {
+                return false;
+            }
+
+            if http.is_incomplete_message() || http.is_closed() || http.is_timeout() {
+                return true;
+            }
+        }
+
+        if let Some(io) = source.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                ErrorKind::UnexpectedEof
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+            );
+        }
+
+        cause = source.source();
+    }
+
+    false
+}
+
+/// Apply the same fallback eligibility on either side of the response headers.
+fn transport_failure(error: reqwest::Error) -> Failure {
+    if transient(&error) {
+        Failure::Unavailable
+    } else {
+        Failure::Invalid
+    }
+}
+
 enum Reply {
     Http(reqwest::Response),
     #[cfg(test)]
@@ -925,7 +983,7 @@ impl Reply {
     async fn append(self, bytes: &mut Vec<u8>, limit: usize) -> Result<(), Failure> {
         match self {
             Self::Http(mut response) => {
-                while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Unavailable)? {
+                while let Some(chunk) = response.chunk().await.map_err(transport_failure)? {
                     if chunk.len() > limit - bytes.len() {
                         return Err(Failure::Invalid);
                     }

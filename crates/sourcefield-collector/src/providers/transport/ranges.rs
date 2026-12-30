@@ -94,13 +94,24 @@ impl Project {
             self.valid_until = Some(self.valid_until.map_or(bound, |prior| prior.min(bound)));
         }
 
-        reply.append(&mut self.buffer.bytes, limit).await?;
+        if let Err(error) = reply.append(&mut self.buffer.bytes, limit).await {
+            // A retry must reuse the exact Range and If-Range pair. Retain the
+            // validated prefix without treating bytes from this failed read as data.
+            self.buffer.bytes.truncate(start);
+
+            return Err(error);
+        }
 
         if self.buffer.bytes.len() != limit {
             return Err(Failure::Invalid);
         }
 
         Ok(())
+    }
+
+    /// Only completed ranges may bind the next attempt to this validator.
+    pub(super) fn has_prefix(&self) -> bool {
+        !self.buffer.bytes.is_empty()
     }
 
     pub(super) fn more(&self, headers: &mut HeaderMap) -> bool {

@@ -1399,6 +1399,7 @@ name = "sourcefield-collector"
 version = "0.3.0"
 dependencies = [
  "hex",
+ "hyper",
  "quick-xml",
  "reqwest",
  "serde",

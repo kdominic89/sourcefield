@@ -22,9 +22,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::task::JoinSet;
 
 use crate::CollectorError;
-pub(crate) use transport::charge_legacy_attempt;
 pub use transport::within_acquisition_budget;
 use transport::{ACTIVE, Run, Transport};
+pub(crate) use transport::{charge_legacy_attempt, transient};
 
 /// Only unavailable evidence is recoverable from a dated observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

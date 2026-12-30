@@ -4,168 +4,447 @@
  * https://mozilla.org/MPL/2.0/.
  */
 
-import { BUILTIN_ICONS } from './builtin-icons.js';
+import { Activity } from './activity.js';
+import { destination, detailContent, kindLabel, summary } from './details.js';
+import { breakable, formatDate, glyph, h, plural, roll } from './dom.js';
+import { downloadCurve, validatedHistoryEntries, validatedTimeline } from './history.js';
 import { drawIcon } from './icons.js';
-import { buildModel } from './model.js';
+import { LAYERS, buildModel } from './model.js';
+import { Packages } from './packages.js';
+import { Playback, playbackChoices } from './playback.js';
+import { Projects, ownerTag } from './projects.js';
+import { PROVIDER_LABELS } from './providers.js';
 import { Scene } from './scene.js';
+import { Palette, closeOnBackdrop, searchEntries } from './search.js';
+import { Setup } from './setup.js';
+import { safePublicUrl, validateState } from './state.js';
 
 const mediaReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const mediaLight = window.matchMedia('(prefers-color-scheme: light)');
+const REFRESH_INTERVAL = 10 * 60 * 1000;
+const RESIZE_PAUSE = 120;
+const TOAST_TIME = 1900;
 
 const stage = document.querySelector('#stage');
-const engineLabel = document.querySelector('#engine-label');
-const stateLabel = document.querySelector('#state-label');
-const metrics = document.querySelector('#metrics');
 const detailPanel = document.querySelector('#detail-panel');
-const detailKind = document.querySelector('#detail-kind');
 const detailTitle = document.querySelector('#detail-title');
-const detailSummary = document.querySelector('#detail-summary');
-const detailTags = document.querySelector('#detail-tags');
-const detailList = document.querySelector('#detail-list');
 const detailLink = document.querySelector('#detail-link');
 const motionButton = document.querySelector('#motion-button');
 
 const app = {
+    /** The published state and its model. An earlier state can be shown while these stay as they are. */
+    published: null,
+    publishedModel: null,
     state: null,
-    nodeById: new Map(),
-    neighbors: new Map(),
+    archive: '',
+    day: null,
+    timeline: null,
     // Domain IDs may literally be 'all', so the unfiltered choice needs a non-string value.
     domain: null,
-    archive: '',
     detailsOpen: false,
+    trail: [],
     returnFocus: null,
+    origin: 0,
+    ascent: 0,
+    scrolled: 0,
     userPaused: false,
+    artwork: null,
     scene: null,
+    palette: null,
+    playback: null,
+    projects: null,
+    packages: null,
+    activity: null,
+    setup: null,
+    checkedAt: null,
+    checking: false,
+    online: true,
 };
 
 /** Load canonical state and start the field. */
 async function boot() {
-    const response = await fetch('./profile-state.json', { cache: 'no-store', redirect: 'error' });
-    if (!response.ok) throw new Error(`State ${response.status}`);
-
-    const state = validateState(await response.json());
-    detailPanel.inert = true;
+    const state = await fetchPublished();
+    app.checkedAt = new Date();
     app.scene = new Scene({
         stage, canvas: document.querySelector('#field-canvas'), host: document.querySelector('#nodes'),
         dock: document.querySelector('.dock'), providers: PROVIDER_LABELS, onChange: updateControls,
     });
     app.scene.panel = coveredArea;
-    app.scene.light = mediaLight.matches;
+    app.scene.light = isLight();
+    labelTheme();
     bindEvents();
+    publish(state);
     showState(state);
-    engineLabel.textContent = app.scene.engine;
     document.querySelector('.topbar').inert = false;
     document.querySelector('.dock').inert = false;
+    followScroll();
+    openAddress();
 
     // History is optional and can respond much later than the interactive graph.
-    await loadHistory();
+    await Promise.all([loadHistory(), loadVersion()]);
 }
 
-/** Replace every view of the active snapshot together. */
-function showState(state, archive = '', caption = undefined) {
-    // Everything that can fail runs before the previous snapshot is replaced.
+/** Read one JSON file of this site. */
+async function fetchJson(path, options = {}) {
+    const response = await fetch(path, { redirect: 'error', ...options });
+    if (!response.ok) throw new Error(`${path} ${response.status}`);
+
+    return response.json();
+}
+
+/** Read the published state without a cache, so that a new publication becomes visible. */
+async function fetchPublished() {
+    return validateState(await fetchJson('./profile-state.json', { cache: 'no-store' }));
+}
+
+/** Everything that can fail runs before anything on the page is replaced. */
+function prepareModel(state) {
     const model = buildModel(state);
     for (const definition of Object.values(state.icons ?? {})) drawIcon(definition, 'dark', 'none');
 
-    closeDetails();
-    app.archive = archive;
-    app.state = state;
-    app.nodeById = new Map(state.nodes.map((node, index) => [node.id, { node, index }]));
-    stateLabel.textContent = caption ??
-        `STATE ${formatHash(state.semantic_hash)} / ${state.mode.toUpperCase()}`;
-    configureIdentity(state);
-    renderFigures();
-    renderMetrics();
-    renderNavigation();
-    app.scene.setModel(model, state.icons);
+    return model;
+}
+
+/** Remember the newest publication, whatever is shown. */
+function publish(state) {
+    app.publishedModel = prepareModel(state);
+    app.published = state;
+}
+
+/** Look for a newer publication. A reader of an earlier state keeps it. */
+async function refresh() {
+    if (app.checking) return;
+
+    app.checking = true;
+    renderStatus();
+
+    try {
+        const state = await fetchPublished();
+        const newer = Date.parse(state.generated_at) > Date.parse(app.published.generated_at);
+
+        if (newer) {
+            publish(state);
+            if (app.archive) updateSections();
+            else showState(state);
+        }
+
+        app.online = true;
+        app.checkedAt = new Date();
+        if (newer) await loadHistory();
+    } catch {
+        app.online = false;
+    }
+
+    app.checking = false;
+    renderStatus();
+}
+
+/** Keep the short status in the header and the rows of its dialog together. Both describe the publication. */
+function renderStatus() {
+    const { published, playback } = app;
+    const label = app.checking ? 'Checking' : !app.online ? 'Offline' : published.mode === 'live' ? 'Live' : 'Snapshot';
+    const button = document.querySelector('#status-button');
+    button.dataset.status = label.toLowerCase();
+    button.setAttribute('aria-label', `Data status: ${label}`);
+    document.querySelector('#status-text').textContent = label;
+    document.querySelector('#status-check').disabled = app.checking;
+
+    const [first] = playback.choices;
+    const rows = [
+        ['Published', formatTime(published.generated_at)], ['Last check', formatTime(app.checkedAt)],
+        ['Profile page', app.online ? 'reachable' : 'not reachable'],
+        ['History', playback.last < 1 ? 'none' :
+            `${plural(playback.choices.length, 'state')}${first.date ? ` since ${formatDate(first.date)}` : ''}`],
+        ['State', formatHash(published.semantic_hash)], ['Renderer', app.scene.engine],
+    ];
+
+    document.querySelector('#status-list').replaceChildren(
+        ...rows.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
+}
+
+/** Show a point in time in the zone of the reader. */
+function formatTime(value) {
+    const time = new Date(value ?? Number.NaN);
+
+    return Number.isNaN(time.getTime()) ? 'unavailable' :
+        time.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Tell which theme is visible. The page sets it before the first paint. */
+function isLight() {
+    return document.documentElement.dataset.theme === 'light';
+}
+
+/** Name the theme that the button switches to, as its icon does. */
+function labelTheme() {
+    const button = document.querySelector('#theme-button');
+    button.title = `Switch to ${isLight() ? 'dark' : 'light'} mode`;
+    button.setAttribute('aria-label', button.title);
+
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+        meta.content = isLight() ? '#f3f6fc' : '#050911';
+    }
+}
+
+/** Repaint everything that carries a color of its own. */
+function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    labelTheme();
+    app.scene.setTheme(isLight());
     renderOwners();
-    app.scene.set({ domain: null, role: 'all', focus: null });
-    document.querySelector('#archive').hidden = !app.archive;
-    document.querySelector('#archive-label').textContent = app.archive ? stateLabel.textContent : '';
+    updateSections();
+    showArtwork();
+    if (app.detailsOpen) renderDetails();
+}
+
+/** Switch the theme and remember the choice for the next visit. */
+function toggleTheme() {
+    setTheme(isLight() ? 'dark' : 'light');
+
+    try {
+        localStorage.setItem('sourcefield-theme', document.documentElement.dataset.theme);
+    } catch {
+        // Blocked storage only means that the next visit follows the system again.
+    }
+}
+
+/** Follow the system until the reader chooses a theme. */
+function followSystemTheme() {
+    let chosen = null;
+
+    try {
+        chosen = localStorage.getItem('sourcefield-theme');
+    } catch {
+        // Without storage there is no earlier choice.
+    }
+
+    if (chosen === null) setTheme(mediaLight.matches ? 'light' : 'dark');
+}
+
+/** Offer the commands that work in the present state. */
+function paletteActions() {
+    const { scene, playback } = app;
+    const forms = [['Field', 'field'], ['Systems', 'tree'], ['Capabilities', 'links']];
+
+    return [
+        ...forms.map(([name, icon]) => [`${name} formation`, icon, () => setForm(name.toLowerCase())]),
+        ...(playback.last > 0 ? [[playback.run ? 'Stop replay' : 'Replay history', playback.run ? 'pause' : 'play',
+            () => playback.toggle()]] : []),
+        ...(scene.engine === 'WebGL2' && !scene.reduced && scene.canBurst()
+            ? [['Start a supernova', 'nova', () => scene.burst()]] : []),
+        ['Switch color theme', 'theme', toggleTheme],
+        ...(scene.reduced ? [] : [[scene.running ? 'Pause motion' : 'Resume motion',
+            scene.running ? 'pause' : 'play', toggleMotion]]),
+        ['Immersive mode', 'full', () => setImmersive(!scene.immersive)],
+        ['Check for new data', 'reset', refresh],
+    ].map(([name, icon, run]) => ({ name, icon, run, kind: 'action' }));
+}
+
+/** Describe one search result. */
+function describeResult(entry) {
+    if (entry.run) return { art: glyph(entry.icon), text: '', aside: ['Action'] };
+
+    const placed = !['technology', 'domain', 'interest'].includes(entry.kind);
+
+    return {
+        art: app.scene.artwork(entry), text: entry.kind === 'technology' ? LAYERS[entry.layer][0] : entry.text,
+        aside: [placed && ownerTag(createView(), entry),
+            h('span', {}, entry.kind === 'package' ? 'Package' : kindLabel(entry))],
+    };
+}
+
+/** Change the formation and leave the focused entry. */
+function setForm(form) {
+    closeDetails();
+    app.scene.set({ form, focus: null });
+}
+
+/** Give entries of an earlier state the artwork that they have today, if they had none yet. */
+function withPresentArtwork(state) {
+    const present = new Map(app.published.nodes.map(node => [node.id, node.icon]));
+
+    return {
+        ...state, icons: { ...app.published.icons, ...state.icons },
+        nodes: state.nodes.map(node => node.icon || !present.get(node.id) ? node :
+            { ...node, icon: present.get(node.id) }),
+    };
+}
+
+/**
+ * Replace every view of the shown state together.
+ * @param {object} source Validated state.
+ * @param {object|null} choice Choice of the history, or null for the published state.
+ */
+function showState(source, choice = null) {
+    const state = choice ? withPresentArtwork(source) : source;
+    const model = choice ? prepareModel(state) : app.publishedModel;
+
+    app.state = state;
+    app.archive = choice?.value ?? '';
+    app.day = choice?.date ?? null;
+    app.scene.hold = Boolean(choice);
+    app.scene.setModel(model, state.icons);
+    if (!model.domains.some(domain => domain.domain === app.domain)) app.domain = null;
+
+    renderIdentity();
+    renderFigures();
+    renderOwners();
+    renderArchive(choice);
+    updateSections();
+    renderStatus();
+    showArtwork();
+
+    if (!app.detailsOpen) return;
+
+    // An entry that both states contain stays open, with the facts of the shown one.
+    if (model.byId.has(app.trail.at(-1))) renderDetails();
+    else closeDetails();
+}
+
+/** Say that the page shows an earlier state, and from which day its field comes. */
+function renderArchive(choice) {
+    document.querySelector('#archive').hidden = !choice;
+    document.querySelector('#archive-label').textContent = !choice ? '' : `Viewing ${
+        choice.date ? formatDate(choice.date) : choice.value.slice(0, 8)}${
+        choice.day === choice.date ? '' :
+            `, field from ${formatDate(choice.day, { day: 'numeric', month: 'short' })}`}`;
+}
+
+/** Collect what the sections need to draw the shown state. */
+function createView() {
+    const { scene, state, published, publishedModel, timeline } = app;
+    const { model } = scene;
+    const day = app.day ?? published.generated_at?.slice(0, 10) ?? '9999-12-31';
+    const known = app.archive && timeline ? downloadCurve(timeline, day).at(-1)?.value : undefined;
+    const family = item => item.owner ?? item;
+
+    return {
+        state, model, published, publishedModel, timeline, day, domain: app.domain, light: isLight(),
+        downloads: known ?? model.downloads,
+        color: item => scene.entryColor(family(item)), artwork: item => scene.artwork(family(item)),
+        ownerColor: domain => scene.ownerColor(domain),
+        ownerName: domain => model.domains.length < 2 ? '' :
+            model.domains.find(item => item.domain === domain)?.label ?? '',
+    };
+}
+
+/** Draw all sections. A section without content hides itself and its link. */
+function updateSections() {
+    const view = createView();
+    for (const name of ['projects', 'packages', 'activity', 'setup']) app[name].update(view);
+
+    for (const link of document.querySelectorAll('#sections a')) {
+        link.hidden = document.querySelector(link.getAttribute('href')).hidden;
+    }
 }
 
 /** Apply public identity using DOM text APIs so authored labels cannot inject markup. */
-function configureIdentity(state) {
-    const { profile } = state;
+function renderIdentity() {
+    const { profile, nodes, sources = [], semantic_hash: hash, mode } = app.state;
     const organization = profile.variant === 'organization';
     const handle = organization ? profile.organization : profile.username;
-    const identity = document.querySelector('.identity');
     const url = `https://github.com/${encodeURIComponent(handle)}`;
 
     document.documentElement.dataset.profileVariant = profile.variant;
-    identity.href = url;
-    identity.querySelector('.handle').textContent = handle;
     document.title = `SOURCEFIELD / ${handle}`;
+    document.querySelector('.identity .handle').textContent = handle;
+    document.querySelector('#github-link').href = url;
     document.querySelector('#profile-name').textContent = profile.display_name || handle;
     document.querySelector('#profile-tagline').textContent = profile.headline ?? '';
-    app.domain = null;
-    app.neighbors = new Map(state.nodes.map(node => [node.id, new Set()]));
 
-    for (const edge of state.edges) {
-        app.neighbors.get(edge.from).add(edge.to);
-        app.neighbors.get(edge.to).add(edge.from);
-    }
+    const maintainer = organization ? profile.maintainer : null;
+    const links = [
+        ['Source', profile.source_url],
+        ...(maintainer ? [[`${maintainer.username} / ${maintainer.role}`, maintainer.url]] : []),
+        ...nodes.filter(node => node.kind === 'domain' && node.scope === 'organization' && node.url !== url)
+            .map(node => [node.label, node.url]),
+    ];
+    const live = sources.filter(source => source.status === 'live').length;
 
-    const items = [[handle, url], ['SOURCE', profile.source_url]];
+    document.querySelector('#footer-links').replaceChildren(...links.filter(([, href]) => safePublicUrl(href))
+        .map(([label, href]) => h('a', { href, rel: 'noreferrer' }, label)));
+    document.querySelector('#state-label').textContent = `State ${formatHash(hash)} / ${mode}`;
+    document.querySelector('#source-label').textContent = sources.length ?
+        `${live} of ${sources.length} sources live` : '';
+    document.querySelector('#engine-label').textContent = app.scene.engine;
+}
 
-    if (organization && profile.maintainer) {
-        items.push([`${profile.maintainer.username} / ${profile.maintainer.role}`, profile.maintainer.url]);
-    }
+/** Show the headline numbers that this state really has. */
+function renderFigures() {
+    const { profile, stats } = app.state;
+    const view = createView();
+    // NuGet reports totals, other registries report periods, so partial sums carry their source.
+    const mixed = view.model.families.some(family => family.provider !== 'nuget');
+    const figures = [
+        ['Projects', view.model.owners.filter(owner => owner.kind === 'project').length],
+        ['Packages', stats.package_count],
+        [mixed ? 'NuGet downloads' : 'Downloads', view.downloads],
+        ['Contributions', profile.variant === 'organization' ? null : stats.contribution_total],
+    ].filter(([, value]) => Number.isFinite(value) && value > 0);
+    const host = document.querySelector('#figures');
+    const shown = new Map([...host.children].map(item => [item.children[0].textContent, item]));
 
-    for (const node of state.nodes) {
-        if (node.kind === 'domain' && node.scope === 'organization' &&
-            (!organization || node.url !== url)) {
-            items.push([node.label, node.url]);
-        }
-    }
+    host.replaceChildren(...figures.map(([label, value]) => {
+        const item = shown.get(label) ?? h('div', {}, h('dt', {}, label), h('dd'));
+        roll(item.children[1], value, !mediaReducedMotion.matches && !document.hidden);
 
-    document.querySelector('.footer-links').replaceChildren(
-        ...items.filter(([, href]) => safePublicUrl(href)).map(([label, href]) => {
-            const link = document.createElement('a');
-            link.textContent = label;
-            link.href = href;
-            link.rel = 'noreferrer';
-
-            return link;
-        }),
-    );
+        return item;
+    }));
 }
 
 /** The legend of owner colors is also the filter. A second click shows everything again. */
 function renderOwners() {
     const { domains } = app.scene.model;
-    const host = document.querySelector('#owners');
 
-    host.hidden = domains.length < 2;
-    host.replaceChildren(...domains.map(({ domain, label }) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = label;
-        button.dataset.owner = domain;
-        button.style.setProperty('--color', app.scene.ownerColor(domain));
-        button.addEventListener('click', () => filterOwner(app.domain === domain ? null : domain));
+    for (const selector of ['#owners', '#project-owners']) {
+        const host = document.querySelector(selector);
+        host.hidden = domains.length < 2;
+        host.replaceChildren(...domains.map(({ domain, label }) => h('button', {
+            type: 'button', vars: { '--color': app.scene.ownerColor(domain) }, data: { owner: domain },
+            on: { click: () => filterOwner(app.domain === domain ? null : domain) },
+        }, label)));
+    }
 
-        return button;
-    }));
     markOwner();
 }
 
-/** Show the active filter in the legend. */
+/** Show the active filter in every legend. */
 function markOwner() {
-    for (const button of document.querySelector('#owners').children) {
-        const active = button.dataset.owner === app.domain;
-        button.setAttribute('aria-pressed', String(active));
-        button.title = active ? 'Show all owners' : `Show only ${button.textContent}`;
+    for (const selector of ['#owners', '#project-owners']) {
+        for (const button of document.querySelector(selector).children) {
+            const active = button.dataset.owner === app.domain;
+            button.setAttribute('aria-pressed', String(active));
+            button.title = active ? 'Show all owners' : `Show only ${button.textContent}`;
+        }
     }
 }
 
-/** Limit the field and the lists to one owner; null shows all of them. */
+/** Limit the field and the cards to one owner; null shows all of them. */
 function filterOwner(domain) {
-    closeDetails();
+    closeDetails(false);
     app.domain = domain;
     app.scene.set({ domain, focus: null });
-    renderNavigation();
+    app.projects.update(createView());
     markOwner();
+}
+
+/** Show the published artwork. It follows the theme until the reader picks a version. */
+function showArtwork(choice = app.artwork) {
+    app.artwork = choice;
+    const version = choice ?? (isLight() ? 'light' : 'dark');
+    const source = `./sourcefield.${version}.svg`;
+    const image = document.querySelector('#artwork-image');
+    const { canvas } = app.published;
+
+    for (const button of document.querySelectorAll('[data-artwork]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.artwork === version));
+    }
+
+    slideFormations();
+    image.width = canvas.width;
+    image.height = canvas.height;
+    if (image.getAttribute('src') !== source) image.setAttribute('src', source);
+    document.querySelector('#artwork-link').href = source;
 }
 
 /** Tell the scene which part of the stage the details cover. */
@@ -173,11 +452,12 @@ function coveredArea() {
     if (!app.detailsOpen) return {};
 
     const outer = stage.getBoundingClientRect();
-    const inner = detailPanel.getBoundingClientRect();
-    if (!inner.width || !inner.height) return {};
+    // The panel may still slide in. Its offsets already describe the place where it comes to rest.
+    const { offsetLeft: left, offsetTop: top, offsetWidth: width } = detailPanel;
+    if (!width) return {};
 
-    return inner.width > outer.width * .7 ? { bottom: Math.max(0, outer.bottom - inner.top + 8) } :
-        { right: Math.max(0, outer.right - inner.left + 16) };
+    return width > outer.width * .7 ? { bottom: Math.max(0, outer.bottom - top + 8) } :
+        { right: Math.max(0, outer.right - left + 16) };
 }
 
 /** Keep button states equal to the scene, whatever changed it. */
@@ -211,6 +491,16 @@ function updateControls() {
     if (bursting.length) burst.style.setProperty('--color', scene.ownerColor(bursting[0]));
 
     updateMotionButton();
+    slideFormations();
+}
+
+/** Move the background of each button group to its pressed button. */
+function slideFormations() {
+    for (const group of document.querySelectorAll('.formations')) {
+        const pressed = group.querySelector('[aria-pressed="true"]');
+        group.style.setProperty('--offset', `${pressed.offsetLeft}px`);
+        group.style.setProperty('--width', `${pressed.offsetWidth}px`);
+    }
 }
 
 /** Keep actual motion, accessibility state, and the system preference consistent. */
@@ -239,7 +529,10 @@ function setImmersive(immersive) {
     stage.classList.toggle('immersive', immersive);
     document.body.classList.toggle('immersed', immersive);
     document.querySelector('#immersive-button').setAttribute('aria-pressed', String(immersive));
-    if (immersive) window.scrollTo({ top: 0 });
+    if (immersive) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        toast('Scroll to zoom. Press F or Esc to leave.');
+    }
 
     app.scene.resize();
 }
@@ -250,24 +543,36 @@ function resetView() {
     app.scene.reset();
 }
 
+/** Say something short that needs no answer. */
+function toast(text) {
+    const host = document.querySelector('#toast');
+    host.textContent = text;
+    host.classList.add('shown');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => host.classList.remove('shown'), TOAST_TIME);
+}
+
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        toast('Copied');
+    } catch {
+        toast('Copy was blocked by the browser');
+    }
+}
+
 /** Bind controls once. The scene owns gestures on the field itself. */
 function bindEvents() {
     const { scene } = app;
 
-    mediaLight.addEventListener('change', () => {
-        scene.setTheme(mediaLight.matches);
-        renderOwners();
-    });
+    mediaLight.addEventListener('change', followSystemTheme);
     mediaReducedMotion.addEventListener('change', event => {
         scene.setMotion({ running: !app.userPaused, reduced: event.matches });
         updateControls();
     });
 
     for (const button of document.querySelectorAll('button[data-form]')) {
-        button.addEventListener('click', () => {
-            closeDetails();
-            scene.set({ form: button.dataset.form, focus: null });
-        });
+        button.addEventListener('click', () => setForm(button.dataset.form));
     }
 
     for (const button of document.querySelectorAll('[data-role]')) {
@@ -280,30 +585,118 @@ function bindEvents() {
     document.querySelector('#zoom-out').addEventListener('click', () => scene.zoomBy(.8));
     document.querySelector('#reset-button').addEventListener('click', resetView);
     document.querySelector('#immersive-button').addEventListener('click', () => setImmersive(!scene.immersive));
-    document.querySelector('#detail-close').addEventListener('click', closeDetails);
 
+    bindSections();
+    bindDialogs();
+    bindDetails();
+    window.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', followScroll, { passive: true });
+}
+
+/** Create the sections and the history controls. */
+function bindSections() {
+    const section = name => document.querySelector(name);
+    app.projects = new Projects(section('#projects'), () => filterOwner(null));
+    app.packages = new Packages(section('#packages'));
+    app.activity = new Activity(section('#activity'));
+    app.setup = new Setup(section('#setup'));
+    app.playback = new Playback(section('#time'), {
+        load: loadArchive, show: (choice, state) => showState(state ?? app.published, state ? choice : null),
+        fail: () => toast('This earlier state could not be loaded'),
+    });
+    section('#archive-close').addEventListener('click', () => app.playback.latest());
+
+    for (const button of document.querySelectorAll('[data-artwork]')) {
+        button.addEventListener('click', () => showArtwork(button.dataset.artwork));
+    }
+
+    for (const link of document.querySelectorAll('#sections a, .identity')) {
+        link.addEventListener('click', () => {
+            if (app.scene.immersive) setImmersive(false);
+            closeDetails(false);
+        });
+    }
+
+    let resized;
+    window.addEventListener('resize', () => {
+        clearTimeout(resized);
+        resized = setTimeout(() => {
+            app.packages.drawGrowth();
+            app.activity.resize();
+        }, RESIZE_PAUSE);
+    });
+}
+
+function bindDialogs() {
+    const status = document.querySelector('#status');
+    app.palette = new Palette(document.querySelector('#search'), {
+        entries: () => searchEntries(app.scene.model), actions: paletteActions, describe: describeResult,
+        choose: entry => entry.run ? entry.run() : openEntry(entry.id),
+    });
+    closeOnBackdrop(status);
+    document.querySelector('#search-button').addEventListener('click', () => app.palette.open());
+    document.querySelector('#theme-button').addEventListener('click', toggleTheme);
+    document.querySelector('#status-check').addEventListener('click', refresh);
+    document.querySelector('#status-close').addEventListener('click', () => status.close());
+
+    for (const button of ['#status-button', '#footer-status']) {
+        document.querySelector(button).addEventListener('click', () => status.showModal());
+    }
+
+    setInterval(() => {
+        if (!document.hidden) refresh();
+    }, REFRESH_INTERVAL);
+}
+
+/** Entries can be opened from everywhere, also from content that is drawn later. */
+function bindDetails() {
+    document.querySelector('#detail-close').addEventListener('click', () => closeDetails());
+    document.querySelector('#detail-back').addEventListener('click', () => {
+        app.trail.pop();
+        openEntry(app.trail.at(-1), { add: false, lift: false });
+    });
     stage.addEventListener('click', event => {
         const id = event.target.closest('.node')?.dataset.id;
 
         if (id) openEntry(id);
-        else if (!event.target.closest('.controls, .detail-panel')) closeDetails();
+        else if (!event.target.closest('.controls')) closeDetails();
     });
+    document.addEventListener('click', event => {
+        const copied = event.target.closest?.('[data-copy]');
+        const opened = event.target.closest?.('[data-open]');
 
-    window.addEventListener('keydown', handleKey);
+        if (copied) copyText(copied.dataset.copy);
+        else if (opened) openEntry(opened.dataset.open);
+    });
+    window.addEventListener('hashchange', openAddress);
 }
 
 /** Shortcuts act on the field only, and never on a focused control. */
 function handleKey(event) {
     const { scene } = app;
+    if (document.querySelector('dialog[open]')) return;
+
+    const typing = Boolean(event.target.closest?.('input, select, textarea'));
+    const command = event.metaKey || event.ctrlKey;
+
+    if ((command && event.key.toLowerCase() === 'k') || (event.key === '/' && !command && !event.altKey && !typing)) {
+        event.preventDefault();
+        app.palette.open();
+
+        return;
+    }
 
     if (event.key === 'Escape') {
+        app.ascent += 1;
         if (app.detailsOpen) closeDetails();
         else if (scene.immersive) setImmersive(false);
 
         return;
     }
 
-    const inField = event.target === document.body || Boolean(event.target.closest?.('#nodes'));
+    // Further down the page, the same keys scroll as usual.
+    const away = window.scrollY > window.innerHeight * .6;
+    const inField = !away && (event.target === document.body || Boolean(event.target.closest?.('#nodes')));
     if (!inField || event.metaKey || event.ctrlKey || event.altKey) return;
 
     const forms = { 1: 'field', 2: 'systems', 3: 'capabilities' };
@@ -329,1050 +722,216 @@ function handleKey(event) {
     }
 }
 
-/** Open an entry of the field. Packages from sections have no graph node of their own. */
-function openEntry(id) {
-    const node = app.nodeById.get(id)?.node;
+/** Mark the section in view. Scrolling down also leaves the focused entry, but the way up belongs to opening it. */
+function followScroll() {
+    const line = window.scrollY + window.innerHeight * .38;
+    const links = [...document.querySelectorAll('#sections a')].filter(link => !link.hidden);
+    const current = links.findLast(link => document.querySelector(link.getAttribute('href')).offsetTop <= line);
+    const down = window.scrollY > app.scrolled;
+    app.scrolled = window.scrollY;
 
-    if (node) {
-        openDetails(node);
+    for (const link of links) {
+        if (link === current) link.setAttribute('aria-current', 'true');
+        else link.removeAttribute('aria-current');
+    }
+
+    if (down && app.detailsOpen && window.scrollY > window.innerHeight * .55) closeDetails(false);
+}
+
+/** Bring the field into view before the flight to an entry starts. A newer call replaces an older one. */
+function ascend(done) {
+    const from = window.scrollY;
+    const duration = Math.max(360, Math.min(620, 300 + from * .07));
+    const start = performance.now();
+    const run = ++app.ascent;
+
+    const step = now => {
+        if (run !== app.ascent) return;
+
+        const time = Math.max(0, Math.min(1, (now - start) / duration));
+        const progress = time < .5 ? 4 * time ** 3 : 1 - (2 - 2 * time) ** 3 / 2;
+        window.scrollTo({ top: from * (1 - progress), behavior: 'instant' });
+        if (time < 1) requestAnimationFrame(step);
+        else done();
+    };
+
+    requestAnimationFrame(step);
+}
+
+/** Open the entry that the address names. */
+function openAddress() {
+    if (!location.hash.startsWith('#/')) return;
+
+    try {
+        const id = decodeURIComponent(location.hash.slice(2));
+        if (app.scene.model.byId.has(id) && id !== app.trail.at(-1)) openEntry(id);
+    } catch {
+        // A malformed address opens nothing.
+    }
+}
+
+/**
+ * Open an entry in the field and beside it.
+ * @param {string} id Entry of the shown model.
+ * @param {{add?: boolean, lift?: boolean}} options Whether the entry joins the way back, and whether the page
+ * moves up to the field first.
+ */
+function openEntry(id, { add = true, lift = true } = {}) {
+    const { scene } = app;
+    const item = scene.model.byId.get(id);
+
+    if (!item) {
+        toast('Not part of this state');
 
         return;
     }
 
-    const item = app.scene.model.byId.get(id);
-    const section = item?.parent.sections.find(candidate => candidate.rows.includes(item.rows[0]));
-    if (section) inspectPublication(section, item.rows[0], id);
-}
+    if (lift) {
+        // Another entry from inside the panel must keep the control that opened it first.
+        if (!app.detailsOpen) Object.assign(app, { returnFocus: document.activeElement, origin: window.scrollY });
 
-/** Show the headline numbers that this state really has. */
-function renderFigures() {
-    const { nodes, sections, stats } = app.state;
-    // NuGet reports totals, other registries report periods, so partial sums carry their source.
-    const downloads = sectionPackageCount(sections) ? 'NuGet downloads' : 'Downloads';
-    const figures = [
-        ['Projects', nodes.filter(node => node.kind === 'project').length], ['Packages', stats.package_count],
-        [downloads, stats.package_downloads], ['Contributions', stats.contribution_total],
-    ];
+        if (window.scrollY > window.innerHeight * .2 && !mediaReducedMotion.matches) {
+            ascend(() => openEntry(id, { add, lift: false }));
 
-    document.querySelector('#figures').replaceChildren(
-        ...figures.filter(([, value]) => Number.isFinite(value) && value > 0).map(([label, value]) => {
-            const item = document.createElement('div');
-            const term = document.createElement('dt');
-            const number = document.createElement('dd');
-            term.textContent = label;
-            number.textContent = value.toLocaleString('en-US');
-            item.append(term, number);
+            return;
+        }
 
-            return item;
-        }),
-    );
-}
-
-/** Render unknown counters as unavailable rather than a fabricated zero. */
-function renderMetrics() {
-    const stats = app.state.stats;
-    const status = document.querySelector('#data-status');
-    status.textContent = `${app.state.mode} metadata / ${app.state.generated_at ?? 'date unavailable'}`;
-
-    const signals = [
-        ...(app.state.profile?.variant === 'organization' ? [] : [['PERSONAL', stats.personal_public_repositories]]),
-        ['ORG', stats.organization_public_repositories],
-        ['PACKAGES', stats.package_count],
-    ];
-
-    const organization = app.state.profile?.variant === 'organization';
-    if (organization && !sectionPackageCount(app.state.sections)) signals.push(['DOWNLOADS', stats.package_downloads]);
-    if (!organization || stats.followers != null) signals.push(['FOLLOWERS', stats.followers]);
-
-    // Absence means collection was disabled or unavailable; a known zero is still an observation.
-    if (app.state.profile?.variant !== 'organization' && stats.private_repository_count != null) {
-        signals.push(['TOKEN-VISIBLE OWNED PRIVATE', stats.private_repository_count]);
+        window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
-    metrics.replaceChildren(...signals.map(([label, value]) => {
-        const item = document.createElement('span');
-        const count = document.createElement('b');
-        count.textContent = Number.isFinite(value) ? String(value) : 'unavailable';
-        item.append(`${label} `, count);
-
-        return item;
-    }));
-}
-
-/** Let users inspect each published member at a shared family anchor. */
-function detailItem(node, value) {
-    const item = document.createElement('li');
-    const member = node.kind === 'publication' && app.state.presentation?.publication_layout === 'compact'
-        ? app.nodeById.get(`package:${value}`)?.node : null;
-
-    if (member?.kind === 'package' && app.neighbors.get(node.id)?.has(member.id)) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = member.label;
-        button.addEventListener('click', () => openDetails(member));
-        item.append(button);
-    } else {
-        item.textContent = value;
-    }
-
-    return item;
-}
-
-/** Name each technology with its role, followed by the purpose if one was authored. */
-function connectionItems(node) {
-    const roles = { 'implemented-with': 'Built with', integrates: 'Integrates', targets: 'Supports' };
-
-    return (app.state?.edges ?? []).filter(edge => edge.to === node.id && roles[edge.kind]).map(edge => {
-        const item = document.createElement('li');
-        const technology = app.nodeById.get(edge.from)?.node.label ?? edge.from;
-        const purpose = edge.purpose ? `: ${edge.purpose}` : '';
-        item.textContent = `${roles[edge.kind]} ${technology}${purpose}`;
-
-        return item;
-    });
-}
-
-/** Present approved node content using text nodes and safe public links. */
-function openDetails(node, entry = node.id) {
-    detailKind.textContent = `${node.kind}${node.scope ? ` / ${node.scope}` : ''}`;
-    detailTitle.textContent = node.label;
-    detailSummary.textContent = node.summary;
-    detailTags.replaceChildren(...(node.tags ?? []).slice(0, 12).map(value => {
-        const element = document.createElement('span');
-        element.textContent = value;
-
-        return element;
-    }));
-    detailList.replaceChildren(
-        ...(node.details ?? []).map(value => detailItem(node, value)),
-        ...connectionItems(node),
-    );
-
-    const maintainer = app.state?.organizations?.find(organization => organization.id === node.domain)?.maintainer;
-
-    if (maintainer && safePublicUrl(maintainer.url)) {
-        const item = document.createElement('li');
-        const link = document.createElement('a');
-        link.href = maintainer.url;
-        link.rel = 'noreferrer';
-        link.textContent = `${maintainer.username} / ${maintainer.role}`;
-        item.append(link);
-        detailList.append(item);
-    }
-
-    detailLink.hidden = !node.url;
-    document.querySelector('#detail-link-label').textContent = 'Open public source';
-    detailLink.removeAttribute('aria-label');
-    detailLink.removeAttribute('href');
-    if (node.url && safePublicUrl(node.url)) detailLink.href = node.url;
-    else detailLink.hidden = true;
+    app.ascent += 1;
+    if (add && app.trail.at(-1) !== item.id) app.trail.push(item.id);
+    app.detailsOpen = true;
+    renderDetails();
+    focusEntry(item);
     detailPanel.classList.add('is-open');
     detailPanel.setAttribute('aria-hidden', 'false');
     detailPanel.inert = false;
-    // Selecting another node inside the open inspector must retain its external initiator.
-    if (!app.detailsOpen || !detailPanel.contains(document.activeElement)) {
-        app.returnFocus = document.activeElement;
-    }
-
-    app.detailsOpen = true;
-    document.querySelector('#detail-close').focus({ preventScroll: true });
-
-    if (app.scene?.model?.byId.has(entry)) app.scene.set({ focus: entry });
+    detailPanel.scrollTop = 0;
+    window.history.replaceState(null, '', `#/${encodeURIComponent(item.id)}`);
+    detailTitle.focus({ preventScroll: true });
 }
 
-/** Hide details from pointer and keyboard navigation, restoring the initiating focus. */
-function closeDetails() {
+/** Lead the field to an entry, and to the project of a member that has no place of its own. */
+function focusEntry(item) {
+    const { scene } = app;
+    const technology = item.kind === 'technology';
+    const { role } = scene.view;
+    const domain = (item.parent ?? item).domain;
+
+    if (!technology && app.domain !== null && domain && domain !== app.domain) {
+        app.domain = null;
+        markOwner();
+        app.projects.update(createView());
+    }
+
+    const fits = role === 'all' || (role === 'personal' ? item.personal : item.links?.some(link => link.role === role));
+    scene.set({
+        domain: app.domain, focus: [item.id, item.parent?.id].find(id => scene.shows(id)) ?? null,
+        ...(technology && { form: 'capabilities', role: fits ? role : 'all' }),
+    });
+}
+
+/** Fill the panel with the last entry of the trail, using text nodes and safe public links only. */
+function renderDetails() {
+    const view = createView();
+    const item = view.model.byId.get(app.trail.at(-1));
+    const link = destination(item);
+    const placed = !['technology', 'domain', 'interest'].includes(item.kind);
+    const pictured = item.icon && !['technology', 'component', 'interest'].includes(item.kind);
+
+    detailPanel.style.setProperty('--color', view.color(item));
+    document.querySelector('#detail-back').hidden = app.trail.length < 2;
+    document.querySelector('#detail-kind').replaceChildren(
+        ...[h('span', {}, kindLabel(item)), placed && ownerTag(view, item)].filter(Boolean));
+    document.querySelector('#detail-artwork').replaceChildren(...(pictured ? [view.artwork(item)] : []));
+    detailTitle.replaceChildren(...breakable(['package', 'project'].includes(item.kind) ? item.label : item.name));
+    document.querySelector('#detail-summary').textContent = summary(item, LAYERS);
+    document.querySelector('#detail-content').replaceChildren(...detailContent(view, item));
+
+    detailLink.hidden = !link;
+    if (link) detailLink.setAttribute('href', link.url);
+    else detailLink.removeAttribute('href');
+    document.querySelector('#detail-link-label').textContent = link?.label ?? '';
+}
+
+/**
+ * Hide details from pointer and keyboard navigation.
+ * @param {boolean} restore Whether focus and scroll position return to where the details were opened.
+ */
+function closeDetails(restore = true) {
+    const { detailsOpen, returnFocus, origin } = app;
+    Object.assign(app, { detailsOpen: false, returnFocus: null, origin: 0, trail: [] });
+    if (!detailsOpen) return;
+
     detailPanel.classList.remove('is-open');
     detailPanel.setAttribute('aria-hidden', 'true');
     detailPanel.inert = true;
-    detailList.replaceChildren();
     detailLink.removeAttribute('href');
-    detailLink.removeAttribute('aria-label');
-    detailLink.hidden = true;
-    const wasOpen = app.detailsOpen;
-    const initiator = app.returnFocus;
-    app.detailsOpen = false;
-    app.returnFocus = null;
+    document.querySelector('#detail-content').replaceChildren();
+    window.history.replaceState(null, '', location.pathname + location.search);
+    app.scene.set({ focus: null });
+    if (!restore) return;
 
-    if (wasOpen) {
-        // History can replace navigation while details are open; never focus detached or inert nodes.
-        const target = initiator?.isConnected && !detailPanel.contains(initiator)
-            ? initiator : document.querySelector('button[data-form="field"]');
-        target?.focus?.({ preventScroll: true });
+    // Another state can replace the initiator while details are open; never focus detached or inert nodes.
+    const target = returnFocus?.isConnected && !detailPanel.contains(returnFocus) ?
+        returnFocus : document.querySelector('button[data-form="field"]');
+    target?.focus?.({ preventScroll: true });
+
+    if (origin > window.innerHeight / 2) {
+        window.scrollTo({ top: origin, behavior: mediaReducedMotion.matches ? 'instant' : 'smooth' });
     }
-
-    if (app.scene?.view.focus) app.scene.set({ focus: null });
 }
 
 /** Group the state digest for human scanning. */
-function formatHash(value) { return value.match(/.{1,4}/g)?.join('\u00b7') ?? value; }
-/** Accept public HTTPS links without credentials or executable URL schemes. */
-function safePublicUrl(value) {
-    try {
-        const url = new URL(value);
-
-        return url.protocol === 'https:' && !url.username && !url.password;
-    } catch {
-        return false;
-    }
+function formatHash(value) {
+    return value.match(/.{1,4}/g)?.join('\u00b7') ?? value;
 }
 
-/** Keep selector and status visible even when the member has no public destination. */
-function publicationText(row) {
-    return [
-        row.label !== row.name && row.label, row.name, [row.selector, row.version].filter(Boolean).join(' / '),
-        [row.status, row.verified && 'verified', row.deprecated && 'deprecated'].filter(Boolean).join(' / '),
-    ].filter(Boolean);
-}
-
-/** Match the accessible name in the independently generated SVG. */
-function publicationName(section, row) {
-    return [section.provider, ...publicationText(row)].join(' / ');
-}
-
-/** Native registry names, shared by section captions and the daily history. */
-const PROVIDER_LABELS = {
-    nuget: 'NuGet', npm: 'npm', 'crates-io': 'crates.io', pypi: 'PyPI', 'go-modules': 'Go modules',
-    packagist: 'Packagist', hex: 'Hex', opam: 'opam', luarocks: 'LuaRocks', 'maven-central': 'Maven Central',
-    'github-releases': 'GitHub Releases', ghcr: 'GitHub Container Registry', 'docker-hub': 'Docker Hub',
-    'vscode-marketplace': 'VS Code Marketplace', 'open-vsx': 'Open VSX', homebrew: 'Homebrew',
-    winget: 'WinGet', 'mcp-registry': 'MCP Registry',
-};
-
-/** Keep section totals in provider-native units, separate from the legacy graph counters. */
-function sectionCaption(section) {
-    const { provider, count } = section;
-    const one = count === 1;
-    let unit = one ? 'PACKAGE' : 'PACKAGES';
-
-    if (provider === 'go-modules') unit = one ? 'MODULE' : 'MODULES';
-    if (provider === 'github-releases') unit = one ? 'RELEASE' : 'RELEASES';
-    if (['ghcr', 'docker-hub'].includes(provider)) unit = one ? 'IMAGE REPOSITORY' : 'IMAGE REPOSITORIES';
-    if (['vscode-marketplace', 'open-vsx'].includes(provider)) unit = one ? 'LISTING' : 'LISTINGS';
-    if (['homebrew', 'winget'].includes(provider)) unit = one ? 'INSTALL RECORD' : 'INSTALL RECORDS';
-    if (provider === 'mcp-registry') unit = one ? 'DIRECTORY ENTRY' : 'DIRECTORY ENTRIES';
-
-    return `${PROVIDER_LABELS[provider].toUpperCase()} / ${count} ${unit}${plannedCaption(section.rows)}`;
-}
-
-/** Planned identities contribute to their own subtotal once, regardless of selectors. */
-function plannedCaption(rows) {
-    const plans = new Set(rows.filter(row => row.status === 'planned').map(row => row.name));
-
-    return plans.size ? ` / ${plans.size} PLANNED` : '';
-}
-
-/** Release sections count published tags. Other providers count each member once across channels. */
-function publishedCount(provider, rows) {
-    const keys = new Set();
-
-    for (const row of rows) {
-        if (!row.url) continue;
-
-        keys.add(provider === 'github-releases' ? JSON.stringify([row.name, row.version]) : row.name);
-    }
-
-    return keys.size;
-}
-
-/** Count and name one subgroup. */
-function groupCaption(provider, label, rows) {
-    const count = publishedCount(provider, rows);
-
-    return `${label || 'Other'} / ${count}${plannedCaption(rows)}`;
-}
-
-/** A registry listing may move as new releases arrive. Identify it separately from a version link. */
-function publicationLinkLabel(provider) {
-    if (['packagist', 'luarocks', 'ghcr', 'docker-hub', 'vscode-marketplace', 'homebrew'].includes(provider)) {
-        return 'Open current listing';
-    }
-
-    if (provider === 'winget') return 'Open manifest';
-    if (provider === 'mcp-registry') return 'Open registry record';
-
-    return 'Open release';
-}
-
-/** Keep registry rows independent of graph nodes. */
-function inspectPublication(section, row, entry = `package:${section.provider}:${row.name}`) {
-    openDetails({
-        kind: section.provider,
-        label: row.label || row.name,
-        summary: [row.summary, publicationName(section, row)].filter(Boolean).join('\n'),
-        details: (row.metrics ?? []).map(metric =>
-            `${metric.value.toLocaleString('en-US')} ${metric.kind} (${metric.period})`),
-        tags: [section.label, row.group, app.nodeById.get(`project:${section.project}`)?.node.label].filter(Boolean),
-        url: row.url,
-    }, entry);
-
-    if (row.url) {
-        const label = publicationLinkLabel(section.provider);
-        document.querySelector('#detail-link-label').textContent = label;
-        detailLink.setAttribute('aria-label', `${label}: ${publicationName(section, row)}`);
-    }
-}
-
-/** Expose the same member through the inspector and an independent native link. */
-function publicationItem(section, row) {
-    const item = document.createElement('li');
-    item.dataset.member = row.name;
-    item.dataset.selector = row.selector;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = publicationName(section, row);
-    button.addEventListener('click', () => inspectPublication(section, row));
-    item.append(button);
-
-    if (row.url) {
-        const link = document.createElement('a');
-        link.href = row.url;
-        link.rel = 'noreferrer';
-        link.textContent = publicationLinkLabel(section.provider);
-        link.setAttribute('aria-label', `${link.textContent}: ${button.textContent}`);
-        item.append(link);
-    }
-
-    return item;
-}
-
-/** Subgroups are contiguous in the projection, so headings and member order remain stable. */
-function sectionBlocks(section) {
-    return section.layout === 'grouped' ? Map.groupBy(section.rows, row => row.group) : new Map([['', section.rows]]);
-}
-
-/** Check the design-plane height contract without resolving auto again or sampling viewport fonts. */
-function sectionHeight(section) {
-    const detailed = section.layout === 'detailed';
-    const columns = detailed ? 1 : 3;
-    let height = 72 + 24;
-
-    for (const rows of sectionBlocks(section).values()) {
-        if (section.layout === 'grouped') height += 44;
-
-        for (let start = 0; start < rows.length; start += columns) {
-            let wraps = 0;
-
-            for (const row of rows.slice(start, start + columns)) {
-                const name = Math.ceil(row.name.length / (detailed ? 92 : 52)) - 1;
-                const text = row.selector.length + (row.version ? row.version.length + 3 : 0);
-                const release = Math.ceil(text / (detailed ? 58 : 52)) - 1;
-                wraps = Math.max(wraps, detailed ? Math.max(name, release) : name + release);
-            }
-
-            height += 82 + 21 * wraps;
-        }
-    }
-
-    return height;
-}
-
-/** Preserve the producer's resolved layout and reading order at every viewport size. */
-function renderSections() {
-    const host = document.querySelector('#publication-sections');
-    host.replaceChildren();
-
-    for (const section of app.state.sections ?? []) {
-        if (app.domain !== null && app.domain !== section.domain) continue;
-
-        const panel = document.createElement('section');
-        panel.dataset.sectionId = section.id;
-        panel.dataset.layout = section.layout;
-        const heading = document.createElement('h2');
-        heading.textContent = `${section.label} / ${sectionCaption(section)}`;
-        panel.append(heading);
-
-        for (const [label, rows] of sectionBlocks(section)) {
-            if (section.layout === 'grouped') {
-                const title = document.createElement('h3');
-                title.textContent = groupCaption(section.provider, label, rows);
-                panel.append(title);
-            }
-
-            const list = document.createElement('ul');
-            for (const row of rows) list.append(publicationItem(section, row));
-
-            panel.append(list);
-        }
-
-        host.append(panel);
-    }
-}
-
-/** Render a keyboard and narrow-screen alternative to the spatial graph. */
-function renderNavigation() {
-    renderSections();
-    const list = document.querySelector('#node-list');
-    list.replaceChildren();
-    const nodes = app.state.nodes.filter(node => node.kind !== 'domain' &&
-        (app.domain === null || node.domain === app.domain || node.domain == null));
-    const featured = app.state.presentation?.featured ?? [];
-    const rank = node => featured.includes(node.id) ? featured.indexOf(node.id) : featured.length;
-    nodes.sort((left, right) => rank(left) - rank(right));
-
-    for (const node of nodes) {
-        const item = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = node.label;
-        button.dataset.nodeId = node.id;
-        button.addEventListener('click', () => openDetails(node));
-        const summary = document.createElement('p');
-        summary.textContent = node.summary ?? '';
-        const stack = document.createElement('small');
-        stack.textContent = (node.display_stack ?? []).join(' / ');
-        item.append(button, summary, stack);
-        list.append(item);
-    }
-
-    const presentation = app.state.presentation ?? {};
-    const context = document.querySelector('#profile-context');
-    context.replaceChildren();
-    const groups = app.state.profile.variant === 'organization' ? [] : [
-        ['Languages and tools', [...(presentation.main_stack ?? []), ...(presentation.supporting_stack ?? [])]],
-        ['Interests', (app.state.interests ?? []).map(value => value.label)],
-        ['Learning', (app.state.learning ?? []).map(value => value.label)],
-        ['Platforms', presentation.platforms ?? []],
-        ['Hardware', (presentation.hardware ?? []).map(value => `${value.label}: ${value.detail}`)],
-    ];
-
-    for (const [label, values] of groups) {
-        if (!values.length) continue;
-
-        const heading = document.createElement('h3');
-        heading.textContent = label;
-        const text = document.createElement('p');
-        text.textContent = values.join(' / ');
-        context.append(heading, text);
-    }
-
-    for (const note of app.state.profile.variant === 'organization' ? [] : [presentation.platform_note, presentation.learning_note]) {
-        if (!note) continue;
-
-        const text = document.createElement('p');
-        text.textContent = note;
-        context.append(text);
-    }
-
-    for (const membership of app.state.profile.variant === 'organization' ? [] : app.state.learning ?? []) {
-        if (!safePublicUrl(membership.url)) continue;
-
-        const link = document.createElement('a');
-        link.href = membership.url;
-        link.rel = 'noreferrer';
-        link.textContent = membership.label;
-        const paragraph = document.createElement('p');
-        paragraph.append(link);
-        context.append(paragraph);
-    }
-}
-
-/** Same bound as the generator and the artifact validator. */
-const MAX_HISTORY_ENTRIES = 1024;
-
-/** Validate the complete producer protocol before publishing any selectable history entries. */
-function validatedHistoryEntries(index) {
-    if (![3, 4].includes(index?.schema_version) || !Array.isArray(index.states) || index.states.length > MAX_HISTORY_ENTRIES ||
-        (index.timeline !== undefined && index.timeline !== 'timeline.json')) {
-        throw new Error('Unsupported history format or capacity; run the explicit migration tool');
-    }
-
-    const identities = new Set();
-
-    for (const entry of index.states) {
-        if (typeof entry?.hash !== 'string' || !/^[a-f0-9]{16,64}$/i.test(entry.hash)) {
-            throw new Error('Invalid history hash');
-        }
-
-        if (index.schema_version === 4 ? ![3, 4].includes(entry.state_schema) : entry.state_schema !== undefined) {
-            throw new Error('Invalid history entry schema');
-        }
-
-        // Native semantic identifiers are uppercase; archive filenames are canonical lowercase.
-        const identity = entry.hash.toLowerCase();
-
-        if (entry.file !== `${identity}.json` || identities.has(identity)) {
-            throw new Error('Invalid history filename or duplicate identity');
-        }
-
-        identities.add(identity);
-    }
-
-    return index.states;
-}
-
-/** Accept a real ISO calendar day only. */
-function isDay(value) {
-    const time = typeof value === 'string' ? Date.parse(`${value}T00:00:00Z`) : NaN;
-
-    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
-}
-
-/** Apply one daily change. It must match the inventory left by all earlier ones. */
-function replayChange(change, projects, packages) {
-    const named = value => typeof value === 'string' && value !== '';
-    const keys = Object.keys(change).filter(key => !['date', 'kind', 'id'].includes(key)).sort().join();
-
-    if (!named(change.id)) return false;
-
-    if (['project-added', 'project-removed'].includes(change.kind)) {
-        const added = change.kind === 'project-added';
-
-        if (keys !== (added ? 'label' : '') || (added && !named(change.label))) return false;
-        if (!added) return projects.delete(change.id);
-
-        return !projects.has(change.id) && Boolean(projects.add(change.id));
-    }
-
-    const key = JSON.stringify([change.provider, change.id]);
-    const channels = packages.get(key);
-
-    if (!Object.hasOwn(PROVIDER_LABELS, change.provider)) return false;
-    if (change.kind === 'package-removed') return keys === 'provider' && packages.delete(key);
-    if (change.kind === 'package-added') return keys === 'provider' && !channels && Boolean(packages.set(key, new Map()));
-
-    const { channel, from, to } = change;
-
-    if (!['baseline', 'version'].includes(change.kind) || !channels || !named(channel) || from === to ||
-        !['channel,from,provider', 'channel,provider,to', 'channel,from,provider,to'].includes(keys) ||
-        [from, to].some(value => value !== undefined && !named(value)) ||
-        (change.kind === 'baseline' && from !== undefined) || channels.get(channel) !== from) return false;
-
-    if (to === undefined) channels.delete(channel);
-    else channels.set(channel, to);
-
-    return true;
-}
-
-/** Check daily numbers and changes with the generator's own replay rules. */
-function validatedTimeline(timeline) {
-    const { dates, series, changes, since = {} } = timeline ?? {};
-
-    if (timeline?.schema_version !== 1 || ![dates, series, changes].every(Array.isArray) ||
-        !dates.every((date, index) => isDay(date) && (index === 0 || dates[index - 1] < date))) {
-        throw new Error('Invalid history timeline');
-    }
-
-    const positions = new Map(dates.map((date, index) => [date, index]));
-    const known = Object.keys(PROVIDER_LABELS);
-    const only = (value, ...keys) => Object.keys(value).every(key => keys.includes(key));
-    const counters = new Set(series.map(row => JSON.stringify([row?.provider, row?.id, row?.kind, row?.period])));
-    const projects = new Set();
-    const packages = new Map();
-    let last = 0;
-
-    const valid = only(timeline, 'schema_version', 'dates', 'since', 'series', 'changes') &&
-        counters.size === series.length && series.every(row => known.includes(row.provider) &&
-        only(row, 'provider', 'id', 'kind', 'period', 'values') &&
-        [row.id, row.kind, row.period].every(value => typeof value === 'string' && value) &&
-        Array.isArray(row.values) && row.values.length === dates.length &&
-        row.values.every(value => value === null || (Number.isSafeInteger(value) && value >= 0))) &&
-        Object.entries(since).every(([provider, periods]) => known.includes(provider) &&
-            Object.keys(periods).length > 0 && Object.entries(periods).every(([end, start]) => positions.has(end) && positions.has(start) && start < end)) &&
-        changes.every(change => {
-            const position = positions.get(change?.date) ?? -1;
-            const ordered = position >= last;
-
-            last = position;
-
-            return ordered && replayChange(change, projects, packages);
-        });
-
-    if (!valid) throw new Error('Invalid history timeline');
-
-    return timeline;
-}
-
-/** Describe the exact numbers and changes of one recorded day. */
-function dayCaption(timeline, date) {
-    const position = timeline.dates.indexOf(date);
-    const totals = new Map();
-
-    for (const { provider, kind, period, values } of timeline.series) {
-        if (kind !== 'downloads' || period !== 'lifetime' || values[position] === null) continue;
-
-        totals.set(provider, (totals.get(provider) ?? 0) + values[position]);
-    }
-
-    const parts = [...totals].map(([provider, total]) => `${PROVIDER_LABELS[provider]} ${total.toLocaleString('en-US')} downloads`);
-    // A release appears in the newest version and in its line, so count packages.
-    const today = timeline.changes.filter(change => change.date === date && change.kind !== 'baseline');
-    const count = kinds => new Set(today.filter(change => kinds.includes(change.kind))
-        .map(change => JSON.stringify([change.kind, change.provider, change.id]))).size;
-
-    for (const [name, kinds] of [
-        ['updated', ['version']], ['added', ['project-added', 'package-added']],
-        ['removed', ['project-removed', 'package-removed']],
-    ]) {
-        const number = count(kinds);
-
-        if (number) parts.push(`${number} ${name}`);
-    }
-
-    return [date, ...parts].join(' / ');
-}
-
-/** Offer every recorded day with the full state that lies closest to it. */
-function historyChoices(entries, timeline) {
-    if (!timeline) {
-        return entries.map(entry => {
-            const hash = entry.hash.toLowerCase();
-
-            return { value: hash, label: `${entry.generated_at ?? 'Snapshot'} / ${hash.slice(0, 8)}`, entry };
-        });
-    }
-
-    const states = entries
-        .map(entry => ({ entry, day: new Date(entry.generated_at).toISOString().slice(0, 10) }))
-        .map(state => ({ ...state, time: Date.parse(state.day) }))
-        .sort((left, right) => Date.parse(left.entry.generated_at) - Date.parse(right.entry.generated_at));
-
-    if (!states.length) return [];
-
-    let position = 0;
-
-    // Days and states are both in time order, so the closest state only moves forward.
-    return timeline.dates.map(date => {
-        const distance = index => Math.abs(states[index].time - Date.parse(date));
-
-        while (position + 1 < states.length && distance(position + 1) <= distance(position)) position += 1;
-
-        const { entry, day } = states[position];
-        const caption = () => dayCaption(timeline, date) + (day === date ? '' : ` / field from ${day}`);
-
-        return { value: date, label: date, entry, caption };
-    }).reverse();
-}
-
-/** Load only validated local snapshot names; history never redirects fetches. */
-async function loadHistory() {
-    const select = document.querySelector('#history-select');
-    const files = new Map();
-
-    try {
-        const response = await fetch('./history/index.json', { redirect: 'error' });
-
-        if (!response.ok) return;
-
-        const index = await response.json();
-        const entries = validatedHistoryEntries(index);
-        let timeline;
-
-        if (index.timeline) {
-            const record = await fetch(`./history/${index.timeline}`, { redirect: 'error' });
-
-            if (!record.ok) throw new Error('Daily history unavailable');
-
-            timeline = validatedTimeline(await record.json());
-        }
-
-        for (const choice of historyChoices(entries, timeline)) {
-            files.set(choice.value, choice);
-
-            const option = document.createElement('option');
-            option.value = choice.value;
-            option.textContent = choice.label;
-            select.append(option);
-        }
-    } catch {
-        // An absent archive does not invalidate the current profile.
-        select.disabled = true;
-
-        return;
-    }
-
-    let request = 0;
-    select.disabled = files.size === 0;
-    document.querySelector('#archive-close').addEventListener('click', () => {
-        select.value = '';
-        select.dispatchEvent(new Event('change'));
-    });
-
-    select.addEventListener('change', async () => {
-        const currentRequest = ++request;
-        const selected = select.value;
-
-        try {
-            if (selected && !files.has(selected)) throw new Error('Unknown history selection');
-
-            const { entry, caption } = files.get(selected) ?? {};
-            const path = entry ? `./history/${entry.file}` : './profile-state.json';
-            const response = await fetch(path, { redirect: 'error' });
-
-            if (!response.ok) throw new Error('Snapshot unavailable');
-
-            const state = validateState(await response.json());
-            if (entry && (state.schema_version !== (entry.state_schema ?? 3) ||
-                state.semantic_hash !== entry.hash)) {
-                throw new Error('Snapshot identity mismatch');
-            }
-
-            if (currentRequest !== request) return;
-
-            showState(state, selected, caption?.());
-        } catch {
-            if (currentRequest !== request) return;
-
-            select.value = app.archive;
-            stateLabel.textContent = 'SNAPSHOT UNAVAILABLE';
-        }
-    });
-}
-
-/** Check optional collections before a malformed archive can replace the active graph. */
-function optionalList(values, accepts) {
-    return values == null || (Array.isArray(values) && values.every(accepts));
-}
-
-/** Presentation text is consumed as plain strings by the inspector and navigation. */
-function isText(value) {
-    return typeof value === 'string';
-}
-
-/** Leading projects must exist in the same snapshot, so an older one cannot point elsewhere. */
-function validFeatured(state) {
-    const featured = state.presentation?.featured ?? [];
-    const projects = new Set(state.nodes.filter(node => node?.kind === 'project').map(node => node.id));
-
-    return Array.isArray(featured) && featured.length <= 4 && new Set(featured).size === featured.length &&
-        featured.every(id => projects.has(id));
-}
-
-/** Only technology relationships carry a purpose, always as one short line. */
-function validPurpose(edge) {
-    if (edge.purpose === undefined) return true;
-
-    return ['implemented-with', 'integrates', 'targets'].includes(edge.kind) && edge.purpose !== '' &&
-        publicationLabel(edge.purpose) && new TextEncoder().encode(edge.purpose).length <= 80;
-}
-
-/** Reject malformed presentation fields before any visible view is replaced. */
-function validatePresentation(state) {
-    const { presentation, profile } = state;
-    const handle = profile.variant === 'organization' ? profile.organization : profile.username;
-    const labeled = value => isText(value?.label);
-    const text = [
-        state.generated_at, profile.tagline, profile.maintainer?.username, profile.maintainer?.role,
-        presentation?.platform_note, presentation?.learning_note,
-    ];
-
-    if (text.some(value => value != null && !isText(value)) ||
-        (handle != null && (!isText(handle) || !handle.isWellFormed())) ||
-        (presentation?.publication_layout !== undefined &&
-            !['legacy', 'compact', 'detailed'].includes(presentation.publication_layout)) ||
-        !validFeatured(state) ||
-        !optionalList(presentation?.main_stack, isText) ||
-        !optionalList(presentation?.supporting_stack, isText) ||
-        !optionalList(presentation?.platforms, isText) ||
-        !optionalList(presentation?.hardware, value => labeled(value) && isText(value.detail)) ||
-        !optionalList(state.interests, labeled) || !optionalList(state.learning, labeled) ||
-        !optionalList(state.organizations, value => isText(value?.id))) {
-        throw new Error('Invalid snapshot presentation');
-    }
-}
-
-/** Public identifiers retain their display spelling, even if lookup folds a provider-local alias. */
-function publicationIdentity(provider, name) {
-    if (!isText(name) || !/^[a-zA-Z0-9_@.:\-+~/]{1,214}$/.test(name)) return null;
-
-    const parts = name.split('/');
-    if (parts.some(part => !part || part === '.' || part === '..')) return null;
-
-    const lower = name.toLowerCase();
-    const pair = /^[\w.-]+\/[\w.-]+$/.test(name);
-
-    switch (provider) {
-        case 'nuget': return name.length <= 100 && /^\w+(?:[.-]\w+)*$/.test(name) ? lower : null;
-        case 'npm':
-            return !['node_modules', 'favicon.ico'].includes(name) &&
-                /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/.test(name) ? name : null;
-        case 'crates-io': return /^[a-z][\w-]{0,63}$/i.test(name) ? lower : null;
-        case 'pypi': return /^[\da-z](?:[\w.-]*[\da-z])?$/i.test(name) ? lower.replace(/[._-]+/g, '-') : null;
-        case 'go-modules':
-            // Go excludes Windows short names only before the first dot in each component.
-            return /^(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(parts[0]) &&
-                parts.every(part => /^[\w.~-]+$/.test(part) && !part.startsWith('.') && !part.endsWith('.') &&
-                    !/~\d+$/.test(part.split('.', 1)[0])) ? name : null;
-        case 'mcp-registry': return /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:\/[\w.-]+)+$/.test(name) ? name : null;
-        case 'packagist': return pair && name === lower ? name : null;
-        case 'hex': return /^[a-z0-9_]+$/.test(name) ? name : null;
-        case 'opam': return /^[\w+-]+$/.test(name) && /[a-z]/i.test(name) ? name : null;
-        case 'luarocks': return pair ? name : null;
-        case 'maven-central': return /^[\w-]+(?:\.[\w-]+)*:(?!\.{1,2}$)[\w.-]+$/.test(name) ? name : null;
-        case 'github-releases': return pair ? lower : null;
-        case 'ghcr':
-        case 'docker-hub':
-            return name.includes('/') && name.split('/').every(part =>
-                /^[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?$/.test(part)) ? name : null;
-        case 'vscode-marketplace':
-        case 'open-vsx': return /^[\w-]+\.[\w-]+$/.test(name) ? provider === 'open-vsx' ? name : lower : null;
-        case 'homebrew':
-            return /^(?:formula|cask)\/[a-zA-Z\d][\w.+-]*(?:@[a-zA-Z\d][\w.+-]*)?$/.test(name) ? name : null;
-        case 'winget': return /^[\w-]+(?:\.[\w-]+)+$/.test(name) ? name : null;
-        default: return null;
-    }
-}
-
-/** Slashes in a release tag are data, never extra segments on a public destination. */
-function releaseSegment(value) {
-    return encodeURIComponent(value).replaceAll('!', '%21');
-}
-
-/** Reject traversal before encoding, including in tags that may contain several path components. */
-function releaseToken(provider, value) {
-    // Only Homebrew needs room for multiple comma-separated digests in one cask version.
-    const limit = provider === 'homebrew' ? 256 : 128;
-
-    return isText(value) && value.length <= limit && /^[a-zA-Z0-9._+~:/,@!\-]+$/.test(value) &&
-        value.split('/').every(part => part && part !== '.' && part !== '..');
-}
-
-/** Compare exact bytes so URL parsing cannot hide credentials, encoded aliases or extra path components. */
-function validDestination(provider, name, version, url) {
-    const identity = publicationIdentity(provider, name);
-    if (!identity || !releaseToken(provider, version) || !isText(url)) return false;
-
-    const tag = releaseSegment(version);
-
-    switch (provider) {
-        case 'nuget': return url === `https://www.nuget.org/packages/${name}/${tag}`;
-        case 'npm': return url === `https://www.npmjs.com/package/${name}/v/${tag}`;
-        case 'crates-io': return url === `https://crates.io/crates/${name}/${tag}`;
-        case 'pypi': return url === `https://pypi.org/project/${identity}/${tag}/`;
-        case 'go-modules': return url === `https://pkg.go.dev/${name}@${tag}`;
-        case 'packagist': return url === `https://packagist.org/packages/${name}`;
-        case 'hex': return url === `https://hex.pm/packages/${name}/${tag}`;
-        case 'opam': return url === `https://opam.ocaml.org/packages/${name}/${name}.${tag}/`;
-        case 'luarocks': return url === `https://luarocks.org/modules/${name}`;
-        case 'maven-central': return url === `https://central.sonatype.com/artifact/${name.replace(':', '/')}/${tag}`;
-        case 'github-releases': return url === `https://github.com/${name}/releases/tag/${tag}`;
-        case 'ghcr': {
-            const [owner, ...parts] = name.split('/');
-            const path = `${owner}/packages/container/package/${releaseSegment(parts.join('/'))}`;
-
-            return url === `https://github.com/orgs/${path}` || url === `https://github.com/users/${path}`;
-        }
-        case 'docker-hub': return url === `https://hub.docker.com/r/${name}`;
-        case 'vscode-marketplace': return url === `https://marketplace.visualstudio.com/items?itemName=${name}`;
-        case 'open-vsx': return url === `https://open-vsx.org/extension/${name.replace('.', '/')}/${tag}`;
-        case 'homebrew': return url === `https://formulae.brew.sh/${name}`;
-        case 'winget': {
-            const revision = url.match(/\/tree\/([0-9a-fA-F]{40})\//)?.[1];
-            const path = `${name[0].toLowerCase()}/${name.replaceAll('.', '/')}/${tag}`;
-
-            return Boolean(revision) &&
-                url === `https://github.com/microsoft/winget-pkgs/tree/${revision}/manifests/${path}`;
-        }
-        case 'mcp-registry': {
-            const server = releaseSegment(name);
-
-            return url === `https://registry.modelcontextprotocol.io/v0.1/servers/${server}/versions/${tag}`;
-        }
-        default: return false;
-    }
-}
-
-/** Match the producer's UTF-8 byte budget without accepting invalid surrogate replacements. */
-function publicationLabel(value) {
-    return isText(value) && value.length <= 214 && value.isWellFormed() && value.trim() === value &&
-        !/\p{Cc}/u.test(value) && new TextEncoder().encode(value).length <= 214;
-}
-
-/** Admit exactly the known fields. Optional ones are absent instead of empty. */
-function hasFields(value, required, optional) {
-    const keys = Object.keys(value);
-
-    return required.every(key => keys.includes(key)) &&
-        keys.every(key => required.includes(key) || optional.includes(key));
-}
-
-/** Counters keep the source's own unit and period, which are shown as text. */
-function validMetrics(metrics) {
-    const text = value => isText(value) && /^[\x20-\x7e]{1,512}$/.test(value);
-
-    return Array.isArray(metrics) && metrics.length > 0 && metrics.length <= 32 && metrics.every(metric =>
-        metric && hasFields(metric, ['kind', 'period', 'value'], []) && text(metric.kind) && text(metric.period) &&
-        Number.isInteger(metric.value) && metric.value >= 0);
-}
-
-/** A plan or unsuccessful selection must never inherit an older version or destination. */
-function validPublicationRow(provider, row) {
-    const required = ['name', 'label', 'group', 'selector', 'version', 'url', 'status', 'deprecated', 'verified'];
-    if (!row || !hasFields(row, required, ['summary', 'metrics']) ||
-        (row.summary !== undefined && (!row.summary || !publicationLabel(row.summary))) ||
-        (row.metrics !== undefined && !validMetrics(row.metrics)) || !publicationLabel(row.label) || !row.label ||
-        !publicationLabel(row.group) || !releaseToken(provider, row.selector) ||
-        (row.verified && provider !== 'npm') || typeof row.verified !== 'boolean' || typeof row.deprecated !== 'boolean') return false;
-
-    if (row.status === 'live' || row.status === 'fallback') {
-        return validDestination(provider, row.name, row.version, row.url);
-    }
-
-    return ['planned', 'missing', 'invalid', 'unavailable', 'withdrawn'].includes(row.status) &&
-        row.version === '' && row.url === null && !row.verified && !row.deprecated && row.metrics === undefined;
-}
-
-/** Only package and module providers contribute to the graph's package inventory. */
-function sectionPackageCount(sections = []) {
-    const providers = new Set([
-        'nuget', 'npm', 'crates-io', 'pypi', 'go-modules', 'packagist', 'hex', 'opam', 'luarocks', 'maven-central',
-    ]);
-
-    return sections.reduce((total, section) => total + (providers.has(section.provider) ? section.count : 0), 0);
-}
-
-/** Validate the resolved projection before history can detach the active inspector. */
-function validateSections(state) {
-    const { sections } = state;
-    const packages = state.nodes.filter(node => node?.kind === 'package');
-
-    if (state.schema_version === 3 && sections === undefined) {
-        if (state.stats.package_count !== undefined && state.stats.package_count !== packages.length) {
-            throw new Error('Invalid legacy publication package count');
-        }
-
-        return;
-    }
-
-    if (state.schema_version !== 4 || !Array.isArray(sections) || sections.length > 512 || !sections.length) {
-        throw new Error('Invalid publication sections');
-    }
-
-    const ids = new Set();
-    const members = new Map();
-    const domains = new Set(state.nodes.filter(node => node?.kind === 'domain').map(node => node.id));
-    for (const node of packages) {
-        const identity = publicationIdentity('nuget', node.label);
-        const key = JSON.stringify(['nuget', identity]);
-        if (!identity || members.has(key)) throw new Error('Invalid publication package identity');
-
-        members.set(key, { section: null });
-    }
-
-    let rows = 0;
-
-    for (const section of sections) {
-        if (!isText(section?.id) || section.id.length > 128 || !/^[\w-]+(?:\/[\w-]+)?$/.test(section.id) ||
-            !hasFields(section, ['id', 'domain', 'label', 'provider', 'layout', 'rows', 'count'], ['project']) ||
-            ids.has(section.id) || !publicationLabel(section.label) ||
-            !section.label || !isText(section.domain) || !domains.has('domain:' + section.domain) ||
-            (section.project !== undefined && !state.nodes.some(node => node?.kind === 'project' &&
-                node.id === 'project:' + section.project && node.domain === section.domain &&
-                node.visibility === 'public')) ||
-            !['grouped', 'compact', 'detailed'].includes(section.layout) ||
-            !Array.isArray(section.rows) || !section.rows.length) {
-            throw new Error('Invalid publication section');
-        }
-
-        rows += section.rows.length;
-        if (rows > 4096) throw new Error('Invalid publication capacity');
-
-        ids.add(section.id);
-        const groups = new Set();
-        let previous;
-
-        for (const row of section.rows) {
-            const identity = publicationIdentity(section.provider, row?.name);
-            if (!identity || !validPublicationRow(section.provider, row)) throw new Error('Invalid publication row');
-
-            const key = JSON.stringify([section.provider, identity]);
-            const member = members.get(key) ?? { section, row, selectors: new Set() };
-
-            if (member.section !== section || member.row.name !== row.name || member.row.label !== row.label ||
-                member.row.group !== row.group || member.row.summary !== row.summary ||
-                member.selectors.has(row.selector) ||
-                (member.row.status === 'planned') !== (row.status === 'planned')) {
-                throw new Error('Ambiguous publication member');
-            }
-
-            members.set(key, member);
-            member.selectors.add(row.selector);
-
-            if (section.layout === 'grouped' && previous !== row.group) {
-                if (groups.has(row.group)) throw new Error('Invalid publication grouping');
-
-                groups.add(row.group);
-                previous = row.group;
-            }
-        }
-
-        if (section.count !== publishedCount(section.provider, section.rows)) {
-            throw new Error('Invalid publication count');
-        }
-    }
-
-    const additional = sectionPackageCount(sections);
-    if (state.stats.package_count !== packages.length + additional ||
-        (additional && state.stats.package_downloads != null)) {
-        throw new Error('Invalid publication package totals');
-    }
-
-    const height = sections.reduce((total, section) => total + sectionHeight(section), 0);
-
-    if (state.canvas.height < 640 + Math.ceil(height * state.canvas.width / 1800)) {
-        throw new Error('Invalid publication canvas height');
-    }
-}
-
-/** Reject invalid snapshot geometry before replacing the active graph. */
-function validateState(state) {
-    if (![3, 4].includes(state?.schema_version) || !Array.isArray(state.nodes) ||
-        !Array.isArray(state.edges) || !state.canvas ||
-        !state.profile || !['personal', 'organization'].includes(state.profile.variant) ||
-        !state.stats || typeof state.mode !== 'string' || state.nodes.length > 512 || state.edges.length > 8192 ||
-        !isText(state.semantic_hash) || !/^[a-f0-9]{16,64}$/i.test(state.semantic_hash)) {
-        throw new Error('Invalid state');
-    }
-
-    if (state.profile.variant === 'organization' && (
-        (state.interests?.length ?? 0) > 0 || (state.learning?.length ?? 0) > 0 ||
-        (state.presentation?.hardware?.length ?? 0) > 0 || (state.presentation?.platforms?.length ?? 0) > 0 ||
-        state.stats.private_repository_count != null ||
-        state.nodes.some(node => node.kind === 'interest' ||
-            (node.kind === 'domain' && node.scope !== 'organization')))) {
-        throw new Error('Organization state contains personal content');
-    }
-
-    validatePresentation(state);
-    validateSections(state);
-    const { width, height } = state.canvas;
-
-    if ((state.canvas.motion_seconds != null && !Number.isFinite(state.canvas.motion_seconds)) ||
-        ![width, height].every(value => Number.isFinite(value) && value > 0 && value <= 100000)) {
-        throw new Error('Invalid canvas');
-    }
-
-    const identifiers = new Set();
-
-    for (const node of state.nodes) {
-        if (!node || typeof node.id !== 'string' || identifiers.has(node.id) ||
-            (node.icon != null && (!isText(node.icon) ||
-                !(Object.hasOwn(BUILTIN_ICONS, node.icon) ||
-                    Object.hasOwn(state.icons ?? {}, node.icon)))) ||
-            (node.radius != null && (!Number.isFinite(node.radius) || node.radius <= 0)) ||
-            (node.surface_label != null && !isText(node.surface_label)) ||
-            (node.summary != null && !isText(node.summary)) ||
-            (node.scope != null && !isText(node.scope)) || (node.kind != null && !isText(node.kind)) ||
-            !optionalList(node.display_stack, isText) || !optionalList(node.tags, isText) ||
-            !optionalList(node.details, isText) || (node.domain != null && !isText(node.domain)) ||
-            typeof node.label !== 'string' || !Number.isFinite(node.x) || !Number.isFinite(node.y) ||
-            node.x < 0 || node.y < 0 || node.x > width || node.y > height) {
-            throw new Error('Invalid node');
-        }
-
-        identifiers.add(node.id);
-    }
-
-    if (!state.nodes.length || state.edges.some(edge => !identifiers.has(edge.from) ||
-        !identifiers.has(edge.to) || !validPurpose(edge) || !Number.isFinite(edge.weight) ||
-        edge.weight < 0 || edge.weight > 1)) {
-        throw new Error('Invalid edge');
+/** Read an archived state and check that it is the one that the index names. */
+async function loadArchive(entry) {
+    const state = validateState(await fetchJson(`./history/${entry.file}`));
+
+    if (state.schema_version !== (entry.state_schema ?? 3) || state.semantic_hash !== entry.hash) {
+        throw new Error('Snapshot identity mismatch');
     }
 
     return state;
 }
 
+/** Load only validated local snapshot names; history never redirects fetches. */
+async function loadHistory() {
+    try {
+        const index = await fetchJson('./history/index.json', { cache: 'no-cache' });
+        const entries = validatedHistoryEntries(index);
+        const timeline = index.timeline ?
+            validatedTimeline(await fetchJson(`./history/${index.timeline}`, { cache: 'no-cache' })) : null;
+
+        app.playback.setChoices(playbackChoices(entries, timeline, app.published), timeline);
+        app.timeline = timeline;
+    } catch {
+        // An absent archive does not invalidate the current profile.
+        return;
+    }
+
+    renderStatus();
+    updateSections();
+}
+
+/** Name the generator in the footer, if its record is published. */
+async function loadVersion() {
+    try {
+        const { generator_version: version } = await fetchJson('./build-meta.json');
+        if (/^[\w.+-]{1,40}$/.test(version)) {
+            document.querySelector('#version-label').textContent = `Sourcefield ${version}`;
+        }
+    } catch {
+        // The version is a detail that the page does not need.
+    }
+}
+
 boot().catch(() => {
-    engineLabel.textContent = 'FIELD INITIALIZATION FAILED';
-    stateLabel.textContent = 'PROFILE DATA UNAVAILABLE';
+    document.querySelector('#profile-name').textContent = 'Profile unavailable';
+    document.querySelector('#profile-tagline').textContent = 'The published data could not be loaded.';
+    document.querySelector('#engine-label').textContent = 'Field not started';
 });

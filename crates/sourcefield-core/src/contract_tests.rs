@@ -356,6 +356,50 @@ fn invalid_state_geometry_is_rejected() {
 }
 
 #[test]
+fn readme_links_lead_to_addresses_of_the_published_state() {
+    let config = config();
+    let state = serde_json::to_string(&build_state(&config, &snapshot(), "test").unwrap()).unwrap();
+    let markdown = [
+        crate::render_project_readme(&config),
+        crate::render_package_readme_prepared(&config),
+    ]
+    .concat();
+
+    let links = markdown
+        .split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')'))
+        .map(|(link, _)| link)
+        .collect::<Vec<_>>();
+
+    assert!(!links.is_empty());
+    for link in links {
+        assert!(state.contains(&format!("\"{link}\"")), "{link}");
+    }
+}
+
+#[test]
+fn hardware_symbols_are_optional_and_come_from_a_closed_set() {
+    let parse = |icon: &str| {
+        let entry = format!(r#"{{"label":"Machine","detail":"Details"{icon}}}"#);
+
+        serde_json::from_str::<crate::HardwareConfig>(&entry)
+            .map(|value| serde_json::to_string(&value).unwrap() == entry)
+    };
+
+    for known in [
+        "",
+        r#","icon":"chip""#,
+        r#","icon":"laptop""#,
+        r#","icon":"server""#,
+    ] {
+        assert!(parse(known).unwrap(), "{known} changes when written again");
+    }
+
+    assert!(parse(r#","icon":"moon""#).is_err());
+}
+
+#[test]
 fn authorized_snapshot_count_survives_cli_opt_in_without_config_mutation() {
     for count in [0, 27] {
         let config = config();

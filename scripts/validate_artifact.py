@@ -367,6 +367,9 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
     if presentation.get("featured", []) != authored.get("featured", []):
         fail("state featured projects differ from configuration")
 
+    if presentation.get("hardware", []) != authored.get("hardware", []):
+        fail("state hardware differs from configuration")
+
     validate_connections(config, edges, id_set)
 
     if presentation.get("curves", {}) != authored.get("curves", {}):
@@ -567,7 +570,7 @@ def validate_readme_and_site(root: Path, config: dict[str, Any], assets: Path | 
     html = html_path.read_text(encoding="utf-8")
     parser = HtmlResources()
     parser.feed(html)
-    if parser.scripts != ["./app.js"]:
+    if parser.scripts != ["./theme.js", "./app.js"]:
         fail(f"Pages scripts must remain local; found {parser.scripts}")
 
     if parser.styles != ["./app.css"]:

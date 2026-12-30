@@ -362,7 +362,7 @@ async function checkScene(context, base, state) {
     const paused = await page.evaluate(readSceneIcons);
     assert.ok(paused.every(icon => icon.motion.every(motion => motion.state === 'paused')));
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     const light = await page.evaluate(readSceneIcons);
     const themed = nodes.filter(node => node.icon.startsWith('builtin:'));
     for (const node of themed) {

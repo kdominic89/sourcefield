@@ -187,6 +187,38 @@ featured = ["project:example-labs/database", "project:editor-theme"]
 Profiles that omit these fields keep their output and history identity. Generators before 0.3.0
 reject them. Upgrade every importer before adding a connection to a shared manifest.
 
+## Sections of the interactive page
+
+The page shows a section as soon as the published data has content for it. An empty section is
+hidden together with its link in the navigation. There is no switch for single sections.
+
+| Section | Needs |
+| --- | --- |
+| Projects | At least one project |
+| Packages | A NuGet group or a distribution section |
+| Activity | Contributions of a personal profile, or a [daily history](#profile-history) with changes |
+| Setup | Stack, hardware, platforms, interests or learning of a personal profile |
+
+- Leading projects come first. Up to three of them get large cards once the profile has at least
+  ten projects. Every card opens the details of its project, and the address in the browser then
+  leads back to the same entry.
+- Packages shows the install command of the selected library and version. Open VSX and the MCP
+  Registry have no common command, so the page says where the steps are listed.
+- A distribution section without a `project` is a library of its own. It appears in the field and
+  under Packages, but gets no project card.
+- NuGet is the only source with lifetime downloads for the curve. Other counters keep their period
+  in the package details and are never added up.
+
+A machine in the hardware list may name a symbol. Use `chip`, `laptop` or `server`. The page draws
+a chip without it, and the README artwork does not use it.
+
+```toml
+[[presentation.hardware]]
+label = "Example Host"
+detail = "For self-hosting"
+icon = "server"
+```
+
 ## Input consistency
 
 A profile must produce at least one node. List each GitHub organization once, ignoring case.

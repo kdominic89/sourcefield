@@ -13,6 +13,8 @@ const FOCAL = 1 / Math.tan(15 * Math.PI / 180);
 const UNIT = 1 / 70;
 /** Families above this size use two sides or two rings. */
 const LARGE = 12;
+/** Least distance in pixels between entries of a ring that show their names. */
+const NAME_ROOM = 48;
 
 export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
@@ -480,8 +482,8 @@ function focusOwner(plan, owner) {
         plan.items.set(member.id, {
             point: shift(item.point, Math.cos(angle) * world * part * (narrow ? 1.2 : 1),
                 -Math.sin(angle) * world * .92 * part),
-            // Phones have no room for many names around the ring. The details list them.
-            mode: narrow && members.length > 10 ? 'dot' : 'below', dim: 1,
+            // Without room for its name, an entry shows it on demand only. The details list all of them.
+            mode: (narrow && members.length > 10) || room < NAME_ROOM ? 'dot' : 'below', dim: 1,
             size: Math.min(narrow ? (double ? 28 : 32) : double ? 46 : 54, Math.max(10, room)),
         });
     }));

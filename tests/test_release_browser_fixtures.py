@@ -84,6 +84,8 @@ class IconFixtureTests(unittest.TestCase):
                         self.assertEqual(config["domains"][0]["icon"], "browser-hub")
                         self.assertEqual(len(config["icons"]["browser-hub"]["layers"]), 2)
                         self.assertEqual(len(config["presentation"]["curves"]), 1)
+                        machines = [machine.get("icon") for machine in config["presentation"].get("hardware", [])]
+                        self.assertIn(machines, [[], ["server", None, None]])
                         family = config["publications"][0]
                         self.assertGreater(len(family["packages"]), 1)
                         planned = family["family_info"]["planned"][0]["id"]

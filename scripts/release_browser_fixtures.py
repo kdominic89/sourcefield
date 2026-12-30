@@ -168,6 +168,8 @@ def publication_fixture(source: Path, destination: Path, layout: str) -> Path:
     text = destination.read_text(encoding="utf-8")
     text = text.replace("[[domains]]", '[[domains]]\nicon = "browser-hub"', 1)
     text = text.replace("[presentation]", f'[presentation]\npublication_layout = "{layout}"', 1)
+    # The remaining machines name no symbol, so the page has to choose the default for them.
+    text = text.replace("[[presentation.hardware]]", '[[presentation.hardware]]\nicon = "server"', 1)
     published = families[0]["packages"][0]["id"]
     planned = f"{published}.BrowserPlanned"
 

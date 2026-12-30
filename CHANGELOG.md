@@ -27,13 +27,21 @@ records actual publication and its date. Unassigned future changes belong under 
 - Show projects, packages and technologies as an interactive field with three formations, owner and
   role filters, an immersive mode and links from each technology to its projects. Browsers without
   WebGL2 use a 2D canvas.
+- Add sections for projects, packages, activity, setup and the README artwork below the field.
+  Sections without content stay hidden.
+- Build install commands for 16 of the 18 providers from the published versions.
+- Draw downloads and recent changes from the daily history, and replay earlier states with a slider.
+- Search entries and commands, switch between dark and light, and show when data was last checked.
+  Open pages check for a newer publication and update in place.
+- Give each entry its own address, with versions, commands and relationships in its details.
+- Name an optional `icon` for each machine in the hardware list.
 
 ### Changed
 
 - License Sourcefield under the Mozilla Public License 2.0. Earlier versions remain under MIT.
 - Raise the maximum `history_limit` from 256 to 1,024. Earlier versions reject a history
   with more than 256 entries or with a daily record.
-- Replace the interactive page. It no longer embeds the README artwork.
+- Replace the interactive page. The README artwork moves into a section of its own.
 - Build the browser runtime from plain modules. `validate_artifact.py` uses `--require-runtime`
   instead of `--require-wasm`, and consumers no longer need `docs/pkg/` in `.gitignore`.
 - Bind new capture and replay schemas to the same six input roles. Existing schema 1

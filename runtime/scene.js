@@ -51,6 +51,7 @@ export class Scene {
         this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         this.running = !this.reduced;
         this.immersive = false;
+        this.hold = false;
         this.light = false;
         this.panel = () => ({});
         this.entries = new Map();
@@ -166,15 +167,36 @@ export class Scene {
         };
     }
 
+    /** Members share the color of their project. */
+    entryColor(item) {
+        if (item.kind === 'domain') return this.ownerColor(item.domain);
+        if (item.kind === 'technology') return this.light ? '#3f5680' : '#9fb4da';
+        if (item.kind === 'heading') return '#8c9bb9';
+
+        const family = item.parent ?? item;
+
+        return nodeAccent(family, resolveIcon(this.catalog, family.icon), this.theme);
+    }
+
+    /** Draw the artwork of an entry for lists outside the field, or a dot in its color. */
+    artwork(item) {
+        const definition = resolveIcon(this.catalog, item.icon);
+        const color = this.entryColor(item);
+        const dotted = ['technology', 'component'].includes(item.kind) || (item.kind === 'package' && !definition);
+        if (!dotted) return drawIcon(definition, this.theme, color);
+
+        const bead = document.createElement('i');
+        bead.className = 'bead';
+        bead.style.setProperty('--color', color);
+
+        return bead;
+    }
+
     /** Draw artwork and label. Text reaches the page through text nodes only. */
     paintEntry(entry) {
         const { item, element } = entry;
-        const family = item.parent ?? item;
         const definition = resolveIcon(this.catalog, item.icon);
-        const color = item.kind === 'domain' ? this.ownerColor(item.domain) :
-            item.kind === 'technology' ? (this.light ? '#3f5680' : '#9fb4da') :
-                item.kind === 'heading' ? '#8c9bb9' :
-                    nodeAccent(family, resolveIcon(this.catalog, family.icon), this.theme);
+        const color = this.entryColor(item);
         const orb = document.createElement('span');
         const label = document.createElement('span');
         const name = document.createElement('b');
@@ -272,6 +294,7 @@ export class Scene {
         this.stage.classList.toggle('compact', plan.compact);
         this.stage.classList.toggle('rows', plan.rows);
         this.stage.classList.toggle('focused', Boolean(this.view.focus));
+        this.stage.classList.toggle('owner', this.model.byId.get(this.view.focus)?.kind === 'domain');
         if (plan.pill) this.stage.style.setProperty('--pill', `${plan.pill.toFixed(1)}px`);
 
         for (const [id, entry] of this.entries) {
@@ -479,7 +502,7 @@ export class Scene {
         if (ended) this.onChange();
 
         // Visitors who drag the field or just returned to it are left alone.
-        const calm = this.canBurst() && this.mix > .97 && !this.stage.classList.contains('dragging');
+        const calm = !this.hold && this.canBurst() && this.mix > .97 && !this.stage.classList.contains('dragging');
         this.quiet = calm ? this.quiet + delta : 0;
         if (this.quiet <= 5) return;
 
@@ -592,6 +615,11 @@ export class Scene {
     }
 
     /** Return the entry whose connections stand out. */
+    /** Tell whether an entry has a place in the field. */
+    shows(id) {
+        return this.entries.has(id);
+    }
+
     activeId() {
         if (this.hover) return this.hover;
 

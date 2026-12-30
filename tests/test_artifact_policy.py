@@ -241,7 +241,7 @@ class MixedPackageCountTests(unittest.TestCase):
     """Keep package inventory separate from image repositories and release channels."""
 
     def inventory(self) -> tuple[dict, dict]:
-        """One legacy package plus eleven identities across the ten package and module providers."""
+        """One legacy package plus twelve identities across the ten package and module providers."""
         cases = json.loads((Path(__file__).parent / "support/provider-links.json").read_text())
         sections = {}
         for case in cases:
@@ -269,7 +269,7 @@ class MixedPackageCountTests(unittest.TestCase):
             "schema_version": 4, "sections": list(sections.values()),
             "nodes": [{"kind": "domain", "id": "domain:one"},
                       {"kind": "package", "id": "package:Demo", "label": "Demo"}],
-            "stats": {"package_count": 12, "package_downloads": None},
+            "stats": {"package_count": 13, "package_downloads": None},
         }
 
         return config, state

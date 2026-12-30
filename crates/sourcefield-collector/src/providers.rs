@@ -354,7 +354,18 @@ impl Job {
                 .chain(ctx.fallback_until())
                 .min();
 
-            let mut observation = self.resolve(selector, result, strict, now, fallback_until);
+            // Preserve the complete prior set. Filtering a withdrawn row out of a
+            // conflicting pair would make the remaining row look unambiguous.
+            let block_fallback = strict
+                || (self.provider == Provider::GoModules
+                    && matches!(result, Err(Failure::Unavailable))
+                    && self
+                        .prior
+                        .iter()
+                        .any(|row| row.selector == selector && !batch.permits_fallback(row)));
+
+            let mut observation =
+                self.resolve(selector, result, block_fallback, now, fallback_until);
 
             if ctx.revalidated()
                 && observation.status == "live"
@@ -395,7 +406,7 @@ impl Job {
         &self,
         selector: &str,
         result: Result<Selection, Failure>,
-        strict: bool,
+        block_fallback: bool,
         now: OffsetDateTime,
         fallback_until: Option<OffsetDateTime>,
     ) -> Observation {
@@ -433,7 +444,7 @@ impl Job {
                 }
             }
             Ok(_) => observation.status = "invalid".into(),
-            Err(Failure::Unavailable) if !strict => {
+            Err(Failure::Unavailable) if !block_fallback => {
                 if fallback_until.is_none_or(|limit| now < limit)
                     && let Some(prior) = self.fallback(selector, now)
                 {
@@ -524,6 +535,12 @@ impl Job {
                 .evidence
                 .iter()
                 .any(|fact| fact == "github-attestation:v1")
+            || self.provider == Provider::GoModules
+                && !item
+                    .facts
+                    .evidence
+                    .iter()
+                    .any(|fact| fact == packages::GO_POLICY)
             || self.provider == Provider::NuGet
                 && !item
                     .facts

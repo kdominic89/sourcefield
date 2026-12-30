@@ -22,14 +22,14 @@ PROVIDERS = {
 }
 _PART = r"(?!\.{1,2}(?:/|:|$))[a-zA-Z0-9._-]+"
 _NPM = r"[a-z0-9-][a-z0-9._-]*"
-_MODULE = rf"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:/{_PART})+"
+_GO_HOST = r"(?!-)[a-z0-9-]+(?:\.[a-z0-9-]+)+"
 _IMAGE = r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?"
 _NAMES = {
     "nuget": r"(?=.{1,100}$)[a-zA-Z0-9_]+(?:[.-][a-zA-Z0-9_]+)*",
     "npm": rf"(?!node_modules$|favicon\.ico$)(?:@{_NPM}/)?{_NPM}",
     "crates-io": r"[a-zA-Z][a-zA-Z0-9_-]{0,63}",
     "pypi": r"[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?",
-    "go-modules": _MODULE,
+    "go-modules": rf"{_GO_HOST}(?:/{_PART})*",
     "packagist": rf"(?!.*[A-Z]){_PART}/{_PART}",
     "hex": r"[a-z0-9_]+",
     "opam": r"(?=.*[a-zA-Z])[a-zA-Z0-9_+-]+",
@@ -42,7 +42,7 @@ _NAMES = {
     "open-vsx": r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+",
     "homebrew": rf"(?:formula|cask)/{_PART}",
     "winget": r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+",
-    "mcp-registry": _MODULE,
+    "mcp-registry": rf"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?:/{_PART})+",
 }
 
 

@@ -14,6 +14,10 @@ use serde_json::Value;
 use sourcefield_core::package_policies::{self, PackageError};
 use sourcefield_core::{DistributionMember, Provider};
 
+/// Older captures can contain retracted tags selected from a legacy module file.
+/// Keep them replayable but require a new observation before allowing fallback.
+pub(super) const GO_POLICY: &str = "go:module-aware-retractions:v1";
+
 impl From<PackageError> for Failure {
     fn from(error: PackageError) -> Self {
         match error {
@@ -28,6 +32,21 @@ impl From<PackageError> for Failure {
 #[derive(Default)]
 pub(super) struct Batch {
     python: Option<Result<python::Selections, Failure>>,
+    go_retractions: Vec<(String, String)>,
+}
+
+impl Batch {
+    /// A failed detail request must not revive a version the authority just withdrew.
+    pub(super) fn permits_fallback(&self, prior: &sourcefield_core::Observation) -> bool {
+        self.go_retractions.is_empty()
+            || package_policies::select_go(
+                &prior.name,
+                &prior.version,
+                std::slice::from_ref(&prior.version),
+                &self.go_retractions,
+            )
+            .is_ok()
+    }
 }
 
 pub(super) async fn fetch(
@@ -56,7 +75,12 @@ pub(super) async fn fetch(
                 Err(error) => Err(*error),
             }
         }
-        Provider::GoModules => go::fetch(ctx, &name, selector).await,
+        Provider::GoModules => {
+            let mut selected = go::fetch(ctx, &name, selector, &mut batch.go_retractions).await?;
+
+            selected.facts.evidence.push(GO_POLICY.into());
+            Ok(selected)
+        }
         Provider::Packagist => registries::composer(ctx, &name, selector).await,
         Provider::Hex => registries::hex(ctx, &name, selector).await,
         Provider::Opam => opam::fetch(ctx, &name, selector).await,

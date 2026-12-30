@@ -95,12 +95,18 @@ impl Provider {
             }
             Self::PyPi => return python_name(name),
             Self::GoModules | Self::McpRegistry => {
-                name.split_once('/').is_some_and(|(host, path)| {
-                    host.contains('.')
-                        && lower(host)
-                        && host.split('.').all(component)
-                        && path.split('/').all(component)
-                })
+                // A Go module may occupy the domain root. MCP always names a server below it.
+                let mut parts = name.split('/');
+                let host = parts.next().unwrap_or_default();
+                let domain = host.contains('.') && lower(host) && host.split('.').all(component);
+
+                domain
+                    && match self {
+                        Self::GoModules => {
+                            !host.contains('_') && !host.starts_with('-') && parts.all(component)
+                        }
+                        _ => host != name && parts.all(component),
+                    }
             }
             Self::Packagist => pair(name, '/') && lower(name),
             Self::Hex => component(name) && lower(name) && !name.contains(['.', '-']),

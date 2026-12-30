@@ -1038,7 +1038,7 @@ async fn send_with_policy(
         let fallback_delay = policy.initial_delay.saturating_mul(1_u32 << attempt);
         let delay = match &result {
             Ok(response) => retry_delay(response.status(), response.headers(), fallback_delay),
-            Err(error) if error.is_connect() || error.is_timeout() => Some(fallback_delay),
+            Err(error) if providers::transient(error) => Some(fallback_delay),
             Err(_) => None,
         };
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { moveHistory, openArtwork } from './artwork.mjs';
+import { moveHistory, openArtwork, watchContext } from './artwork.mjs';
 
 /** An independent expected caption also catches mismatches between inspector, SVG and public destination. */
 function caption(provider, row) {
@@ -212,15 +212,17 @@ export async function checkMixedHistory(page, base, fallback) {
 /** Run the same archive with both renderers and compare the actual static file without JavaScript. */
 export async function checkDistributionSections(browser, context, base, sections = []) {
     await Promise.all([false, true].map(async fallback => {
-        const history = await browser.newPage({
+        const isolated = await browser.newContext({
             viewport: { width: 360, height: 700 }, reducedMotion: 'reduce', hasTouch: true,
             colorScheme: fallback ? 'light' : 'dark',
         });
 
         try {
-            await checkMixedHistory(history, base, fallback);
+            const errors = await watchContext(isolated);
+            await checkMixedHistory(await isolated.newPage(), base, fallback);
+            assert.deepEqual(errors, []);
         } finally {
-            await history.close();
+            await isolated.close();
         }
     }));
 

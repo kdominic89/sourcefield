@@ -36,18 +36,38 @@ from sourcefield_tools.workflow_policy import validate_workflows
 SVG_FILES = ("sourcefield.dark.svg", "sourcefield.light.svg", "sourcefield.static.svg")
 
 
+# The page needs no exception, so any other policy is a mistake.
+CONTENT_POLICY = {
+    "default-src": ["'self'"], "script-src": ["'self'"], "style-src": ["'self'"], "img-src": ["'self'"],
+    "connect-src": ["'self'"], "object-src": ["'none'"], "base-uri": ["'none'"], "form-action": ["'none'"],
+}
+
+
 class HtmlResources(HTMLParser):
-    """Collect executable and stylesheet references for local-resource validation."""
+    """Collect resources, inline code and content policies of one page."""
 
     def __init__(self) -> None:
         """Initialize resource lists for one HTML document."""
         super().__init__()
         self.scripts: list[str] = []
         self.styles: list[str] = []
+        self.inline: list[str] = []
+        self.policies: list[str] = []
+        self.unprotected: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Record script and stylesheet source attributes."""
+        """Record references, code inside the document and what loads before the first policy."""
         values = dict(attrs)
+        if tag == "meta" and (values.get("http-equiv") or "").lower() == "content-security-policy":
+            self.policies.append(values.get("content") or "")
+
+        if tag == "style" or (tag == "script" and not values.get("src")):
+            self.inline.append(f"<{tag}>")
+
+        self.inline.extend(f"{tag}[{name}]" for name in values if name == "style" or name.startswith("on"))
+        if tag in {"script", "style", "link"} and not self.policies:
+            self.unprotected.append(tag)
+
         if tag == "script" and values.get("src"):
             self.scripts.append(values["src"] or "")
 
@@ -548,6 +568,20 @@ def validate_svg(root: Path, config: dict[str, Any], assets: Path | None = None)
             fail(f"{name} is expected to contain declarative motion")
 
 
+def validate_page_policy(page: HtmlResources) -> None:
+    """Require the strict content policy ahead of every resource, and no code that it would block."""
+    rules = [rule.split() for policy in page.policies for rule in policy.split(";") if rule.strip()]
+    if (len(page.policies) != 1 or len(rules) != len(CONTENT_POLICY)
+            or {name: values for name, *values in rules} != CONTENT_POLICY):
+        fail(f"Pages content policy differs from the strict one; found {page.policies}")
+
+    if page.unprotected:
+        fail(f"Pages content policy must precede every resource; found {page.unprotected}")
+
+    if page.inline:
+        fail(f"Pages must not contain inline scripts, styles or handlers; found {page.inline}")
+
+
 def validate_readme_and_site(root: Path, config: dict[str, Any], assets: Path | None = None,
                             docs: Path | None = None, readme_path: Path | None = None) -> None:
     """Check local runtime references and README fallback links."""
@@ -578,6 +612,8 @@ def validate_readme_and_site(root: Path, config: dict[str, Any], assets: Path | 
 
     if "https://" in " ".join(parser.scripts + parser.styles):
         fail("Pages runtime resources must not use a CDN")
+
+    validate_page_policy(parser)
 
 
 def validate_public_secret_surface(root: Path, assets: Path | None = None,

@@ -106,17 +106,7 @@ function projectDetails(view, project) {
                 providers.length > 1 ? 'NuGet downloads' : 'downloads'),
             fact(published, published === 1 ? 'package' : 'packages')), downloadLine(view, project.packages)],
         notes.length > 0 && h('ul', { class: 'notes' }, notes.map(text => h('li', {}, text))),
-        ROLES.map(([role, title]) => {
-            const linked = technologies.flatMap(technology => technology.links
-                .filter(link => link.owner === project && link.role === role).map(link => ({ technology, link })));
-            const names = role === 'built' ? extra : [];
-
-            return linked.length + names.length > 0 && [h('h3', { class: `role ${role}` }, title),
-                h('ul', { class: 'uses' }, linked.map(({ technology, link }) => h('li', {},
-                    h('button', { type: 'button', data: { open: technology.id } }, technology.name),
-                    useText(link) && h('small', {}, useText(link)))),
-                names.map(name => h('li', {}, h('span', {}, name))))];
-        }),
+        roleLists(technologies, project, extra),
         project.components.length > 0 && [h('h3', {}, 'Components'),
             h('ul', {}, project.components.map(component => entryRow(view, component)))],
         providers.map(provider => {
@@ -132,6 +122,34 @@ function projectDetails(view, project) {
             h('p', {}, h('a', { href: maintainer.url, rel: 'noreferrer' },
                 `${maintainer.username} / ${maintainer.role}`))],
     ];
+}
+
+/** Show only the connections authored for this package, while projects summarize all of their packages. */
+function roleLists(technologies, item, extra = []) {
+    const member = item.kind === 'package';
+    const owner = member ? item.parent : item;
+
+    return ROLES.map(([role, title]) => {
+        const linked = [];
+
+        for (const technology of technologies) {
+            const link = technology.links.find(candidate => candidate.owner === owner && candidate.role === role);
+            if (!link) continue;
+
+            const connection = member ? link.packages.find(entry => entry.member === item) : link;
+            if (!connection) continue;
+
+            const purpose = member ? connection.purpose : useText(link);
+            linked.push(h('li', {},
+                h('button', { type: 'button', data: { open: technology.id } }, technology.name),
+                purpose && h('small', {}, purpose)));
+        }
+
+        const names = role === 'built' ? extra : [];
+
+        return linked.length + names.length > 0 && [h('h3', { class: `role ${role}` }, title),
+            h('ul', { class: 'uses' }, linked, names.map(name => h('li', {}, h('span', {}, name))))];
+    });
 }
 
 /** Use the purpose of the project, or the ones of its packages. */
@@ -172,6 +190,7 @@ function packageDetails(view, member) {
                 open.map(row => h('li', {}, h('span', {}, `${row.selector}: ${row.status}`))))],
         !member.version && h('p', { class: 'note' },
             `${missingLabel(member)}. There is no published version to install.`),
+        roleLists(view.model.technologies, member),
         partOf(view, member),
     ];
 }

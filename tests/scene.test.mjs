@@ -290,3 +290,55 @@ test('an authored accent wins over the color of the visual role', () => {
     assert.equal(nodeAccent(node, { accent: { dark: '#010101', light: '#020202' } }, 'light'), '#020202');
     assert.equal(nodeAccent(node, null, 'dark'), '#ffbd7a');
 });
+
+/** Mobile layouts must honor the selected role even when the stage is narrow. */
+function mobileCapabilities(role, domain = null) {
+    const state = fixture();
+    state.edges.push({ from: 'technology:rust', to: 'project:kit', kind: 'integrates' });
+
+    return layoutScene(buildModel(state), {
+        form: 'capabilities', focus: null, domain, role, width: 320, height: 785, labels: new Map(),
+        insets: { left: 14, right: 14, top: 150, bottom: 140, dock: 120 },
+    });
+}
+
+test('mobile All places personal technologies and all three types of connection', () => {
+    const plan = mobileCapabilities('all');
+
+    assert.ok(plan.items.has('technology:odd'));
+    assert.ok(plan.items.has('technology:sql'));
+    assert.deepEqual(plan.links.map(link => link.role).sort(), ['built', 'integrates', 'supports']);
+});
+
+test('mobile All still respects the selected organization', () => {
+    const plan = mobileCapabilities('all', 'labs');
+
+    assert.equal(plan.items.has('technology:odd'), false);
+    assert.deepEqual(plan.links.map(link => link.role).sort(), ['integrates', 'supports']);
+});
+
+test('mobile Built with leaves integrations and supported targets out', () => {
+    const plan = mobileCapabilities('built');
+
+    assert.equal(plan.items.has('technology:sql'), false);
+    assert.deepEqual(plan.links.map(link => link.role), ['built']);
+});
+
+test('only visible mobile capabilities reserve space for their labels', () => {
+    const state = fixture();
+    for (let index = 0; index < 48; index++) {
+        state.nodes.push({ id: `technology:${index}`, kind: 'technology', label: String(index), tags: ['database'] });
+    }
+
+    const model = buildModel(state);
+    const view = {
+        form: 'capabilities', focus: null, domain: null, width: 320, height: 785, labels: new Map(),
+        insets: { left: 14, right: 14, top: 150, bottom: 140, dock: 120 },
+    };
+
+    const all = layoutScene(model, { ...view, role: 'all' });
+    const filtered = layoutScene(model, { ...view, role: 'built' });
+
+    assert.ok(all.minimumHeight >= model.technologies.length * 22 + view.insets.top + view.insets.bottom);
+    assert.ok(filtered.minimumHeight < view.height);
+});

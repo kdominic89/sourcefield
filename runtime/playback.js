@@ -12,6 +12,13 @@ const MAX_KEPT = 128;
 const REPLAY_TIME = 24000;
 const pauseBetween = count => Math.max(200, Math.min(750, REPLAY_TIME / count));
 
+/** The published endpoint stays available even if its archive could not be refreshed. */
+function publishedChoice(published) {
+    const date = published.generated_at?.slice(0, 10) ?? null;
+
+    return { value: '', date, day: date, entry: null, caption: () => `Latest, ${date ?? 'published'}` };
+}
+
 /**
  * List the choices of the slider from the first to the published state, which is always the last one.
  * @param {object[]} entries Validated entries of the history index.
@@ -20,12 +27,12 @@ const pauseBetween = count => Math.max(200, Math.min(750, REPLAY_TIME / count));
  * @returns {object[]} Choices. The published one has an empty value and no entry.
  */
 export function playbackChoices(entries, timeline, published) {
-    const today = published.generated_at?.slice(0, 10) ?? null;
-    const same = choice => timeline ? choice.date === today : choice.value === published.semantic_hash.toLowerCase();
+    const latest = publishedChoice(published);
+    const same = choice => timeline ? choice.date === latest.date :
+        choice.value === published.semantic_hash.toLowerCase();
     const earlier = historyChoices(entries, timeline ?? undefined).reverse().filter(choice => !same(choice));
 
-    return [...earlier, { value: '', date: today, day: today, entry: null,
-        caption: () => `Latest, ${today ?? 'published'}` }];
+    return [...earlier, latest];
 }
 
 /** Move through earlier states with a slider, or play them from the first one. */
@@ -56,10 +63,22 @@ export class Playback {
         return this.choices.length - 1;
     }
 
-    /** Replace the choices and stay at the one that is shown. */
+    /** Keep the latest label current even when the new archive is temporarily unavailable. */
+    updatePublished(published) {
+        if (!this.choices.length) return;
+
+        this.choices[this.last] = publishedChoice(published);
+        if (this.index === this.last) this.mark(this.last);
+    }
+
+    /** Preserve a selection only while both its requested day and its backing archive survive. */
     setChoices(choices, timeline = null) {
-        const shown = this.choices[this.index]?.value ?? '';
-        const position = choices.findIndex(choice => choice.value === shown);
+        // Old indices no longer refer to the same entries after retention or an import.
+        this.stop();
+        this.request += 1;
+        const shown = this.choices[this.index];
+        const position = choices.findIndex(choice =>
+            choice.value === shown?.value && choice.entry?.file === shown?.entry?.file);
 
         this.choices = choices;
         this.index = position < 0 ? this.last : position;
@@ -67,12 +86,22 @@ export class Playback {
         this.range.max = this.last;
         this.drawCurve(timeline);
         this.mark(this.index);
+
+        if (shown?.entry && position < 0) this.show(choices[this.last], null);
     }
 
     /** Draw the downloads of every choice behind the slider. */
     drawCurve(timeline) {
         const points = timeline ? downloadCurve(timeline, timeline.dates.at(-1)) : [];
-        const values = this.choices.map(({ date }) => points.findLast(point => point.date <= date)?.value ?? null);
+        // Archived dates and points are ordered. Only a restored publication can precede them.
+        let cursor = 0;
+        const values = this.choices.map(({ date }, index) => {
+            if (index === this.last && cursor && points[cursor - 1].date > date) cursor = 0;
+            while (cursor < points.length && points[cursor].date <= date) cursor += 1;
+
+            return points[cursor - 1]?.value ?? null;
+        });
+
         const known = values.filter(value => value !== null);
 
         if (this.last < 1 || known.length < 2) {

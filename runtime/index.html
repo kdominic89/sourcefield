@@ -91,16 +91,20 @@
     <main>
 
     <section class="stage" id="stage" aria-label="Interactive project field">
-      <div class="hud stage-head">
-        <div>
-          <h1 id="profile-name"></h1>
-          <p id="profile-tagline"></p>
-        </div>
-        <dl id="figures"></dl>
-      </div>
+      <div class="field-scroll">
+        <div class="field-surface">
+          <div class="hud stage-head">
+            <div>
+              <h1 id="profile-name"></h1>
+              <p id="profile-tagline"></p>
+            </div>
+            <dl id="figures"></dl>
+          </div>
 
-      <canvas id="field-canvas" aria-hidden="true"></canvas>
-      <div id="nodes"></div>
+          <canvas id="field-canvas" aria-hidden="true"></canvas>
+          <div id="nodes"></div>
+        </div>
+      </div>
 
       <p class="hud controls archive" id="archive" hidden>
         <span id="archive-label"></span> <button id="archive-close" type="button">Back to latest</button>
@@ -191,7 +195,12 @@
       </div>
       <div class="skyline">
         <canvas id="skyline" role="img"></canvas>
-        <p class="tip" id="skyline-tip" aria-live="polite"></p>
+        <p class="tip" id="skyline-tip" aria-hidden="true"></p>
+        <div class="daily-reader">
+          <input type="range" id="contribution-day" min="0" step="1"
+                 aria-label="Daily contributions" aria-describedby="contribution-value">
+          <span id="contribution-value" role="status" aria-atomic="true"></span>
+        </div>
       </div>
       <dl id="rhythm"></dl>
       <div class="recent">

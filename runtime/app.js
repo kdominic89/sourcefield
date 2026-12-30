@@ -39,6 +39,8 @@ const app = {
     archive: '',
     day: null,
     timeline: null,
+    historyRequest: 0,
+    historyPending: false,
     // Domain IDs may literally be 'all', so the unfiltered choice needs a non-string value.
     domain: null,
     detailsOpen: false,
@@ -130,7 +132,7 @@ async function refresh() {
 
         app.online = true;
         app.checkedAt = new Date();
-        if (newer) await loadHistory();
+        if (newer || app.historyPending) await loadHistory();
     } catch {
         app.online = false;
     }
@@ -148,6 +150,7 @@ async function checkNow() {
     result.textContent = 'Checking for a newer state.';
     await refresh();
     result.textContent = !app.online ? 'The profile page is not reachable.' :
+        app.historyPending ? 'The profile is current. History will be retried on the next check.' :
         app.published === published ? 'This is the newest state.' : 'A newer state was loaded.';
 }
 
@@ -164,7 +167,7 @@ function renderStatus() {
     const rows = [
         ['Published', formatTime(published.generated_at)], ['Last check', formatTime(app.checkedAt)],
         ['Profile page', app.online ? 'reachable' : 'not reachable'],
-        ['History', playback.last < 1 ? 'none' :
+        ['History', app.historyPending ? 'Update pending' : playback.last < 1 ? 'none' :
             `${plural(playback.choices.length, 'state')}${first.date ? ` since ${formatDate(first.date)}` : ''}`],
         ['State', formatHash(published.semantic_hash)], ['Renderer', app.scene.engine],
     ];
@@ -342,7 +345,15 @@ function createView() {
 /** Draw all sections. A section without content hides itself and its link. */
 function updateSections() {
     const view = createView();
-    for (const name of ['projects', 'packages', 'activity', 'setup']) app[name].update(view);
+    for (const name of ['projects', 'packages', 'setup']) app[name].update(view);
+
+    // Activity stays on the publication during replay, even when the archive defines the same icon differently.
+    const catalog = view.published.icons ?? null;
+    app.activity.update({
+        ...view,
+        color: item => app.scene.entryColor(item, catalog),
+        artwork: item => app.scene.artwork(item, catalog),
+    });
 
     for (const link of document.querySelectorAll('#sections a')) {
         link.hidden = document.querySelector(link.getAttribute('href')).hidden;
@@ -542,7 +553,8 @@ function setImmersive(immersive) {
     document.querySelector('#immersive-button').setAttribute('aria-pressed', String(immersive));
     if (immersive) {
         window.scrollTo({ top: 0, behavior: 'instant' });
-        toast('Scroll to zoom. Press F or Esc to leave.');
+        toast(window.innerWidth < 720 ? 'Tap the fullscreen button again to leave.' :
+            'Scroll to zoom. Press F or Esc to leave.');
     }
 
     app.scene.resize();
@@ -915,18 +927,33 @@ async function loadArchive(entry) {
 
 /** Load only validated local snapshot names; history never redirects fetches. */
 async function loadHistory() {
+    // The optional startup read can overlap the first manual check.
+    const request = ++app.historyRequest;
+    let choices;
+    let timeline;
+
     try {
         const index = await fetchJson('./history/index.json', { cache: 'no-cache' });
         const entries = validatedHistoryEntries(index);
-        const timeline = index.timeline ?
+        timeline = index.timeline ?
             validatedTimeline(await fetchJson(`./history/${index.timeline}`, { cache: 'no-cache' })) : null;
-
-        app.playback.setChoices(playbackChoices(entries, timeline, app.published), timeline);
-        app.timeline = timeline;
+        choices = playbackChoices(entries, timeline, app.published);
     } catch {
-        // An absent archive does not invalidate the current profile.
+        if (request !== app.historyRequest) return;
+
+        // Keep the last complete pair of index and timeline. Only the live endpoint has changed.
+        app.historyPending = true;
+        app.playback.updatePublished(app.published);
+        renderStatus();
+
         return;
     }
+
+    if (request !== app.historyRequest) return;
+
+    app.historyPending = false;
+    app.timeline = timeline;
+    app.playback.setChoices(choices, timeline);
 
     renderStatus();
     updateSections();

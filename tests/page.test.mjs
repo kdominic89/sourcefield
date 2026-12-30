@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Scene } from '../runtime/scene.js';
 import { browserHarness } from './support/page-harness.mjs';
 
 const HASHES = ['1111111111111111', '2222222222222222'];
@@ -44,7 +45,7 @@ async function pageHarness({ states = HASHES.map(hash => archived(hash)), index,
     const range = harness.elements.get('#time #history-range');
 
     return {
-        ...harness, paths, range, app: harness.evaluate('app'),
+        ...harness, files, paths, range, app: harness.evaluate('app'),
         toast: () => harness.elements.get('#toast').textContent,
         move(position) {
             range.value = position;
@@ -461,4 +462,175 @@ test('an address opens its entry, and an unknown or malformed one opens nothing'
     evaluate('openAddress()');
 
     assert.deepEqual([...app.trail], ['project:tool']);
+});
+
+test('a failed initial index read is retried even when the publication is unchanged', async () => {
+    const { evaluate, files, paths, range } = await pageHarness({ index: {} });
+    files.set('./profile-state.json', profileState());
+    files.set('./history/index.json', { schema_version: 3, states: [] });
+
+    await evaluate('refresh()');
+
+    assert.equal(paths.filter(path => path.endsWith('index.json')).length, 2);
+    assert.equal(range['aria-valuetext'], 'Latest, 2026-01-03');
+});
+
+test('a failed timeline read retains history and distinguishes it from the reachable profile', async () => {
+    const { evaluate, elements, files, app, range } = await pageHarness();
+    files.set('./profile-state.json', profileState({ generated_at: '2026-01-04T00:00:00Z' }));
+    files.get('./history/index.json').timeline = 'timeline.json';
+
+    await evaluate('checkNow()');
+
+    assert.equal(app.online, true);
+    assert.equal(app.playback.last, 2);
+    assert.match(elements.get('#status-result').textContent, /history/i);
+    assert.equal(range['aria-valuetext'], 'Latest, 2026-01-04');
+});
+
+test('a timeline retry with the same profile succeeds once and ends the retries', async () => {
+    const { evaluate, files, paths, app } = await pageHarness();
+    files.set('./profile-state.json', profileState({ generated_at: '2026-01-04T00:00:00Z' }));
+    files.get('./history/index.json').timeline = 'timeline.json';
+    await evaluate('refresh()');
+    const timeline = { schema_version: 1, dates: ['2026-01-01'], series: [], changes: [] };
+    files.set('./history/timeline.json', timeline);
+
+    await evaluate('refresh()');
+    await evaluate('refresh()');
+
+    assert.equal(app.timeline, timeline);
+    assert.equal(paths.filter(path => path.endsWith('timeline.json')).length, 2);
+});
+
+test('a removed selection restores the latest state, banner and slider together', async () => {
+    const { evaluate, move, files, app, elements, range } = await pageHarness();
+    await move(0);
+    files.get('./history/index.json').states.pop();
+
+    await evaluate('loadHistory()');
+
+    assert.equal(app.archive, '');
+    assert.equal(app.state, app.published);
+    assert.equal(app.scene.hold, false);
+    assert.equal(elements.get('#archive').hidden, true);
+    assert.equal(range.value, app.playback.last);
+});
+
+test('a retained selection follows its new position when an earlier snapshot is dropped', async () => {
+    const { evaluate, move, files, app, range } = await pageHarness();
+    await move(1);
+    files.get('./history/index.json').states.pop();
+
+    await evaluate('loadHistory()');
+
+    assert.equal(app.archive, HASHES[1]);
+    assert.equal(app.state.semantic_hash, HASHES[1]);
+    assert.equal(range.value, 0);
+});
+
+test('an in-flight snapshot cannot overwrite the selection of a replacement index', async () => {
+    const delayed = Promise.withResolvers();
+    const held = new Map([[`./history/${HASHES[0]}.json`, delayed]]);
+    const { evaluate, move, files, app, range } = await pageHarness({ held });
+    const selection = move(0);
+    files.get('./history/index.json').states.pop();
+
+    await evaluate('loadHistory()');
+    delayed.resolve();
+    await selection;
+
+    assert.equal(app.archive, '');
+    assert.equal(app.state, app.published);
+    assert.equal(app.playback.index, app.playback.last);
+    assert.equal(range.value, app.playback.last);
+});
+
+test('a late history response cannot roll back a newer index', async () => {
+    const { evaluate, context, files, app } = await pageHarness();
+    const delayed = Promise.withResolvers();
+    const { fetch } = context;
+    context.fetch = () => delayed.promise;
+    const pending = evaluate('loadHistory()');
+    context.fetch = fetch;
+    files.get('./history/index.json').states.pop();
+
+    await evaluate('loadHistory()');
+    delayed.resolve({ ok: true, json: async () => ({ schema_version: 3, states: [] }) });
+    await pending;
+
+    assert.equal(app.playback.last, 1);
+    assert.equal(app.playback.choices[0].value, HASHES[1]);
+});
+
+test('the replay curve carries the last known total through days without counters', async () => {
+    const { app, elements } = await pageHarness();
+    const timeline = {
+        dates: ['2026-01-01', '2026-01-02', '2026-01-03'],
+        series: [{ provider: 'nuget', kind: 'downloads', period: 'lifetime', values: [100, null, 110] }],
+    };
+
+    app.playback.drawCurve(timeline);
+
+    const [, line] = elements.get('#time #history-curve').children;
+    assert.equal(line.attributes.points, '0.00,16.2 50.00,16.2 100.00,4.0');
+});
+
+test('drawing a long replay compares dates in linear time', async () => {
+    const { app } = await pageHarness();
+    const dates = Array.from({ length: 5000 }, (_, i) => new Date(i * 864e5).toISOString().slice(0, 10));
+    const timeline = {
+        dates, series: [{ provider: 'nuget', kind: 'downloads', period: 'lifetime', values: dates.map((_, i) => i) }],
+    };
+
+    // Count comparisons rather than wall time, which varies between runners.
+    let comparisons = 0;
+    app.playback.choices = dates.map(date => ({ date: { valueOf() {
+        comparisons += 1;
+
+        return date;
+    } } }));
+
+    app.playback.drawCurve(timeline);
+
+    assert.ok(comparisons > 0 && comparisons <= dates.length * 3);
+});
+
+test('a day remapped to a different archive cannot keep the old field', async () => {
+    const { app, move, files, evaluate, range } = await pageHarness();
+    files.get('./history/index.json').timeline = 'timeline.json';
+    files.set('./history/timeline.json', { schema_version: 1, dates: ['2026-01-01'], series: [], changes: [] });
+    await evaluate('loadHistory()');
+    await move(0);
+    files.get('./history/index.json').states.pop();
+
+    await evaluate('loadHistory()');
+
+    assert.equal(app.state, app.published);
+    assert.equal(app.archive, '');
+    assert.equal(range.value, app.playback.last);
+});
+
+test('recent changes use new publication artwork while the field still shows an archive', async () => {
+    const { app, files, evaluate, move } = await pageHarness();
+    await move(0);
+    const archivedScene = Object.create(Scene.prototype);
+    app.scene.artwork = archivedScene.artwork.bind(archivedScene);
+    app.scene.entryColor = archivedScene.entryColor.bind(archivedScene);
+    const accent = { dark: '#123456', light: '#654321' };
+    const next = profileState({
+        generated_at: '2026-01-04T00:00:00Z', icons: { fresh: { radius: 32, accent, elements: [] } },
+    });
+
+    next.nodes[2].icon = 'fresh';
+    files.set('./profile-state.json', next);
+
+    await evaluate('refresh()');
+    const activity = app.activity.view;
+    const project = activity.publishedModel.byId.get('project:tool');
+
+    assert.equal(app.archive, HASHES[0]);
+    assert.equal(activity.artwork(project).attributes.viewBox, '-48 -48 96 96');
+    assert.equal(activity.color(project), accent.dark);
+    assert.equal(app.projects.view.artwork(project).attributes.viewBox, '-70 -70 140 140');
 });

@@ -135,7 +135,27 @@ workflow = ".github/workflows/check-listing.yml"
   Unrelated release history cannot exhaust the response budget. Both boolean and
   text deprecation fields are supported. After a missing tag document or release,
   a bounded package lookup can confirm withdrawal from `time.unpublished.time`.
-  A 404 alone cannot establish withdrawal.
+  A 404 alone cannot establish withdrawal. If anonymous dist-tags for a scoped
+  package return 401, check the public package document once. Only a public
+  404 confirms absence or a matching unpublish record confirms withdrawal.
+  Conflicting evidence or an inconclusive lookup cannot enable fallback.
+- Go checks the highest compatible tag for a real go.mod before considering
+  legacy `+incompatible` releases. The proxy can synthesize a module directive
+  for a tag without a file. Read retractions from the eligible head, then
+  repeat selection without withdrawn tags. A renamed head can retract an old
+  pin, but only the selected module must match the requested path and version.
+  Root modules such as `gotest.tools` and historical gopkg.in v1 pseudo-pins
+  are valid. Without tags, specify a pseudo-version explicitly.
+  Earlier captures remain replayable. Go fallback requires a successful poll
+  under this selection policy and cannot override a newly observed retraction.
+- LuaRocks ignores historical keys without a usable revision. A selected
+  release still needs valid architecture data.
+- Homebrew accepts names such as `formula/libsigc++` and `cask/temurin@17`.
+  Only Homebrew permits versions and exact pins up to 256 bytes. Preserve
+  the full version in the snapshot even when display space is limited.
+- Disconnects before or during a response share the request's retry budget.
+  Discard incomplete bytes. Invalid HTTP syntax, conflicting range validators
+  and malformed content cannot authorize fallback.
 - PyPI matches the full normalized project name and release in each filename
   against the public versions in the Simple index. Files for other projects,
   local builds such as `15.3.0+fix` and unassignable legacy archives cannot

@@ -319,6 +319,11 @@ releases. The Playwright pair, the npm provenance verifier and every action pin 
 [previous check](#dependency-and-tooling-verification-december-23-2026) were still current.
 The minimum Rust version stays at 1.99.
 
+`sigstore` 5.0.3 still brings glob 14, which is affected by
+[GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) and
+[GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3). An npm override
+selects glob 15.0.20. Remove it as soon as `cacache` requires glob 15 itself.
+
 - [Rust stable channel](https://static.rust-lang.org/dist/channel-rust-stable.toml) at 1.101.0
 - [Reqwest 0.13.6 changes](https://github.com/seanmonstar/reqwest/releases/tag/v0.13.6)
 - [Hyper 1.13.0 changes](https://github.com/hyperium/hyper/releases/tag/v1.13.0)

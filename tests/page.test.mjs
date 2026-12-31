@@ -280,7 +280,7 @@ for (const variant of ['personal', 'organization']) {
         assert.equal(elements.get('.identity .handle').textContent, handle);
         assert.equal(elements.get('#github-link').href, `https://github.com/${handle}`);
         assert.ok(links.includes('https://github.com/independent-labs/.github'));
-        assert.equal(links.includes('https://github.com/maintainer'), organization);
+        assert.equal(links.some(link => link === 'https://github.com/maintainer'), organization);
         assert.ok(evaluate('app').setup.view);
     });
 }

@@ -6,5 +6,8 @@
   "dependencies": {
     "@sigstore/tuf": "5.0.2",
     "sigstore": "5.0.3"
+  },
+  "overrides": {
+    "glob": "15.0.20"
   }
 }

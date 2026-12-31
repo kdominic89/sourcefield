@@ -40,6 +40,12 @@ class ExecutableFixtureTests(unittest.TestCase):
                 root, root / "sourcefield", root / "output", "playwright.mjs"
             )
 
+    def test_browser_gate_refuses_an_unknown_variant(self):
+        with temporary_workspace() as root, self.assertRaisesRegex(ValueError, "unknown browser fixture: missing"):
+            release_browser_fixtures.verify_profiles(
+                root, root / "sourcefield", root / "output", "playwright.mjs", selected="missing"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

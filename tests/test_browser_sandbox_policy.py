@@ -442,10 +442,10 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                     encoding="ascii",
                 )
                 command.chmod(0o755)
-            block = workflow_run("Verify actual browser behavior for both variants and multiple organizations")
+            environment["PROFILE"] = "personal"
+            block = (workflow_run("Verify actual browser behavior for all publication providers") + "\n" +
+                     workflow_run("Verify actual browser behavior for one shared fixture"))
             expected = [
-                {"tool": "cargo", "args": ["build", "--locked", "-p", "sourcefield-cli"]},
-                {"tool": "python3", "args": ["scripts/verify_publication.py", "--binary", "target/debug/sourcefield"]},
                 {
                     "tool": "python3",
                     "args": [
@@ -466,7 +466,7 @@ class BrowserSandboxWorkflowTests(unittest.TestCase):
                     "tool": "python3",
                     "args": [
                         "scripts/release_browser_fixtures.py",
-                        "--binary", "target/debug/sourcefield",
+                        "--binary", "target/debug/sourcefield", "--variant", "personal",
                         "--output", str(root / "browser-fixtures"),
                         "--playwright-module", str(root / "browser-tools/node_modules/playwright/index.mjs"),
                         "--browser", str(executable),

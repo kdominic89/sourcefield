@@ -284,6 +284,9 @@ class IconFixtureTests(unittest.TestCase):
         validation = (ROOT / ".github/workflows/validate.yml").read_text()
         release = (ROOT / ".github/workflows/release.yml").read_text()
 
+        profiles = validation.split("        profile:\n", 1)[1].split("    runs-on:", 1)[0].replace("- ", "").split()
+
+        self.assertEqual(profiles, ["provider", *(name for name, _, _ in fixture_compositions(ROOT))])
         self.assertIn("scripts/release_browser_fixtures.py --binary", validation)
         self.assertIn("uses: ./.github/workflows/validate.yml", release)
 

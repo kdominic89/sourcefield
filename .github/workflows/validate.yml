@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  validate:
+  native-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -20,6 +20,35 @@ jobs:
         run: python3 scripts/runtime_manifest.py
       - name: Verify native, Python, browser modules and API documentation
         run: bash scripts/verify.sh
+      - name: Verify publication across fresh clones
+        run: |
+          cargo build --locked -p sourcefield-cli
+          python3 scripts/verify_publication.py --binary target/debug/sourcefield
+
+  # Hosted runners draw the field without a graphics card, so each profile gets its own processor cores.
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - provider
+          - personal
+          - organization
+          - multiple-organizations
+          - personal-compact
+          - personal-detailed
+          - organization-compact
+          - organization-detailed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the repository-pinned toolchain
+        run: rustup show active-toolchain
+      - name: Write the runtime manifest
+        run: python3 scripts/runtime_manifest.py
       - name: Provision the pinned existing browser test tool
         run: |
           mkdir -p "$RUNNER_TEMP/browser-tools"
@@ -41,17 +70,23 @@ jobs:
             /etc/apparmor.d/sourcefield-playwright
           sudo apparmor_parser --replace /etc/apparmor.d/sourcefield-playwright
           printf 'SOURCEFIELD_BROWSER=%s\n' "$browser" >> "$GITHUB_ENV"
-      - name: Verify actual browser behavior for both variants and multiple organizations
+      - name: Build the generator
+        run: cargo build --locked -p sourcefield-cli
+      - name: Verify actual browser behavior for all publication providers
+        if: matrix.profile == 'provider'
         run: |
-          cargo build --locked -p sourcefield-cli
-          python3 scripts/verify_publication.py --binary target/debug/sourcefield
           python3 -B tests/integration/provider_artifacts.py --binary target/debug/sourcefield \
             --runtime runtime --output "$RUNNER_TEMP/provider-fixture"
           node scripts/verify-browser.mjs --site "$RUNNER_TEMP/provider-fixture/docs" \
             --output "$RUNNER_TEMP/provider-evidence" \
             --playwright-module "$RUNNER_TEMP/browser-tools/node_modules/playwright/index.mjs" \
             --browser "$SOURCEFIELD_BROWSER"
-          python3 scripts/release_browser_fixtures.py --binary target/debug/sourcefield \
+      - name: Verify actual browser behavior for one shared fixture
+        if: matrix.profile != 'provider'
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 scripts/release_browser_fixtures.py --binary target/debug/sourcefield --variant "$PROFILE" \
             --output "$RUNNER_TEMP/browser-fixtures" \
             --playwright-module "$RUNNER_TEMP/browser-tools/node_modules/playwright/index.mjs" \
             --browser "$SOURCEFIELD_BROWSER"
@@ -59,12 +94,26 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sourcefield-browser-verification
+          name: sourcefield-browser-verification-${{ matrix.profile }}
           path: |
             ${{ runner.temp }}/browser-fixtures/evidence
             ${{ runner.temp }}/provider-evidence
           if-no-files-found: warn
           retention-days: 14
+
+  # Branch protection requires this name. A skipped or cancelled part must fail it as well.
+  validate:
+    needs: [native-linux, browser]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every Linux and browser check
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          printf 'Results: %s\n' "$RESULTS"
+          test "$RESULTS" = "success success"
 
   native-platforms:
     strategy:

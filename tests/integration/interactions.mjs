@@ -43,7 +43,12 @@ export async function runInteractionChecks({ browser, base, output, results = []
         await checkKeyboardDetails(page);
         await checkKeyboardDismissal(page);
         await checkConnections(page, state, results);
+        // This opens every entry, so the camera must not travel to each of them.
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.waitForFunction(() => document.querySelector('#motion-button').disabled);
         await checkLinks(page, state);
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.waitForFunction(() => !document.querySelector('#motion-button').disabled);
         results.push({ check: 'keyboard details, public links and focus return' });
 
         await page.setViewportSize({ width: 390, height: 600 });
@@ -110,7 +115,9 @@ export async function runInteractionChecks({ browser, base, output, results = []
 
         assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'true');
         results.push({ check: 'actual touch cancellation does not select a node' });
+        // Both history pages rest, because a moving field slows down a browser without a graphics card.
         const history = await context.newPage();
+        await history.emulateMedia({ reducedMotion: 'reduce' });
         const current = state;
         const archived = structuredClone(current);
 
@@ -187,6 +194,7 @@ export async function runInteractionChecks({ browser, base, output, results = []
             const timelineBytes = await readFile(join(producerDirectory, index.timeline));
             const day = entry.generated_at.slice(0, 10);
             const generated = await context.newPage();
+            await generated.emulateMedia({ reducedMotion: 'reduce' });
             await generated.route('**/history/index.json', route => route.fulfill({
                 body: indexBytes, contentType: 'application/json',
             }));

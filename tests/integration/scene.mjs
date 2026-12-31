@@ -391,6 +391,9 @@ async function checkTouchList(browser, base) {
 
         await page.locator('button[data-form="capabilities"]').tap();
         await page.waitForSelector('.stage[data-form="capabilities"]');
+        // Profiles without technologies have no list to swipe.
+        if (!await page.locator('.node-technology[aria-hidden="false"]').count()) return { place: null };
+
         // The field is taller than this screen, so the first tap may have moved the page.
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
         await session.send('Input.synthesizeScrollGesture', {

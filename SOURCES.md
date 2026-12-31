@@ -311,6 +311,38 @@ the npm integrity values. The workflow and caller template pins matched the rele
 | [actions/upload-pages-artifact v5.0.1](https://github.com/actions/upload-pages-artifact/releases/tag/v5.0.1) | `184611a949513b20f61dfa428290541c8711cfdf` |
 | [actions/deploy-pages v5.0.1](https://github.com/actions/deploy-pages/releases/tag/v5.0.1) | `368f82528645a54fb793d4d04e342629a3f51346` |
 
+## Dependency and tooling verification (December 31, 2026)
+
+The direct Rust pins below matched the latest stable, non-yanked registry entries, and the
+registry checksums matched Cargo.lock. Transitive crates were moved to their latest compatible
+releases. The Playwright pair, the npm provenance verifier and every action pin from the
+[previous check](#dependency-and-tooling-verification-december-23-2026) were still current.
+The minimum Rust version stays at 1.99.
+
+- [Rust stable channel](https://static.rust-lang.org/dist/channel-rust-stable.toml) at 1.101.0
+- [Reqwest 0.13.6 changes](https://github.com/seanmonstar/reqwest/releases/tag/v0.13.6)
+- [Hyper 1.13.0 changes](https://github.com/hyperium/hyper/releases/tag/v1.13.0)
+- [Hyper 1.13.1 changes](https://github.com/hyperium/hyper/releases/tag/v1.13.1)
+- [Tokio 1.55.1 changes](https://github.com/tokio-rs/tokio/releases/tag/tokio-1.55.1)
+
+| Dependency | Verified version |
+| --- | --- |
+| [anyhow](https://crates.io/api/v1/crates/anyhow/1.0.105) | 1.0.105 |
+| [clap](https://crates.io/api/v1/crates/clap/4.6.10) | 4.6.10 |
+| [hex](https://crates.io/api/v1/crates/hex/0.4.3) | 0.4.3 |
+| [hyper](https://crates.io/api/v1/crates/hyper/1.13.1) | 1.13.1 |
+| [pep440_rs](https://crates.io/api/v1/crates/pep440_rs/0.7.3) | 0.7.3 |
+| [quick-xml](https://crates.io/api/v1/crates/quick-xml/0.43.0) | 0.43.0 |
+| [reqwest](https://crates.io/api/v1/crates/reqwest/0.13.6) | 0.13.6 |
+| [semver](https://crates.io/api/v1/crates/semver/1.0.28) | 1.0.28 |
+| [serde](https://crates.io/api/v1/crates/serde/1.0.230) | 1.0.230 |
+| [serde_json](https://crates.io/api/v1/crates/serde_json/1.0.158) | 1.0.158 |
+| [sha2](https://crates.io/api/v1/crates/sha2/0.11.3) | 0.11.3 |
+| [thiserror](https://crates.io/api/v1/crates/thiserror/2.0.27) | 2.0.27 |
+| [time](https://crates.io/api/v1/crates/time/0.3.55) | 0.3.55 |
+| [tokio](https://crates.io/api/v1/crates/tokio/1.55.1) | 1.55.1 |
+| [toml](https://crates.io/api/v1/crates/toml/1.2.3+spec-1.1.0) | 1.2.3+spec-1.1.0 |
+
 ## NuGet release lines (2026-12-23)
 
 - [GitHub repository metadata](https://docs.github.com/en/rest/repos/repos#get-a-repository)

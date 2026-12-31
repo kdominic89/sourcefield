@@ -41,6 +41,7 @@ records actual publication and its date. Unassigned future changes belong under 
 ### Changed
 
 - License Sourcefield under the Mozilla Public License 2.0. Earlier versions remain under MIT.
+- Build with Rust 1.101.0 and refresh the Rust dependencies. The minimum Rust version stays at 1.99.
 - Raise the maximum `history_limit` from 256 to 1,024. Earlier versions reject a history
   with more than 256 entries or with a daily record.
 - Replace the interactive page. The README artwork moves into a section of its own.

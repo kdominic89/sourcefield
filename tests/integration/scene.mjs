@@ -277,7 +277,7 @@ async function checkFallback(browser, base, output) {
         const state = await readState(context, base);
         const page = await openField(context, base);
         assert.equal(await page.locator('#engine-label').textContent(), 'Canvas 2D');
-        assert.equal(await page.locator('#burst-button').isVisible(), false);
+        await page.locator('#burst-button').waitFor({ state: 'hidden' });
         const formations = await checkFormations(page, state, output, 'canvas');
 
         await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -396,9 +396,15 @@ async function checkTouchList(browser, base) {
 
         // The field is taller than this screen, so the first tap may have moved the page.
         await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-        await session.send('Input.synthesizeScrollGesture', {
-            x: 160, y: 130, yDistance: -90, speed: 800, gestureSourceType: 'touch',
-        });
+        // Chromium on Linux does not scroll for its own synthetic gesture, but it does for single touch events.
+        const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+
+        await touch('touchStart', { x: 160, y: 150 });
+        for (let y = 140; y >= 50; y -= 10) await touch('touchMove', { x: 160, y });
+        // A finger that rests before it lifts leaves no momentum. A moving list would take the next tap as a stop.
+        await page.waitForTimeout(150);
+        await touch('touchMove', { x: 160, y: 50 });
+        await touch('touchEnd');
         await page.waitForFunction(() => document.querySelector('.field-scroll').scrollTop > 0);
         await page.locator('#immersive-button').tap();
         await immersive(true);
@@ -467,11 +473,12 @@ async function checkSupernova(browser, base, output) {
  * @returns {Promise<object>} Evidence for every rendering mode.
  */
 export async function runSceneChecks({ browser, base, output }) {
-    const [webgl, canvas, reduced, supernova, touch] = await Promise.all([
+    const [webgl, canvas, reduced, touch] = await Promise.all([
         checkWebGL(browser, base, output), checkFallback(browser, base, output),
-        checkReducedMotion(browser, base), checkSupernova(browser, base, output),
-        checkTouchList(browser, base),
+        checkReducedMotion(browser, base), checkTouchList(browser, base),
     ]);
+    // A supernova needs hundreds of frames. Without a graphics card, other pages would leave it too few.
+    const supernova = await checkSupernova(browser, base, output);
 
     return { webgl, canvas, reduced, supernova, touch };
 }

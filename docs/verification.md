@@ -66,14 +66,16 @@ unsupported formats. A release is complete only when these gates and consumer pa
 The shared validation workflow copies `tools/browser/package.json` and its lockfile into the
 runner's temporary directory, runs `npm ci --include=dev`, and installs the pinned Playwright
 Chromium build and Linux system prerequisites.
+The provider fixture and each shared fixture run on their own runner. The required `validate` job
+passes only when all of them and the native Linux checks pass.
 No browser tool becomes a product dependency. `scripts/release_browser_fixtures.py` generates
-seven synthetic consumers. Personal and organization profiles each run in legacy, compact and
-detailed layouts. The seventh profile imports multiple organizations. Each adaptive fixture
-includes a layered hub, a curved connection, badges and a family with both published and planned
-packages. After fonts load, Chromium measures summary lines in both adaptive layouts. In compact
-mode the same versioned label precedes a layered icon in the personal fixture and an inset icon in
-the organization fixture. The check measures the next hit circle or inset artwork, falling back
-to the text boundary for a badge without an icon.
+seven synthetic consumers, or one of them with `--variant`. Personal and organization profiles
+each run in legacy, compact and detailed layouts. The seventh profile imports multiple
+organizations. Each adaptive fixture includes a layered hub, a curved connection, badges and a
+family with both published and planned packages. After fonts load, Chromium measures summary lines
+in both adaptive layouts. In compact mode the same versioned label precedes a layered icon in the
+personal fixture and an inset icon in the organization fixture. The check measures the next hit
+circle or inset artwork, falling back to the text boundary for a badge without an icon.
 The fixture gate requires evidence of these measurements so a wrapped row cannot skip the check.
 Both adaptive layouts exercise separate active majors and one multi-target line. The browser
 compares release labels and version links with the captured packages. Every framework label

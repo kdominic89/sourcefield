@@ -322,8 +322,13 @@ def verify_profiles(
     output: Path,
     playwright_module: str,
     browser: str | None = None,
+    selected: str | None = None,
 ) -> None:
-    """Generate isolated fixtures, then enforce the same actual-browser gate for each."""
+    """Generate isolated fixtures, then enforce the same actual-browser gate for all or one selected variant."""
+    compositions = [item for item in fixture_compositions(root) if selected in {None, item[0]}]
+    if not compositions:
+        raise ValueError(f"unknown browser fixture: {selected}")
+
     if output.exists():
         raise ValueError("browser fixture output must be a new directory")
 
@@ -337,7 +342,7 @@ def verify_profiles(
     if not (history / "index.json").is_file():
         raise AssertionError("the Rust producer did not export its required history fixture")
 
-    for variant, source_config, layout in fixture_compositions(root):
+    for variant, source_config, layout in compositions:
         destination = output / "inputs" / variant / source_config.name
         config = (icon_fixture(source_config, destination) if layout is None else
                   publication_fixture(source_config, destination, layout))
@@ -413,6 +418,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--playwright-module", required=True)
     parser.add_argument("--browser")
+    parser.add_argument("--variant", help="check only this fixture instead of all")
     args = parser.parse_args()
     verify_profiles(
         root,
@@ -420,6 +426,7 @@ def main() -> int:
         args.output.absolute(),
         args.playwright_module,
         args.browser,
+        args.variant,
     )
 
     return 0

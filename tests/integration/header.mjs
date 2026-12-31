@@ -163,7 +163,10 @@ async function checkPolicy(page, errors) {
  * @returns {Promise<{theme: boolean, search: boolean, status: boolean, policy: boolean}>} Completed groups.
  */
 export async function runHeaderChecks({ browser, base, output }) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+    // The scene checks cover motion. Here a moving field would only slow down a browser without a graphics card.
+    const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce',
+    });
 
     try {
         const errors = await watchContext(context);

@@ -1277,6 +1277,7 @@ version = "0.3.0"
 dependencies = [
  "hex",
  "pep440_rs",
+ "quick-xml",
  "semver",
  "serde",
  "serde_json",

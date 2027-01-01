@@ -143,7 +143,7 @@ fn geometry_cost(definition: &IconDefinition) -> usize {
 }
 
 /// Validate one motif independently. Full orbits may include halos beyond the anchor radius.
-fn validate_definition(definition: &IconDefinition) -> Result<(), ValidationError> {
+pub(super) fn validate_definition(definition: &IconDefinition) -> Result<(), ValidationError> {
     let radius = definition.radius;
     let bound = if definition.is_full() {
         if !definition.elements.is_empty() || !(1.0..=MAX_ORBIT_RADIUS).contains(&radius) {
@@ -261,7 +261,7 @@ fn validate_layers(layers: &[IconLayer]) -> Result<(), ValidationError> {
 }
 
 /// Keep element-specific errors scoped to their position in the authored definition.
-fn validate_element(element: &IconElement, radius: f32) -> Result<(), ValidationError> {
+pub(super) fn validate_element(element: &IconElement, radius: f32) -> Result<(), ValidationError> {
     if !positive_bounded(element.stroke_width, 8.0)
         || !(0.0..=1.0).contains(&element.opacity)
         || !(0.0..=1.0).contains(&element.fill_opacity)
@@ -425,12 +425,12 @@ fn positive_bounded(value: f32, maximum: f32) -> bool {
 }
 
 /// Use the public validation error type without exposing untrusted document contents in errors.
-fn invalid(detail: &str) -> ValidationError {
+pub(super) fn invalid(detail: &str) -> ValidationError {
     ValidationError::InvalidValue(format!("icon {detail}"))
 }
 
 /// Add only validated identifiers and numeric indexes to geometry diagnostics.
-fn with_context(error: ValidationError, context: &str) -> ValidationError {
+pub(super) fn with_context(error: ValidationError, context: &str) -> ValidationError {
     match error {
         ValidationError::InvalidValue(detail) => {
             ValidationError::InvalidValue(format!("{context}: {detail}"))

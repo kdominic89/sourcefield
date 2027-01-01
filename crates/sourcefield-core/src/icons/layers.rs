@@ -20,6 +20,13 @@ impl IconHex {
     pub fn as_str(&self) -> &str {
         std::str::from_utf8(&self.0).expect("RGB tokens contain only ASCII")
     }
+
+    /// Accept exactly one hash and six hexadecimal digits.
+    pub(super) fn parse(color: &str) -> Option<Self> {
+        let bytes: [u8; 7] = color.as_bytes().try_into().ok()?;
+
+        (bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)).then_some(Self(bytes))
+    }
 }
 
 impl Serialize for IconHex {
@@ -39,13 +46,7 @@ impl serde::de::Visitor<'_> for HexVisitor {
     }
 
     fn visit_str<E: serde::de::Error>(self, color: &str) -> Result<Self::Value, E> {
-        let bytes = color.as_bytes();
-
-        if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
-            return Err(E::custom("expected a six-digit #RRGGBB color"));
-        }
-
-        Ok(IconHex(bytes.try_into().expect("checked RGB length")))
+        IconHex::parse(color).ok_or_else(|| E::custom("expected a six-digit #RRGGBB color"))
     }
 }
 

@@ -302,7 +302,7 @@ export class Scene {
         this.stage.classList.toggle('compact', plan.compact);
         this.stage.classList.toggle('rows', plan.rows);
         this.stage.classList.toggle('focused', Boolean(this.view.focus));
-        this.stage.classList.toggle('owner', this.model.byId.get(this.view.focus)?.kind === 'domain');
+        this.stage.classList.toggle('hub-open', this.model.byId.get(this.view.focus)?.kind === 'domain');
         if (plan.pill) this.stage.style.setProperty('--pill', `${plan.pill.toFixed(1)}px`);
 
         for (const [id, entry] of this.entries) {

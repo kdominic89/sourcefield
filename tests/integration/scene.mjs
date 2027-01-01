@@ -227,6 +227,27 @@ async function checkControls(page, state) {
     return { owners: domains.length };
 }
 
+/** An open hub keeps the field as large as before, with the hub and its projects inside. */
+async function checkHubs(page, state) {
+    const stage = page.locator('#stage');
+    const closed = await stage.boundingBox();
+
+    for (const hub of state.nodes.filter(node => node.kind === 'domain')) {
+        const selector = `#nodes [data-id="${hub.id}"]`;
+        await page.locator(selector).press('Enter');
+        assert.equal(await page.locator('#detail-title').textContent(), hub.label);
+        await settledCenter(page, `${selector} .orb`);
+
+        const open = await stage.boundingBox();
+        assert.deepEqual([open.width, open.height], [closed.width, closed.height], `${hub.id} resizes the field`);
+        const shown = new Map((await entries(page)).map(entry => [entry.id, entry]));
+        assert.ok(shown.get(hub.id)?.inside, `${hub.id} is outside the field`);
+
+        await page.keyboard.press('Escape');
+        await settledCenter(page, `${selector} .orb`);
+    }
+}
+
 /** The WebGL2 field: formations, controls, idle frames and a lost graphics context. */
 async function checkWebGL(browser, base, output) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
@@ -242,6 +263,7 @@ async function checkWebGL(browser, base, output) {
         assert.equal(await idleDraws(page), 0, 'a paused field must not draw');
         await page.locator('#motion-button').click();
         const controls = await checkControls(page, state);
+        await checkHubs(page, state);
 
         await page.evaluate(async () => {
             const loss = document.querySelector('#stage canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
@@ -329,6 +351,10 @@ async function checkReducedMotion(browser, base) {
         assert.equal(await idleDraws(page), 0);
 
         const state = await readState(context, base);
+        await page.locator('button[data-form="field"]').click();
+        assert.equal(await idleDraws(page), 0);
+        await checkHubs(page, state);
+
         const technologies = state.nodes.filter(node => node.kind === 'technology');
         await page.locator('button[data-form="capabilities"]').click();
         assert.equal(await idleDraws(page), 0);

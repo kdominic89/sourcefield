@@ -6,6 +6,10 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## Unreleased
 
+### Fixed
+
+- Keep the field at its full size when the details of a profile or organization open.
+
 ## 0.3.0
 
 ### Added

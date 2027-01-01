@@ -3290,7 +3290,7 @@ noscript {
 }
 
 @media (max-width: 1300px) {
-  .stage.owner .node-project[data-mode] .tag b {
+  .stage.hub-open .node-project[data-mode] .tag b {
     font-size: 14px;
   }
 }

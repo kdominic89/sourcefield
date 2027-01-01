@@ -1,0 +1,1778 @@
+# Technologies that a configuration can name without describing them.
+#
+# Each table is one category, each entry an identifier with its display label and its official site.
+# Without an official site, the entry names a recognized reference. The order does not matter.
+# Entries under [technologies] in a profile or an organization take precedence.
+
+[language]
+ada = { label = "Ada", url = "https://ada-lang.io/" }
+apex = { label = "Apex", url = "https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/" }
+apl = { label = "APL", url = "https://aplwiki.com/" }
+assembly = { label = "Assembly", url = "https://en.wikipedia.org/wiki/Assembly_language" }
+awk = { label = "AWK", url = "https://www.gnu.org/software/gawk/" }
+ballerina = { label = "Ballerina", url = "https://ballerina.io" }
+bash = { label = "Bash", url = "https://www.gnu.org/software/bash/" }
+bicep = { label = "Bicep", url = "https://learn.microsoft.com/azure/azure-resource-manager/bicep/" }
+c = { label = "C", url = "https://en.cppreference.com/w/c" }
+cairo = { label = "Cairo", url = "https://www.cairo-lang.org/" }
+carbon = { label = "Carbon", url = "https://docs.carbon-lang.dev/" }
+clojure = { label = "Clojure", url = "https://clojure.org" }
+cobol = { label = "COBOL", url = "https://gnucobol.sourceforge.io/" }
+coffeescript = { label = "CoffeeScript", url = "https://coffeescript.org/" }
+common-lisp = { label = "Common Lisp", url = "https://lisp-lang.org/" }
+cpp = { label = "C++", url = "https://en.cppreference.com/w/cpp" }
+crystal = { label = "Crystal", url = "https://crystal-lang.org" }
+csharp = { label = "C#", url = "https://learn.microsoft.com/dotnet/csharp/" }
+cuda = { label = "CUDA", url = "https://developer.nvidia.com/cuda-zone" }
+cue = { label = "CUE", url = "https://cuelang.org/" }
+cypher = { label = "Cypher", url = "https://opencypher.org/" }
+cython = { label = "Cython", url = "https://cython.org/" }
+d = { label = "D", url = "https://dlang.org/" }
+dart = { label = "Dart", url = "https://dart.dev/" }
+delphi = { label = "Delphi", url = "https://www.embarcadero.com/products/delphi" }
+dhall = { label = "Dhall", url = "https://dhall-lang.org/" }
+elixir = { label = "Elixir", url = "https://elixir-lang.org/" }
+elm = { label = "Elm", url = "https://elm-lang.org" }
+emacs-lisp = { label = "Emacs Lisp", url = "https://www.gnu.org/software/emacs/manual/elisp.html" }
+erlang = { label = "Erlang", url = "https://www.erlang.org/" }
+fish = { label = "fish", url = "https://fishshell.com" }
+forth = { label = "Forth", url = "https://forth-standard.org/" }
+fortran = { label = "Fortran", url = "https://fortran-lang.org/" }
+fsharp = { label = "F#", url = "https://fsharp.org/" }
+gdscript = { label = "GDScript", url = "https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/" }
+gleam = { label = "Gleam", url = "https://gleam.run" }
+glsl = { label = "GLSL", url = "https://wikis.khronos.org/opengl/Core_Language_(GLSL)" }
+go = { label = "Go", url = "https://go.dev/" }
+groovy = { label = "Groovy", url = "https://www.groovy-lang.org/" }
+hack = { label = "Hack", url = "https://hacklang.org/" }
+haskell = { label = "Haskell", url = "https://www.haskell.org/" }
+haxe = { label = "Haxe", url = "https://haxe.org/" }
+hcl = { label = "HCL", url = "https://github.com/hashicorp/hcl" }
+hlsl = { label = "HLSL", url = "https://learn.microsoft.com/windows/win32/direct3dhlsl/dx-graphics-hlsl" }
+idris = { label = "Idris", url = "https://www.idris-lang.org/" }
+java = { label = "Java", url = "https://dev.java/" }
+javascript = { label = "JavaScript", url = "https://developer.mozilla.org/docs/Web/JavaScript" }
+jq = { label = "jq", url = "https://jqlang.org/" }
+jsonnet = { label = "Jsonnet", url = "https://jsonnet.org/" }
+julia = { label = "Julia", url = "https://julialang.org/" }
+kotlin = { label = "Kotlin", url = "https://kotlinlang.org/" }
+kql = { label = "KQL", url = "https://learn.microsoft.com/kusto/query/" }
+lean = { label = "Lean", url = "https://lean-lang.org/" }
+less = { label = "Less", url = "https://lesscss.org/" }
+luau = { label = "Luau", url = "https://luau.org" }
+makefile = { label = "Makefile", url = "https://www.gnu.org/software/make/manual/make.html" }
+matlab = { label = "MATLAB", url = "https://www.mathworks.com/products/matlab.html" }
+mojo = { label = "Mojo", url = "https://mojolang.org/" }
+move = { label = "Move", url = "https://move-language.github.io/move/" }
+nim = { label = "Nim", url = "https://nim-lang.org/" }
+nushell = { label = "Nushell", url = "https://www.nushell.sh" }
+objective-c = { label = "Objective-C", url = "https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ProgrammingWithObjectiveC/" }
+ocaml = { label = "OCaml", url = "https://ocaml.org/" }
+odin = { label = "Odin", url = "https://odin-lang.org/" }
+opencl = { label = "OpenCL", url = "https://www.khronos.org/opencl/" }
+pascal = { label = "Pascal", url = "https://www.freepascal.org/" }
+perl = { label = "Perl", url = "https://www.perl.org/" }
+pkl = { label = "Pkl", url = "https://pkl-lang.org" }
+plpgsql = { label = "PL/pgSQL", url = "https://www.postgresql.org/docs/current/plpgsql.html" }
+plsql = { label = "PL/SQL", url = "https://www.oracle.com/database/technologies/appdev/plsql.html" }
+prolog = { label = "Prolog", url = "https://www.swi-prolog.org/" }
+promql = { label = "PromQL", url = "https://prometheus.io/docs/prometheus/latest/querying/basics/" }
+purescript = { label = "PureScript", url = "https://www.purescript.org/" }
+r = { label = "R", url = "https://www.r-project.org/" }
+racket = { label = "Racket", url = "https://racket-lang.org/" }
+raku = { label = "Raku", url = "https://raku.org/" }
+reason = { label = "Reason", url = "https://reasonml.github.io/" }
+rego = { label = "Rego", url = "https://www.openpolicyagent.org/docs/policy-language" }
+rescript = { label = "ReScript", url = "https://rescript-lang.org/" }
+roc = { label = "Roc", url = "https://www.roc-lang.org/" }
+ruby = { label = "Ruby", url = "https://www.ruby-lang.org/" }
+rust = { label = "Rust", url = "https://www.rust-lang.org/" }
+sass = { label = "Sass", url = "https://sass-lang.com/" }
+scala = { label = "Scala", url = "https://scala-lang.org/" }
+scheme = { label = "Scheme", url = "https://www.scheme.org/" }
+smalltalk = { label = "Smalltalk", url = "https://squeak.org/" }
+solidity = { label = "Solidity", url = "https://soliditylang.org" }
+sparql = { label = "SPARQL", url = "https://www.w3.org/TR/sparql11-query/" }
+standard-ml = { label = "Standard ML", url = "https://smlfamily.github.io/" }
+starlark = { label = "Starlark", url = "https://starlark-lang.org/" }
+swift = { label = "Swift", url = "https://www.swift.org" }
+systemverilog = { label = "SystemVerilog", url = "https://en.wikipedia.org/wiki/SystemVerilog" }
+t-sql = { label = "T-SQL", url = "https://learn.microsoft.com/sql/t-sql/language-reference" }
+tcl = { label = "Tcl", url = "https://www.tcl-lang.org/" }
+typescript = { label = "TypeScript", url = "https://www.typescriptlang.org/" }
+typst = { label = "Typst", url = "https://typst.app/" }
+v = { label = "V", url = "https://vlang.io/" }
+vala = { label = "Vala", url = "https://vala.dev/" }
+vb-net = { label = "Visual Basic .NET", url = "https://learn.microsoft.com/dotnet/visual-basic/" }
+verilog = { label = "Verilog", url = "https://en.wikipedia.org/wiki/Verilog" }
+vhdl = { label = "VHDL", url = "https://en.wikipedia.org/wiki/VHDL" }
+vim-script = { label = "Vim Script", url = "https://vimhelp.org/usr_41.txt.html" }
+wgsl = { label = "WGSL", url = "https://www.w3.org/TR/WGSL/" }
+xslt = { label = "XSLT", url = "https://www.w3.org/TR/xslt-30/" }
+yaml = { label = "YAML", url = "https://yaml.org/" }
+zig = { label = "Zig", url = "https://ziglang.org/" }
+zsh = { label = "Zsh", url = "https://www.zsh.org/" }
+
+[language-target]
+lua = { label = "Lua", url = "https://www.lua.org/" }
+php = { label = "PHP", url = "https://www.php.net/" }
+python = { label = "Python", url = "https://www.python.org/" }
+
+[structural-target]
+css = { label = "CSS", url = "https://developer.mozilla.org/docs/Web/CSS" }
+html = { label = "HTML", url = "https://html.spec.whatwg.org/" }
+powershell = { label = "PowerShell", url = "https://learn.microsoft.com/powershell/" }
+shell = { label = "Bash / Zsh", url = "https://www.gnu.org/software/bash/" }
+sql-dialects = { label = "SQL dialects", url = "https://modern-sql.com/" }
+
+[runtime]
+beam = { label = "BEAM", url = "https://www.erlang.org/blog/a-brief-beam-primer/" }
+bun = { label = "Bun", url = "https://bun.com/" }
+cloudflare-workers = { label = "Cloudflare Workers", url = "https://www.cloudflare.com/products/workers/" }
+clr = { label = "CLR", url = "https://learn.microsoft.com/dotnet/standard/clr" }
+coreclr = { label = "CoreCLR", url = "https://github.com/dotnet/runtime" }
+deno = { label = "Deno", url = "https://deno.com/" }
+dotnet = { label = ".NET", url = "https://dotnet.microsoft.com/" }
+electron = { label = "Electron", url = "https://www.electronjs.org/" }
+graalvm = { label = "GraalVM", url = "https://www.graalvm.org/" }
+hermes = { label = "Hermes", url = "https://github.com/meta/hermes" }
+jvm = { label = "JVM", url = "https://docs.oracle.com/javase/specs/" }
+llrt = { label = "LLRT", url = "https://github.com/awslabs/llrt" }
+mono = { label = "Mono", url = "https://www.mono-project.com/" }
+native-aot = { label = "Native AOT", url = "https://learn.microsoft.com/dotnet/core/deploying/native-aot/" }
+nodejs = { label = "Node.js", url = "https://nodejs.org/" }
+openjdk = { label = "OpenJDK", url = "https://openjdk.org/" }
+otp = { label = "Erlang/OTP", url = "https://www.erlang.org/doc/system/design_principles.html" }
+pypy = { label = "PyPy", url = "https://pypy.org/" }
+quarkus = { label = "Quarkus", url = "https://quarkus.io/" }
+rosetta = { label = "Rosetta", url = "https://support.apple.com/102527" }
+smol = { label = "smol", url = "https://github.com/smol-rs/smol" }
+tokio = { label = "Tokio", url = "https://tokio.rs/" }
+v8 = { label = "V8", url = "https://v8.dev/" }
+wasi = { label = "WASI", url = "https://wasi.dev/" }
+wasm = { label = "WebAssembly", url = "https://webassembly.org/" }
+wasmer = { label = "Wasmer", url = "https://wasmer.io" }
+wasmtime = { label = "Wasmtime", url = "https://wasmtime.dev/" }
+workerd = { label = "workerd", url = "https://github.com/cloudflare/workerd" }
+
+[framework]
+activerecord = { label = "Active Record", url = "https://guides.rubyonrails.org/active_record_basics.html" }
+actix = { label = "Actix Web", url = "https://actix.rs/" }
+adonisjs = { label = "AdonisJS", url = "https://adonisjs.com/" }
+akka = { label = "Akka", url = "https://akka.io/" }
+akka-net = { label = "Akka.NET", url = "https://getakka.net/" }
+alembic = { label = "Alembic", url = "https://alembic.sqlalchemy.org/" }
+anyhow = { label = "anyhow", url = "https://github.com/dtolnay/anyhow" }
+apache-beam = { label = "Apache Beam", url = "https://beam.apache.org/" }
+apache-camel = { label = "Apache Camel", url = "https://camel.apache.org/" }
+apache-flink = { label = "Apache Flink", url = "https://flink.apache.org/" }
+apache-spark = { label = "Apache Spark", url = "https://spark.apache.org/" }
+apollo = { label = "Apollo GraphQL", url = "https://www.apollographql.com/" }
+aspire = { label = "Aspire", url = "https://aspire.dev/" }
+aspnet-core = { label = "ASP.NET Core", url = "https://dotnet.microsoft.com/apps/aspnet" }
+autofac = { label = "Autofac", url = "https://autofac.org/" }
+automapper = { label = "AutoMapper", url = "https://automapper.io/" }
+axum = { label = "Axum", url = "https://github.com/tokio-rs/axum" }
+bevy = { label = "Bevy", url = "https://bevy.org/" }
+cakephp = { label = "CakePHP", url = "https://cakephp.org/" }
+celery = { label = "Celery", url = "https://docs.celeryq.dev/" }
+chi = { label = "chi", url = "https://go-chi.io/" }
+clap = { label = "clap", url = "https://github.com/clap-rs/clap" }
+cobra = { label = "Cobra", url = "https://cobra.dev/" }
+codeigniter = { label = "CodeIgniter", url = "https://codeigniter.com/" }
+dapper = { label = "Dapper", url = "https://github.com/DapperLib/Dapper" }
+diesel = { label = "Diesel", url = "https://diesel.rs" }
+django = { label = "Django", url = "https://www.djangoproject.com/" }
+doctrine = { label = "Doctrine", url = "https://www.doctrine-project.org/" }
+dotnet-maui = { label = ".NET MAUI", url = "https://dotnet.microsoft.com/apps/maui" }
+drizzle = { label = "Drizzle", url = "https://orm.drizzle.team/" }
+drupal = { label = "Drupal", url = "https://www.drupal.org/" }
+echo = { label = "Echo", url = "https://echo.labstack.com/" }
+ef-core = { label = "EF Core", url = "https://learn.microsoft.com/ef/core/" }
+effect = { label = "Effect", url = "https://effect.website/" }
+elysia = { label = "Elysia", url = "https://elysiajs.com/" }
+entity-framework = { label = "Entity Framework", url = "https://learn.microsoft.com/ef/" }
+exposed = { label = "Exposed", url = "https://www.jetbrains.com/exposed/" }
+express = { label = "Express", url = "https://expressjs.com/" }
+fastapi = { label = "FastAPI", url = "https://fastapi.tiangolo.com/" }
+fastify = { label = "Fastify", url = "https://fastify.dev/" }
+feathers = { label = "Feathers", url = "https://feathersjs.com/" }
+fiber = { label = "Fiber", url = "https://gofiber.io/" }
+filament = { label = "Filament", url = "https://filamentphp.com/" }
+flask = { label = "Flask", url = "https://flask.palletsprojects.com/" }
+fluentvalidation = { label = "FluentValidation", url = "https://docs.fluentvalidation.net/" }
+gin = { label = "Gin", url = "https://gin-gonic.com/" }
+gorm = { label = "GORM", url = "https://gorm.io/" }
+hanami = { label = "Hanami", url = "https://hanakai.org/hanami" }
+hangfire = { label = "Hangfire", url = "https://www.hangfire.io/" }
+hapi = { label = "hapi", url = "https://hapi.dev/" }
+hibernate = { label = "Hibernate", url = "https://hibernate.org/" }
+hono = { label = "Hono", url = "https://hono.dev/" }
+hot-chocolate = { label = "Hot Chocolate", url = "https://chillicream.com/docs/hotchocolate" }
+hugging-face-transformers = { label = "Transformers", url = "https://huggingface.co/docs/transformers" }
+hyper = { label = "hyper", url = "https://hyper.rs/" }
+jooq = { label = "jOOQ", url = "https://www.jooq.org/" }
+keras = { label = "Keras", url = "https://keras.io/" }
+koa = { label = "Koa", url = "https://koajs.com/" }
+ktor = { label = "Ktor", url = "https://ktor.io/" }
+kysely = { label = "Kysely", url = "https://kysely.dev/" }
+laminas = { label = "Laminas", url = "https://getlaminas.org/" }
+langchain = { label = "LangChain", url = "https://www.langchain.com/" }
+langgraph = { label = "LangGraph", url = "https://www.langchain.com/langgraph" }
+laravel = { label = "Laravel", url = "https://laravel.com/" }
+linq2db = { label = "LINQ to DB", url = "https://linq2db.github.io/" }
+litestar = { label = "Litestar", url = "https://litestar.dev/" }
+llamaindex = { label = "LlamaIndex", url = "https://www.llamaindex.ai/" }
+lucia = { label = "Lucia", url = "https://lucia-auth.com/" }
+mapstruct = { label = "MapStruct", url = "https://mapstruct.org/" }
+masstransit = { label = "MassTransit", url = "https://masstransit.massient.com/" }
+mediatr = { label = "MediatR", url = "https://github.com/LuckyPennySoftware/MediatR" }
+micronaut = { label = "Micronaut", url = "https://micronaut.io/" }
+mikro-orm = { label = "MikroORM", url = "https://mikro-orm.io/" }
+minimal-apis = { label = "Minimal APIs", url = "https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis" }
+mongoose = { label = "Mongoose", url = "https://mongoosejs.com/" }
+mybatis = { label = "MyBatis", url = "https://mybatis.org/" }
+mysqlconnector = { label = "MySqlConnector", url = "https://mysqlconnector.net/" }
+nancy = { label = "Nancy", url = "https://github.com/NancyFx/Nancy" }
+nestjs = { label = "NestJS", url = "https://nestjs.com/" }
+nettopologysuite = { label = "NetTopologySuite", url = "https://nettopologysuite.github.io/NetTopologySuite/" }
+nextjs = { label = "Next.js", url = "https://nextjs.org/" }
+nhibernate = { label = "NHibernate", url = "https://nhibernate.info/" }
+npgsql = { label = "Npgsql", url = "https://www.npgsql.org/" }
+nservicebus = { label = "NServiceBus", url = "https://particular.net/nservicebus" }
+numpy = { label = "NumPy", url = "https://www.numpy.org/" }
+opencv = { label = "OpenCV", url = "https://opencv.org/" }
+orleans = { label = "Orleans", url = "https://learn.microsoft.com/dotnet/orleans/" }
+pandas = { label = "pandas", url = "https://pandas.pydata.org/" }
+passport = { label = "Passport", url = "https://www.passportjs.org/" }
+peewee = { label = "Peewee", url = "https://docs.peewee-orm.com/" }
+phalcon = { label = "Phalcon", url = "https://phalcon.io/" }
+phoenix = { label = "Phoenix", url = "https://www.phoenixframework.org/" }
+play = { label = "Play Framework", url = "https://www.playframework.com/" }
+polars = { label = "Polars", url = "https://polars.io/" }
+polly = { label = "Polly", url = "https://www.pollydocs.org/" }
+prisma = { label = "Prisma", url = "https://www.prisma.io/" }
+pydantic = { label = "Pydantic", url = "https://pydantic.dev/docs/" }
+pyramid = { label = "Pyramid", url = "https://trypyramid.com/" }
+pytorch = { label = "PyTorch", url = "https://pytorch.org/" }
+rayon = { label = "Rayon", url = "https://github.com/rayon-rs/rayon" }
+reactiveui = { label = "ReactiveUI", url = "https://www.reactiveui.net/" }
+reactor = { label = "Project Reactor", url = "https://projectreactor.io/" }
+refit = { label = "Refit", url = "https://github.com/reactiveui/refit" }
+rocket = { label = "Rocket", url = "https://rocket.rs/" }
+ruby-on-rails = { label = "Ruby on Rails", url = "https://rubyonrails.org/" }
+rx-net = { label = "Rx.NET", url = "https://github.com/dotnet/reactive" }
+rxjs = { label = "RxJS", url = "https://rxjs.dev/" }
+sanic = { label = "Sanic", url = "https://sanic.dev/" }
+scikit-learn = { label = "scikit-learn", url = "https://scikit-learn.org/" }
+scipy = { label = "SciPy", url = "https://www.scipy.org" }
+scriban = { label = "Scriban", url = "https://github.com/scriban/scriban" }
+sea-orm = { label = "SeaORM", url = "https://www.sea-ql.org/SeaORM/" }
+semantic-kernel = { label = "Semantic Kernel", url = "https://learn.microsoft.com/semantic-kernel/" }
+sequelize = { label = "Sequelize", url = "https://sequelize.org/" }
+serde = { label = "serde", url = "https://serde.rs/" }
+serilog = { label = "Serilog", url = "https://serilog.net/" }
+shopware = { label = "Shopware", url = "https://www.shopware.com/" }
+signalr = { label = "SignalR", url = "https://dotnet.microsoft.com/apps/aspnet/signalr" }
+sinatra = { label = "Sinatra", url = "https://sinatrarb.com/" }
+slick = { label = "Slick", url = "https://scala-slick.org/" }
+slim = { label = "Slim", url = "https://www.slimframework.com/" }
+spring = { label = "Spring", url = "https://spring.io/" }
+spring-boot = { label = "Spring Boot", url = "https://spring.io/projects/spring-boot" }
+sqlalchemy = { label = "SQLAlchemy", url = "https://www.sqlalchemy.org/" }
+sqlc = { label = "sqlc", url = "https://sqlc.dev/" }
+sqlmodel = { label = "SQLModel", url = "https://sqlmodel.tiangolo.com/" }
+sqlx = { label = "SQLx", url = "https://github.com/transact-rs/sqlx" }
+starlette = { label = "Starlette", url = "https://www.starlette.io/" }
+strapi = { label = "Strapi", url = "https://strapi.io/" }
+streamlit = { label = "Streamlit", url = "https://streamlit.io/" }
+struts = { label = "Apache Struts", url = "https://struts.apache.org/" }
+symfony = { label = "Symfony", url = "https://symfony.com/" }
+tauri = { label = "Tauri", url = "https://tauri.app/" }
+tensorflow = { label = "TensorFlow", url = "https://www.tensorflow.org/" }
+tornado = { label = "Tornado", url = "https://www.tornadoweb.org/" }
+tower = { label = "Tower", url = "https://github.com/tower-rs/tower" }
+trpc = { label = "tRPC", url = "https://trpc.io/" }
+twisted = { label = "Twisted", url = "https://twisted.org/" }
+typeorm = { label = "TypeORM", url = "https://typeorm.io/" }
+typo3 = { label = "TYPO3", url = "https://typo3.org/" }
+vapor = { label = "Vapor", url = "https://vapor.codes" }
+vertx = { label = "Eclipse Vert.x", url = "https://vertx.io/" }
+wagtail = { label = "Wagtail", url = "https://wagtail.org/" }
+warp = { label = "warp", url = "https://github.com/seanmonstar/warp" }
+wolverine = { label = "Wolverine", url = "https://wolverinefx.net/" }
+wordpress = { label = "WordPress", url = "https://wordpress.org/" }
+yii = { label = "Yii", url = "https://www.yiiframework.com/" }
+zod = { label = "Zod", url = "https://zod.dev" }
+
+[frontend]
+alpinejs = { label = "Alpine.js", url = "https://alpinejs.dev/" }
+analog = { label = "Analog", url = "https://analogjs.org/" }
+angular = { label = "Angular", url = "https://angular.dev/" }
+angular-material = { label = "Angular Material", url = "https://material.angular.dev/" }
+ant-design = { label = "Ant Design", url = "https://ant.design/" }
+astro = { label = "Astro", url = "https://astro.build/" }
+avalonia = { label = "Avalonia", url = "https://avaloniaui.net/" }
+backbone = { label = "Backbone.js", url = "https://backbonejs.org/" }
+base-ui = { label = "Base UI", url = "https://base-ui.com/" }
+blazor = { label = "Blazor", url = "https://dotnet.microsoft.com/apps/aspnet/web-apps/blazor" }
+bootstrap = { label = "Bootstrap", url = "https://getbootstrap.com/" }
+bubble-tea = { label = "Bubble Tea", url = "https://github.com/charmbracelet/bubbletea" }
+bulma = { label = "Bulma", url = "https://bulma.io/" }
+canvas = { label = "Canvas", url = "https://developer.mozilla.org/docs/Web/API/Canvas_API" }
+chakra-ui = { label = "Chakra UI", url = "https://chakra-ui.com/" }
+chartjs = { label = "Chart.js", url = "https://www.chartjs.org/" }
+compose-multiplatform = { label = "Compose Multiplatform", url = "https://kotlinlang.org/compose-multiplatform/" }
+css-modules = { label = "CSS Modules", url = "https://github.com/css-modules/css-modules" }
+d3 = { label = "D3.js", url = "https://d3js.org/" }
+daisyui = { label = "daisyUI", url = "https://daisyui.com/" }
+dioxus = { label = "Dioxus", url = "https://dioxuslabs.com/" }
+docusaurus = { label = "Docusaurus", url = "https://docusaurus.io/" }
+echarts = { label = "Apache ECharts", url = "https://echarts.apache.org/" }
+egui = { label = "egui", url = "https://www.egui.rs/" }
+eleventy = { label = "Eleventy", url = "https://www.11ty.dev" }
+ember = { label = "Ember.js", url = "https://emberjs.com/" }
+emotion = { label = "Emotion", url = "https://emotion.sh/" }
+expo = { label = "Expo", url = "https://expo.dev/" }
+fluent-ui = { label = "Fluent UI", url = "https://developer.microsoft.com/fluentui" }
+flutter = { label = "Flutter", url = "https://flutter.dev/" }
+foundation = { label = "Foundation", url = "https://get.foundation/" }
+gatsby = { label = "Gatsby", url = "https://www.gatsbyjs.com/" }
+gtk = { label = "GTK", url = "https://www.gtk.org/" }
+headless-ui = { label = "Headless UI", url = "https://headlessui.com/" }
+highcharts = { label = "Highcharts", url = "https://www.highcharts.com/" }
+htmx = { label = "htmx", url = "https://htmx.org/" }
+hugo = { label = "Hugo", url = "https://gohugo.io/" }
+iced = { label = "iced", url = "https://iced.rs/" }
+imgui = { label = "Dear ImGui", url = "https://github.com/ocornut/imgui" }
+inertia = { label = "Inertia.js", url = "https://laravel.com/inertia" }
+ionic = { label = "Ionic", url = "https://ionicframework.com/" }
+jekyll = { label = "Jekyll", url = "https://jekyllrb.com/" }
+jetpack-compose = { label = "Jetpack Compose", url = "https://developer.android.com/compose" }
+jquery = { label = "jQuery", url = "https://jquery.com/" }
+leaflet = { label = "Leaflet", url = "https://leafletjs.com/" }
+leptos = { label = "Leptos", url = "https://leptos.dev/" }
+lit = { label = "Lit", url = "https://lit.dev/" }
+livewire = { label = "Livewire", url = "https://livewire.laravel.com/" }
+mantine = { label = "Mantine", url = "https://mantine.dev/" }
+maplibre = { label = "MapLibre", url = "https://maplibre.org/" }
+material-ui = { label = "Material UI", url = "https://mui.com/material-ui/" }
+mkdocs = { label = "MkDocs", url = "https://www.mkdocs.org/" }
+mobx = { label = "MobX", url = "https://mobx.js.org/" }
+monaco = { label = "Monaco Editor", url = "https://microsoft.github.io/monaco-editor/" }
+motion = { label = "Motion", url = "https://motion.dev/" }
+mudblazor = { label = "MudBlazor", url = "https://mudblazor.com/" }
+naive-ui = { label = "Naive UI", url = "https://www.naiveui.com/" }
+ngrx = { label = "NgRx", url = "https://ngrx.io/" }
+nuxt = { label = "Nuxt", url = "https://nuxt.com/" }
+open-props = { label = "Open Props", url = "https://open-props.style/" }
+panda-css = { label = "Panda CSS", url = "https://panda-css.com/" }
+pinia = { label = "Pinia", url = "https://pinia.vuejs.org/" }
+pixijs = { label = "PixiJS", url = "https://pixijs.com/" }
+plotly = { label = "Plotly", url = "https://plotly.com/" }
+preact = { label = "Preact", url = "https://preactjs.com/" }
+primeng = { label = "PrimeNG", url = "https://primeng.dev/" }
+primevue = { label = "PrimeVue", url = "https://primevue.dev/" }
+qt = { label = "Qt", url = "https://www.qt.io/" }
+qwik = { label = "Qwik", url = "https://qwik.dev/" }
+radix-ui = { label = "Radix UI", url = "https://www.radix-ui.com/" }
+ratatui = { label = "Ratatui", url = "https://ratatui.rs/" }
+react = { label = "React", url = "https://react.dev/" }
+react-native = { label = "React Native", url = "https://reactnative.dev/" }
+react-router = { label = "React Router", url = "https://reactrouter.com/" }
+redux = { label = "Redux", url = "https://redux.js.org/" }
+remix = { label = "Remix", url = "https://remix.run/" }
+shadcn-ui = { label = "shadcn/ui", url = "https://ui.shadcn.com/" }
+slint = { label = "Slint", url = "https://slint.dev/" }
+solidjs = { label = "SolidJS", url = "https://www.solidjs.com/" }
+spectre-console = { label = "Spectre.Console", url = "https://spectreconsole.net/" }
+starlight = { label = "Starlight", url = "https://starlight.astro.build/" }
+stencil = { label = "Stencil", url = "https://stenciljs.com/" }
+stimulus = { label = "Stimulus", url = "https://stimulus.hotwired.dev/" }
+styled-components = { label = "styled-components", url = "https://styled-components.com/" }
+svelte = { label = "Svelte", url = "https://svelte.dev/" }
+sveltekit = { label = "SvelteKit", url = "https://svelte.dev/docs/kit" }
+swiftui = { label = "SwiftUI", url = "https://developer.apple.com/swiftui/" }
+tailwind = { label = "Tailwind CSS", url = "https://tailwindcss.com" }
+tanstack-query = { label = "TanStack Query", url = "https://tanstack.com/query" }
+tanstack-router = { label = "TanStack Router", url = "https://tanstack.com/router" }
+tanstack-start = { label = "TanStack Start", url = "https://tanstack.com/start" }
+tanstack-table = { label = "TanStack Table", url = "https://tanstack.com/table" }
+textual = { label = "Textual", url = "https://textual.textualize.io/" }
+threejs = { label = "Three.js", url = "https://threejs.org/" }
+tiptap = { label = "Tiptap", url = "https://tiptap.dev/" }
+turbo = { label = "Turbo", url = "https://turbo.hotwired.dev/" }
+uikit = { label = "UIKit", url = "https://developer.apple.com/documentation/uikit" }
+uno-platform = { label = "Uno Platform", url = "https://platform.uno/" }
+unocss = { label = "UnoCSS", url = "https://unocss.dev/" }
+vanilla-extract = { label = "vanilla-extract", url = "https://vanilla-extract.style/" }
+vitepress = { label = "VitePress", url = "https://vitepress.dev/" }
+vue = { label = "Vue", url = "https://vuejs.org/" }
+vuetify = { label = "Vuetify", url = "https://vuetifyjs.com/" }
+web-components = { label = "Web Components", url = "https://developer.mozilla.org/docs/Web/API/Web_components" }
+webgl = { label = "WebGL", url = "https://www.khronos.org/webgl/" }
+webgpu = { label = "WebGPU", url = "https://www.w3.org/TR/webgpu/" }
+windows-forms = { label = "Windows Forms", url = "https://learn.microsoft.com/dotnet/desktop/winforms/" }
+winui = { label = "WinUI", url = "https://learn.microsoft.com/windows/apps/winui/" }
+wpf = { label = "WPF", url = "https://learn.microsoft.com/dotnet/desktop/wpf/" }
+xamarin = { label = "Xamarin", url = "https://dotnet.microsoft.com/apps/xamarin" }
+xterm = { label = "Xterm.js", url = "https://xtermjs.org/" }
+yew = { label = "Yew", url = "https://yew.rs/" }
+zustand = { label = "Zustand", url = "https://zustand.docs.pmnd.rs/" }
+
+[database]
+arangodb = { label = "ArangoDB", url = "https://arango.ai/" }
+aurora = { label = "Amazon Aurora", url = "https://aws.amazon.com/rds/aurora/" }
+azure-sql = { label = "Azure SQL Database", url = "https://azure.microsoft.com/products/azure-sql/database" }
+bigquery = { label = "BigQuery", url = "https://cloud.google.com/bigquery" }
+bigtable = { label = "Bigtable", url = "https://cloud.google.com/bigtable" }
+cassandra = { label = "Apache Cassandra", url = "https://cassandra.apache.org" }
+chroma = { label = "Chroma", url = "https://www.trychroma.com/" }
+clickhouse = { label = "ClickHouse", url = "https://clickhouse.com/" }
+cockroachdb = { label = "CockroachDB", url = "https://www.cockroachlabs.com/" }
+convex = { label = "Convex", url = "https://www.convex.dev/" }
+cosmos-db = { label = "Azure Cosmos DB", url = "https://azure.microsoft.com/products/cosmos-db" }
+couchbase = { label = "Couchbase", url = "https://www.couchbase.com/" }
+couchdb = { label = "Apache CouchDB", url = "https://couchdb.apache.org/" }
+databricks = { label = "Databricks", url = "https://www.databricks.com/" }
+db2 = { label = "IBM Db2", url = "https://www.ibm.com/products/db2" }
+dgraph = { label = "Dgraph", url = "https://docs.dgraph.io/" }
+dragonfly = { label = "Dragonfly", url = "https://www.dragonflydb.io/" }
+druid = { label = "Apache Druid", url = "https://druid.apache.org/" }
+duckdb = { label = "DuckDB", url = "https://www.duckdb.org" }
+dynamodb = { label = "Amazon DynamoDB", url = "https://aws.amazon.com/dynamodb/" }
+elasticsearch = { label = "Elasticsearch", url = "https://www.elastic.co/elasticsearch" }
+etcd = { label = "etcd", url = "https://etcd.io" }
+faunadb = { label = "Fauna", url = "https://github.com/fauna" }
+firebird = { label = "Firebird", url = "https://firebirdsql.org/" }
+firestore = { label = "Cloud Firestore", url = "https://firebase.google.com/products/firestore" }
+foundationdb = { label = "FoundationDB", url = "https://www.foundationdb.org/" }
+h2 = { label = "H2", url = "https://www.h2database.com/" }
+hbase = { label = "Apache HBase", url = "https://hbase.apache.org" }
+hive = { label = "Apache Hive", url = "https://hive.apache.org" }
+hsqldb = { label = "HSQLDB", url = "https://hsqldb.org/" }
+influxdb = { label = "InfluxDB", url = "https://www.influxdata.com/" }
+lancedb = { label = "LanceDB", url = "https://lancedb.com/" }
+leveldb = { label = "LevelDB", url = "https://github.com/google/leveldb/" }
+libsql = { label = "libSQL", url = "https://github.com/tursodatabase/libsql" }
+litedb = { label = "LiteDB", url = "https://www.litedb.org/" }
+lmdb = { label = "LMDB", url = "https://www.symas.com/mdb" }
+mariadb = { label = "MariaDB", url = "https://mariadb.org/" }
+meilisearch = { label = "Meilisearch", url = "https://www.meilisearch.com/" }
+memcached = { label = "Memcached", url = "https://memcached.org/" }
+memgraph = { label = "Memgraph", url = "https://memgraph.com/" }
+milvus = { label = "Milvus", url = "https://milvus.io/" }
+mongodb = { label = "MongoDB", url = "https://www.mongodb.com/" }
+mysql = { label = "MySQL", url = "https://www.mysql.com/" }
+neo4j = { label = "Neo4j", url = "https://neo4j.com/" }
+neon = { label = "Neon", url = "https://neon.com/" }
+opensearch = { label = "OpenSearch", url = "https://opensearch.org/" }
+oracle = { label = "Oracle Database", url = "https://www.oracle.com/database/" }
+percona = { label = "Percona Server", url = "https://www.percona.com" }
+pgvector = { label = "pgvector", url = "https://github.com/pgvector/pgvector" }
+pinecone = { label = "Pinecone", url = "https://www.pinecone.io/" }
+pinot = { label = "Apache Pinot", url = "https://pinot.apache.org/" }
+planetscale = { label = "PlanetScale", url = "https://planetscale.com/" }
+pocketbase = { label = "PocketBase", url = "https://pocketbase.io/" }
+postgis = { label = "PostGIS", url = "https://postgis.net/" }
+postgresql = { label = "PostgreSQL", url = "https://www.postgresql.org/" }
+presto = { label = "Presto", url = "https://prestodb.io/" }
+qdrant = { label = "Qdrant", url = "https://qdrant.tech/" }
+questdb = { label = "QuestDB", url = "https://questdb.com/" }
+ravendb = { label = "RavenDB", url = "https://ravendb.net/" }
+realm = { label = "Realm", url = "https://github.com/realm" }
+redis = { label = "Redis", url = "https://redis.io/" }
+redshift = { label = "Amazon Redshift", url = "https://aws.amazon.com/redshift/" }
+rethinkdb = { label = "RethinkDB", url = "https://rethinkdb.com/" }
+rocksdb = { label = "RocksDB", url = "https://rocksdb.org/" }
+scylladb = { label = "ScyllaDB", url = "https://www.scylladb.com/" }
+singlestore = { label = "SingleStore", url = "https://www.singlestore.com/" }
+snowflake = { label = "Snowflake", url = "https://www.snowflake.com/" }
+solr = { label = "Apache Solr", url = "https://solr.apache.org/" }
+spanner = { label = "Spanner", url = "https://cloud.google.com/spanner" }
+sql-server = { label = "SQL Server", url = "https://www.microsoft.com/sql-server" }
+sqlite = { label = "SQLite", url = "https://sqlite.org/" }
+sqlite-vec = { label = "sqlite-vec", url = "https://github.com/asg017/sqlite-vec" }
+surrealdb = { label = "SurrealDB", url = "https://surrealdb.com/" }
+tarantool = { label = "Tarantool", url = "https://www.tarantool.io/en/" }
+tidb = { label = "TiDB", url = "https://www.pingcap.com/tidb/" }
+timescaledb = { label = "TimescaleDB", url = "https://www.tigerdata.com/" }
+trino = { label = "Trino", url = "https://trino.io" }
+turso = { label = "Turso", url = "https://turso.tech/" }
+typesense = { label = "Typesense", url = "https://typesense.org/" }
+usearch = { label = "USearch", url = "https://github.com/unum-cloud/usearch" }
+valkey = { label = "Valkey", url = "https://valkey.io" }
+vitess = { label = "Vitess", url = "https://vitess.io" }
+weaviate = { label = "Weaviate", url = "https://weaviate.io/" }
+yugabytedb = { label = "YugabyteDB", url = "https://www.yugabyte.com/" }
+
+[platform]
+actions = { label = "GitHub Actions", url = "https://docs.github.com/actions" }
+akamai = { label = "Akamai", url = "https://www.akamai.com/" }
+aks = { label = "Azure Kubernetes Service", url = "https://azure.microsoft.com/products/kubernetes-service" }
+alpine-linux = { label = "Alpine Linux", url = "https://alpinelinux.org/" }
+android = { label = "Android", url = "https://www.android.com/" }
+android-studio = { label = "Android Studio", url = "https://developer.android.com/studio" }
+apache-http-server = { label = "Apache HTTP Server", url = "https://httpd.apache.org/" }
+app-store = { label = "App Store", url = "https://developer.apple.com/app-store/" }
+appveyor = { label = "AppVeyor", url = "https://www.appveyor.com/" }
+arch-linux = { label = "Arch Linux", url = "https://archlinux.org/" }
+arduino = { label = "Arduino", url = "https://www.arduino.cc/" }
+argo-cd = { label = "Argo CD", url = "https://argoproj.github.io/cd/" }
+artifact-hub = { label = "Artifact Hub", url = "https://artifacthub.io/" }
+aws = { label = "AWS", url = "https://aws.amazon.com/" }
+aws-lambda = { label = "AWS Lambda", url = "https://aws.amazon.com/lambda/" }
+azure = { label = "Azure", url = "https://azure.microsoft.com/" }
+azure-devops = { label = "Azure DevOps", url = "https://azure.microsoft.com/products/devops" }
+azure-functions = { label = "Azure Functions", url = "https://azure.microsoft.com/products/functions" }
+azure-pipelines = { label = "Azure Pipelines", url = "https://azure.microsoft.com/products/devops/pipelines" }
+bitbucket = { label = "Bitbucket", url = "https://bitbucket.org/" }
+bitrise = { label = "Bitrise", url = "https://bitrise.io/" }
+buildkite = { label = "Buildkite", url = "https://buildkite.com/" }
+caddy = { label = "Caddy", url = "https://caddyserver.com/" }
+centos = { label = "CentOS", url = "https://www.centos.org/" }
+chocolatey = { label = "Chocolatey", url = "https://chocolatey.org/" }
+chrome-web-store = { label = "Chrome Web Store", url = "https://chromewebstore.google.com/" }
+circleci = { label = "CircleCI", url = "https://circleci.com/" }
+cloud-run = { label = "Cloud Run", url = "https://cloud.google.com/run" }
+cloudflare = { label = "Cloudflare", url = "https://www.cloudflare.com/" }
+codeberg = { label = "Codeberg", url = "https://codeberg.org/" }
+codespaces = { label = "GitHub Codespaces", url = "https://github.com/features/codespaces" }
+conda = { label = "Conda", url = "https://docs.conda.io/" }
+containerd = { label = "containerd", url = "https://containerd.io" }
+coolify = { label = "Coolify", url = "https://coolify.io/" }
+crates-io = { label = "crates.io", url = "https://crates.io/" }
+cri-o = { label = "CRI-O", url = "https://cri-o.io/" }
+debian = { label = "Debian", url = "https://www.debian.org/" }
+digitalocean = { label = "DigitalOcean", url = "https://www.digitalocean.com/" }
+docker = { label = "Docker", url = "https://www.docker.com/" }
+docker-hub = { label = "Docker Hub", url = "https://hub.docker.com/" }
+drone = { label = "Drone", url = "https://www.drone.io/" }
+ecs = { label = "Amazon ECS", url = "https://aws.amazon.com/ecs/" }
+eks = { label = "Amazon EKS", url = "https://aws.amazon.com/eks/" }
+envoy = { label = "Envoy", url = "https://www.envoyproxy.io/" }
+esp32 = { label = "ESP32", url = "https://www.espressif.com/en/products/socs/esp32" }
+f-droid = { label = "F-Droid", url = "https://f-droid.org/" }
+fedora = { label = "Fedora", url = "https://fedoraproject.org/" }
+firebase = { label = "Firebase", url = "https://firebase.google.com/" }
+flathub = { label = "Flathub", url = "https://flathub.org/" }
+fly-io = { label = "Fly.io", url = "https://fly.io/" }
+forgejo = { label = "Forgejo", url = "https://forgejo.org/" }
+freebsd = { label = "FreeBSD", url = "https://www.freebsd.org/" }
+ghcr = { label = "GitHub Container Registry", url = "https://docs.github.com/packages/working-with-a-github-packages-registry/working-with-the-container-registry" }
+gitea = { label = "Gitea", url = "https://about.gitea.com/" }
+github = { label = "GitHub", url = "https://github.com/" }
+github-pages = { label = "GitHub Pages", url = "https://pages.github.com/" }
+gitlab = { label = "GitLab", url = "https://about.gitlab.com/" }
+gitlab-ci = { label = "GitLab CI/CD", url = "https://docs.gitlab.com/ci/" }
+gke = { label = "Google Kubernetes Engine", url = "https://cloud.google.com/kubernetes-engine" }
+godot = { label = "Godot Engine", url = "https://godotengine.org/" }
+google-cloud = { label = "Google Cloud", url = "https://cloud.google.com/" }
+google-play = { label = "Google Play", url = "https://play.google.com/" }
+haproxy = { label = "HAProxy", url = "https://www.haproxy.org/" }
+harbor = { label = "Harbor", url = "https://goharbor.io/" }
+heroku = { label = "Heroku", url = "https://www.heroku.com/" }
+hetzner = { label = "Hetzner", url = "https://www.hetzner.com/" }
+iis = { label = "IIS", url = "https://www.iis.net/" }
+ios = { label = "iOS", url = "https://www.apple.com/ios/" }
+ipados = { label = "iPadOS", url = "https://www.apple.com/ipados/" }
+istio = { label = "Istio", url = "https://istio.io/" }
+jenkins = { label = "Jenkins", url = "https://www.jenkins.io/" }
+jetbrains = { label = "JetBrains IDEs", url = "https://www.jetbrains.com/ides/" }
+jfrog-artifactory = { label = "JFrog Artifactory", url = "https://jfrog.com/artifactory/" }
+jsr = { label = "JSR", url = "https://jsr.io/" }
+k3s = { label = "K3s", url = "https://k3s.io/" }
+kali = { label = "Kali Linux", url = "https://www.kali.org/" }
+knative = { label = "Knative", url = "https://knative.dev/" }
+kong = { label = "Kong", url = "https://konghq.com/" }
+kubernetes = { label = "Kubernetes", url = "https://kubernetes.io/" }
+kubevirt = { label = "KubeVirt", url = "https://kubevirt.io/" }
+linkerd = { label = "Linkerd", url = "https://linkerd.io" }
+linux = { label = "Linux", url = "https://www.kernel.org/" }
+lxc = { label = "LXC", url = "https://linuxcontainers.org/lxc/" }
+macos = { label = "macOS", url = "https://www.apple.com/macos/" }
+maven-central = { label = "Maven Central", url = "https://central.sonatype.com/" }
+minikube = { label = "minikube", url = "https://minikube.sigs.k8s.io/" }
+netbsd = { label = "NetBSD", url = "https://www.netbsd.org/" }
+netlify = { label = "Netlify", url = "https://www.netlify.com/" }
+nexus = { label = "Sonatype Nexus Repository", url = "https://www.sonatype.com/products/sonatype-nexus-repository" }
+nginx = { label = "nginx", url = "https://nginx.org/" }
+nixos = { label = "NixOS", url = "https://nixos.org/" }
+nomad = { label = "Nomad", url = "https://developer.hashicorp.com/nomad" }
+npm = { label = "npm", url = "https://www.npmjs.com/" }
+nuget = { label = "NuGet", url = "https://www.nuget.org/" }
+open-vsx = { label = "Open VSX", url = "https://open-vsx.org/" }
+openbsd = { label = "OpenBSD", url = "https://www.openbsd.org/" }
+openshift = { label = "OpenShift", url = "https://www.redhat.com/en/technologies/cloud-computing/openshift" }
+openstack = { label = "OpenStack", url = "https://www.openstack.org/" }
+oracle-cloud = { label = "Oracle Cloud", url = "https://www.oracle.com/cloud/" }
+ovhcloud = { label = "OVHcloud", url = "https://www.ovhcloud.com/" }
+packagist = { label = "Packagist", url = "https://packagist.org/" }
+podman = { label = "Podman", url = "https://podman.io/" }
+proxmox = { label = "Proxmox VE", url = "https://www.proxmox.com/" }
+pub-dev = { label = "pub.dev", url = "https://pub.dev/" }
+pypi = { label = "PyPI", url = "https://pypi.org/" }
+quay = { label = "Quay", url = "https://quay.io/" }
+railway = { label = "Railway", url = "https://railway.com/" }
+rancher = { label = "Rancher", url = "https://www.rancher.com/" }
+raspberry-pi = { label = "Raspberry Pi", url = "https://www.raspberrypi.com/" }
+red-hat = { label = "Red Hat Enterprise Linux", url = "https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux" }
+render = { label = "Render", url = "https://render.com/" }
+rocky-linux = { label = "Rocky Linux", url = "https://rockylinux.org/" }
+rubygems = { label = "RubyGems", url = "https://rubygems.org/" }
+scaleway = { label = "Scaleway", url = "https://www.scaleway.com/" }
+scoop = { label = "Scoop", url = "https://scoop.sh/" }
+snap = { label = "Snapcraft", url = "https://snapcraft.io/" }
+sourcehut = { label = "SourceHut", url = "https://sourcehut.org/" }
+steam = { label = "Steam", url = "https://store.steampowered.com/" }
+supabase = { label = "Supabase", url = "https://supabase.com/" }
+suse = { label = "SUSE", url = "https://www.suse.com/" }
+synology = { label = "Synology", url = "https://www.synology.com/" }
+teamcity = { label = "TeamCity", url = "https://www.jetbrains.com/teamcity/" }
+tekton = { label = "Tekton", url = "https://tekton.dev/" }
+tomcat = { label = "Apache Tomcat", url = "https://tomcat.apache.org/" }
+traefik = { label = "Traefik", url = "https://traefik.io/" }
+travis-ci = { label = "Travis CI", url = "https://www.travis-ci.com/" }
+truenas = { label = "TrueNAS", url = "https://www.truenas.com/" }
+tvos = { label = "tvOS", url = "https://developer.apple.com/tvos/" }
+ubuntu = { label = "Ubuntu", url = "https://ubuntu.com/" }
+unity = { label = "Unity", url = "https://unity.com/" }
+unraid = { label = "Unraid", url = "https://unraid.net/" }
+unreal-engine = { label = "Unreal Engine", url = "https://www.unrealengine.com/" }
+vercel = { label = "Vercel", url = "https://vercel.com/" }
+visionos = { label = "visionOS", url = "https://developer.apple.com/visionos/" }
+visual-studio = { label = "Visual Studio", url = "https://visualstudio.microsoft.com/" }
+vmware = { label = "VMware", url = "https://www.vmware.com/" }
+vs-code = { label = "VS Code", url = "https://code.visualstudio.com/" }
+watchos = { label = "watchOS", url = "https://www.apple.com/watchos/" }
+windows = { label = "Windows", url = "https://www.microsoft.com/windows" }
+winget = { label = "WinGet", url = "https://learn.microsoft.com/windows/package-manager/" }
+woodpecker-ci = { label = "Woodpecker CI", url = "https://woodpecker-ci.org/" }
+wsl = { label = "Windows Subsystem for Linux", url = "https://learn.microsoft.com/windows/wsl/" }
+
+[integration]
+activemq = { label = "Apache ActiveMQ", url = "https://activemq.apache.org/" }
+airflow = { label = "Apache Airflow", url = "https://airflow.apache.org/" }
+airtable = { label = "Airtable", url = "https://www.airtable.com/" }
+algolia = { label = "Algolia", url = "https://www.algolia.com/" }
+amazon-sns = { label = "Amazon SNS", url = "https://aws.amazon.com/sns/" }
+amazon-sqs = { label = "Amazon SQS", url = "https://aws.amazon.com/sqs/" }
+azure-blob-storage = { label = "Azure Blob Storage", url = "https://azure.microsoft.com/products/storage/blobs" }
+azure-event-hubs = { label = "Azure Event Hubs", url = "https://azure.microsoft.com/products/event-hubs" }
+azure-service-bus = { label = "Azure Service Bus", url = "https://azure.microsoft.com/products/service-bus" }
+box = { label = "Box", url = "https://www.box.com/" }
+bullmq = { label = "BullMQ", url = "https://bullmq.io/" }
+ceph = { label = "Ceph", url = "https://ceph.io/" }
+cloudflare-r2 = { label = "Cloudflare R2", url = "https://www.cloudflare.com/developer-platform/products/r2/" }
+cloudinary = { label = "Cloudinary", url = "https://cloudinary.com/" }
+confluence = { label = "Confluence", url = "https://www.atlassian.com/software/confluence" }
+contentful = { label = "Contentful", url = "https://www.contentful.com/" }
+dagster = { label = "Dagster", url = "https://dagster.io/" }
+debezium = { label = "Debezium", url = "https://debezium.io/" }
+discord = { label = "Discord", url = "https://discord.com/" }
+dropbox = { label = "Dropbox", url = "https://www.dropbox.com/" }
+eventbridge = { label = "Amazon EventBridge", url = "https://aws.amazon.com/eventbridge/" }
+google-calendar = { label = "Google Calendar", url = "https://workspace.google.com/products/calendar/" }
+google-cloud-storage = { label = "Google Cloud Storage", url = "https://cloud.google.com/storage" }
+google-drive = { label = "Google Drive", url = "https://workspace.google.com/products/drive/" }
+google-pub-sub = { label = "Google Cloud Pub/Sub", url = "https://cloud.google.com/pubsub" }
+google-sheets = { label = "Google Sheets", url = "https://workspace.google.com/products/sheets/" }
+home-assistant = { label = "Home Assistant", url = "https://www.home-assistant.io/" }
+icloud = { label = "iCloud", url = "https://www.icloud.com/" }
+ipfs = { label = "IPFS", url = "https://ipfs.tech/" }
+jira = { label = "Jira", url = "https://www.atlassian.com/software/jira" }
+kafka = { label = "Apache Kafka", url = "https://kafka.apache.org/" }
+linear = { label = "Linear", url = "https://linear.app/" }
+mailchimp = { label = "Mailchimp", url = "https://mailchimp.com/" }
+mailgun = { label = "Mailgun", url = "https://www.mailgun.com/" }
+mapbox = { label = "Mapbox", url = "https://www.mapbox.com/" }
+matrix = { label = "Matrix", url = "https://matrix.org/" }
+mattermost = { label = "Mattermost", url = "https://mattermost.com/" }
+microsoft-365 = { label = "Microsoft 365", url = "https://www.microsoft.com/microsoft-365" }
+microsoft-graph = { label = "Microsoft Graph", url = "https://developer.microsoft.com/graph" }
+microsoft-teams = { label = "Microsoft Teams", url = "https://www.microsoft.com/microsoft-teams/group-chat-software" }
+minio = { label = "MinIO", url = "https://min.io" }
+n8n = { label = "n8n", url = "https://n8n.io/" }
+nats = { label = "NATS", url = "https://nats.io/" }
+nextcloud = { label = "Nextcloud", url = "https://nextcloud.com/" }
+nifi = { label = "Apache NiFi", url = "https://nifi.apache.org" }
+notion = { label = "Notion", url = "https://www.notion.com/" }
+onedrive = { label = "OneDrive", url = "https://www.microsoft.com/microsoft-365/onedrive/online-cloud-storage" }
+openstreetmap = { label = "OpenStreetMap", url = "https://www.openstreetmap.org/" }
+paypal = { label = "PayPal", url = "https://www.paypal.com/" }
+prefect = { label = "Prefect", url = "https://www.prefect.io/" }
+pulsar = { label = "Apache Pulsar", url = "https://pulsar.apache.org/" }
+rabbitmq = { label = "RabbitMQ", url = "https://www.rabbitmq.com" }
+rclone = { label = "rclone", url = "https://rclone.org/" }
+redpanda = { label = "Redpanda", url = "https://www.redpanda.com/" }
+resend = { label = "Resend", url = "https://resend.com/" }
+rocketmq = { label = "Apache RocketMQ", url = "https://rocketmq.apache.org/" }
+s3 = { label = "Amazon S3", url = "https://aws.amazon.com/s3/" }
+salesforce = { label = "Salesforce", url = "https://www.salesforce.com/" }
+sap = { label = "SAP", url = "https://www.sap.com/" }
+sendgrid = { label = "SendGrid", url = "https://www.twilio.com/en-us/sendgrid" }
+servicenow = { label = "ServiceNow", url = "https://www.servicenow.com/" }
+sharepoint = { label = "SharePoint", url = "https://www.microsoft.com/microsoft-365/sharepoint/collaboration" }
+shopify = { label = "Shopify", url = "https://www.shopify.com/" }
+slack = { label = "Slack", url = "https://slack.com/" }
+stripe = { label = "Stripe", url = "https://stripe.com/" }
+telegram = { label = "Telegram", url = "https://telegram.org/" }
+temporal = { label = "Temporal", url = "https://temporal.io/" }
+trello = { label = "Trello", url = "https://trello.com/" }
+twilio = { label = "Twilio", url = "https://www.twilio.com/" }
+webhooks = { label = "Webhooks", url = "https://www.standardwebhooks.com/" }
+zapier = { label = "Zapier", url = "https://zapier.com/" }
+zeromq = { label = "ZeroMQ", url = "https://zeromq.org/" }
+
+[protocol]
+a2a = { label = "A2A", url = "https://a2a-protocol.org/" }
+acp = { label = "Agent Client Protocol", url = "https://agentclientprotocol.com/" }
+activitypub = { label = "ActivityPub", url = "https://www.w3.org/TR/activitypub/" }
+amqp = { label = "AMQP", url = "https://www.amqp.org/" }
+coap = { label = "CoAP", url = "https://coap.space/" }
+connect-rpc = { label = "Connect", url = "https://connectrpc.com/" }
+dap = { label = "Debug Adapter Protocol", url = "https://microsoft.github.io/debug-adapter-protocol/" }
+dns = { label = "DNS", url = "https://www.rfc-editor.org/rfc/rfc1035" }
+fido2 = { label = "FIDO2", url = "https://fidoalliance.org/specifications/" }
+ftp = { label = "FTP", url = "https://www.rfc-editor.org/rfc/rfc959" }
+graphql = { label = "GraphQL", url = "https://graphql.org/" }
+grpc = { label = "gRPC", url = "https://grpc.io/" }
+http = { label = "HTTP", url = "https://httpwg.org/" }
+http2 = { label = "HTTP/2", url = "https://www.rfc-editor.org/rfc/rfc9113" }
+http3 = { label = "HTTP/3", url = "https://www.rfc-editor.org/rfc/rfc9114" }
+imap = { label = "IMAP", url = "https://www.rfc-editor.org/rfc/rfc9051" }
+json-rpc = { label = "JSON-RPC", url = "https://www.jsonrpc.org/" }
+kerberos = { label = "Kerberos", url = "https://web.mit.edu/kerberos/" }
+ldap = { label = "LDAP", url = "https://ldap.com/" }
+lsp = { label = "Language Server Protocol", url = "https://microsoft.github.io/language-server-protocol/" }
+magiconion = { label = "MagicOnion", url = "https://github.com/Cysharp/MagicOnion" }
+mcp = { label = "MCP", url = "https://modelcontextprotocol.io/" }
+modbus = { label = "Modbus", url = "https://www.modbus.org/" }
+mqtt = { label = "MQTT", url = "https://mqtt.org/" }
+oauth = { label = "OAuth 2.0", url = "https://oauth.net/2/" }
+odata = { label = "OData", url = "https://www.odata.org/" }
+oidc = { label = "OpenID Connect", url = "https://openid.net/developers/how-connect-works/" }
+opc-ua = { label = "OPC UA", url = "https://opcfoundation.org/about/opc-technologies/opc-ua/" }
+opentelemetry = { label = "OpenTelemetry", url = "https://opentelemetry.io/" }
+passkeys = { label = "Passkeys", url = "https://fidoalliance.org/passkeys/" }
+protobuf = { label = "Protocol Buffers", url = "https://protobuf.dev/" }
+quic = { label = "QUIC", url = "https://www.rfc-editor.org/rfc/rfc9000" }
+rest = { label = "REST", url = "https://roy.gbiv.com/pubs/dissertation/rest_arch_style.htm" }
+rss = { label = "RSS", url = "https://www.rssboard.org/rss-specification" }
+saml = { label = "SAML", url = "https://www.oasis-open.org/committees/security/" }
+server-sent-events = { label = "Server-Sent Events", url = "https://html.spec.whatwg.org/multipage/server-sent-events.html" }
+sftp = { label = "SFTP", url = "https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02" }
+smb = { label = "SMB", url = "https://learn.microsoft.com/windows-server/storage/file-server/file-server-smb-overview" }
+smtp = { label = "SMTP", url = "https://www.rfc-editor.org/rfc/rfc5321" }
+soap = { label = "SOAP", url = "https://www.w3.org/TR/soap/" }
+ssh = { label = "SSH", url = "https://www.rfc-editor.org/rfc/rfc4251" }
+tcp = { label = "TCP", url = "https://www.rfc-editor.org/rfc/rfc9293" }
+thrift = { label = "Apache Thrift", url = "https://thrift.apache.org/" }
+tls = { label = "TLS", url = "https://www.rfc-editor.org/rfc/rfc8446" }
+udp = { label = "UDP", url = "https://www.rfc-editor.org/rfc/rfc768" }
+webauthn = { label = "WebAuthn", url = "https://www.w3.org/TR/webauthn-3/" }
+webdav = { label = "WebDAV", url = "https://www.rfc-editor.org/rfc/rfc4918" }
+webrtc = { label = "WebRTC", url = "https://webrtc.org/" }
+websocket = { label = "WebSocket", url = "https://websockets.spec.whatwg.org/" }
+wireguard = { label = "WireGuard", url = "https://www.wireguard.com/" }
+
+[format]
+agents-md = { label = "AGENTS.md", url = "https://agents.md/" }
+arrow = { label = "Apache Arrow", url = "https://arrow.apache.org/" }
+asciidoc = { label = "AsciiDoc", url = "https://asciidoc.org/" }
+asyncapi = { label = "AsyncAPI", url = "https://www.asyncapi.com/" }
+avif = { label = "AVIF", url = "https://aomediacodec.github.io/av1-avif/" }
+avro = { label = "Apache Avro", url = "https://avro.apache.org/" }
+bson = { label = "BSON", url = "https://bsonspec.org/" }
+cap-n-proto = { label = "Cap'n Proto", url = "https://capnproto.org/" }
+cbor = { label = "CBOR", url = "https://cbor.io/" }
+cloudevents = { label = "CloudEvents", url = "https://cloudevents.io/" }
+cobertura = { label = "Cobertura", url = "https://cobertura.github.io/cobertura/" }
+csv = { label = "CSV", url = "https://www.rfc-editor.org/rfc/rfc4180" }
+delta-lake = { label = "Delta Lake", url = "https://delta.io/" }
+epub = { label = "EPUB", url = "https://www.w3.org/TR/epub-33/" }
+excel = { label = "Excel", url = "https://www.microsoft.com/microsoft-365/excel" }
+flatbuffers = { label = "FlatBuffers", url = "https://flatbuffers.dev/" }
+geojson = { label = "GeoJSON", url = "https://geojson.org/" }
+gif = { label = "GIF", url = "https://www.w3.org/Graphics/GIF/spec-gif89a.txt" }
+gltf = { label = "glTF", url = "https://www.khronos.org/gltf/" }
+hdf5 = { label = "HDF5", url = "https://www.hdfgroup.org/solutions/hdf5/" }
+icalendar = { label = "iCalendar", url = "https://icalendar.org/" }
+iceberg = { label = "Apache Iceberg", url = "https://iceberg.apache.org/" }
+ini = { label = "INI", url = "https://en.wikipedia.org/wiki/INI_file" }
+jpeg = { label = "JPEG", url = "https://jpeg.org/" }
+json = { label = "JSON", url = "https://www.json.org/" }
+json-ld = { label = "JSON-LD", url = "https://json-ld.org/" }
+json-lines = { label = "JSON Lines", url = "https://jsonlines.org/" }
+json-schema = { label = "JSON Schema", url = "https://json-schema.org/" }
+json5 = { label = "JSON5", url = "https://json5.org/" }
+jsonc = { label = "JSON with Comments", url = "https://jsonc.org/" }
+madr = { label = "MADR", url = "https://adr.github.io/madr/" }
+markdown = { label = "Markdown", url = "https://daringfireball.net/projects/markdown/" }
+mathml = { label = "MathML", url = "https://www.w3.org/TR/MathML3/" }
+mdx = { label = "MDX", url = "https://mdxjs.com/" }
+messagepack = { label = "MessagePack", url = "https://msgpack.org/" }
+mp3 = { label = "MP3", url = "https://en.wikipedia.org/wiki/MP3" }
+mp4 = { label = "MP4", url = "https://en.wikipedia.org/wiki/MP4_file_format" }
+msi = { label = "Windows Installer", url = "https://learn.microsoft.com/windows/win32/msi/windows-installer-portal" }
+oci = { label = "OCI Image Format", url = "https://opencontainers.org/" }
+ods = { label = "ODS", url = "https://www.oasis-open.org/committees/office/" }
+openapi = { label = "OpenAPI", url = "https://www.openapis.org/" }
+opentype = { label = "OpenType", url = "https://learn.microsoft.com/typography/opentype/spec/" }
+orc = { label = "Apache ORC", url = "https://orc.apache.org/" }
+parquet = { label = "Parquet", url = "https://parquet.apache.org/" }
+pdf = { label = "PDF", url = "https://pdfa.org/" }
+png = { label = "PNG", url = "https://www.w3.org/TR/png-3/" }
+powerpoint = { label = "PowerPoint", url = "https://www.microsoft.com/microsoft-365/powerpoint" }
+rdf = { label = "RDF", url = "https://www.w3.org/RDF/" }
+restructuredtext = { label = "reStructuredText", url = "https://docutils.sourceforge.io/rst.html" }
+rtf = { label = "RTF", url = "https://en.wikipedia.org/wiki/Rich_Text_Format" }
+sarif = { label = "SARIF", url = "https://sarifweb.azurewebsites.net/" }
+scim = { label = "SCIM 2.0", url = "https://scim.cloud/" }
+svg = { label = "SVG", url = "https://www.w3.org/TR/SVG2/" }
+tar = { label = "tar", url = "https://www.gnu.org/software/tar/" }
+tiff = { label = "TIFF", url = "https://www.loc.gov/preservation/digital/formats/fdd/fdd000022.shtml" }
+toml = { label = "TOML", url = "https://toml.io/" }
+tsv = { label = "TSV", url = "https://www.iana.org/assignments/media-types/text/tab-separated-values" }
+vcard = { label = "vCard", url = "https://www.rfc-editor.org/rfc/rfc6350" }
+webm = { label = "WebM", url = "https://www.webmproject.org/" }
+webp = { label = "WebP", url = "https://developers.google.com/speed/webp/" }
+woff2 = { label = "WOFF2", url = "https://www.w3.org/TR/WOFF2/" }
+word = { label = "Word", url = "https://www.microsoft.com/microsoft-365/word" }
+xaml = { label = "XAML", url = "https://learn.microsoft.com/dotnet/desktop/wpf/xaml/" }
+xliff = { label = "XLIFF", url = "https://docs.oasis-open.org/xliff/xliff-core/v2.1/xliff-core-v2.1.html" }
+xml = { label = "XML", url = "https://www.w3.org/XML/" }
+xsd = { label = "XML Schema", url = "https://www.w3.org/XML/Schema" }
+zip = { label = "ZIP", url = "https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT" }
+zstd = { label = "Zstandard", url = "https://meta.github.io/zstd/" }
+
+# Security, identity and dependency scanners
+[security]
+1password = { label = "1Password", url = "https://1password.com/" }
+age = { label = "age", url = "https://github.com/FiloSottile/age" }
+argon2 = { label = "Argon2", url = "https://github.com/P-H-C/phc-winner-argon2" }
+auth0 = { label = "Auth0", url = "https://auth0.com/" }
+authelia = { label = "Authelia", url = "https://www.authelia.com/" }
+authentik = { label = "authentik", url = "https://goauthentik.io/" }
+aws-secrets-manager = { label = "AWS Secrets Manager", url = "https://aws.amazon.com/secrets-manager/" }
+azure-key-vault = { label = "Azure Key Vault", url = "https://azure.microsoft.com/products/key-vault" }
+better-auth = { label = "Better Auth", url = "https://www.better-auth.com/" }
+bitwarden = { label = "Bitwarden", url = "https://bitwarden.com/" }
+boringssl = { label = "BoringSSL", url = "https://boringssl.googlesource.com/boringssl" }
+bubblewrap = { label = "bubblewrap", url = "https://github.com/containers/bubblewrap" }
+bundler-audit = { label = "bundler-audit", url = "https://github.com/rubysec/bundler-audit" }
+burp-suite = { label = "Burp Suite", url = "https://portswigger.net/burp" }
+cargo-audit = { label = "cargo-audit", url = "https://github.com/rustsec/rustsec" }
+cargo-auditable = { label = "cargo-auditable", url = "https://github.com/rust-secure-code/cargo-auditable" }
+cargo-deny = { label = "cargo-deny", url = "https://embarkstudios.github.io/cargo-deny" }
+cargo-geiger = { label = "cargo-geiger", url = "https://github.com/geiger-rs/cargo-geiger" }
+cargo-vet = { label = "cargo-vet", url = "https://mozilla.github.io/cargo-vet/" }
+casbin = { label = "Casbin", url = "https://casbin.apache.org/" }
+cert-manager = { label = "cert-manager", url = "https://cert-manager.io/" }
+clair = { label = "Clair", url = "https://github.com/quay/clair" }
+clamav = { label = "ClamAV", url = "https://www.clamav.net/" }
+clerk = { label = "Clerk", url = "https://clerk.com/" }
+cosign = { label = "Cosign", url = "https://github.com/sigstore/cosign" }
+crowdsec = { label = "CrowdSec", url = "https://www.crowdsec.net/" }
+cyclonedx = { label = "CycloneDX", url = "https://cyclonedx.org/" }
+dependency-track = { label = "Dependency-Track", url = "https://dependencytrack.org/" }
+detect-secrets = { label = "detect-secrets", url = "https://github.com/Yelp/detect-secrets" }
+dockle = { label = "Dockle", url = "https://github.com/goodwithtech/dockle" }
+duende-identityserver = { label = "Duende IdentityServer", url = "https://duendesoftware.com/products/identityserver" }
+external-secrets = { label = "External Secrets Operator", url = "https://external-secrets.io/" }
+fail2ban = { label = "Fail2ban", url = "https://github.com/fail2ban/fail2ban" }
+falco = { label = "Falco", url = "https://falco.org/" }
+fortify = { label = "Fortify", url = "https://www.opentext.com/products/static-application-security-testing" }
+gitguardian = { label = "GitGuardian", url = "https://www.gitguardian.com/" }
+gitleaks = { label = "Gitleaks", url = "https://gitleaks.io/" }
+gnupg = { label = "GnuPG", url = "https://gnupg.org/" }
+govulncheck = { label = "govulncheck", url = "https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck" }
+grype = { label = "Grype", url = "https://github.com/anchore/grype" }
+harden-runner = { label = "Harden-Runner", url = "https://github.com/step-security/harden-runner" }
+in-toto = { label = "in-toto", url = "https://in-toto.io/" }
+infisical = { label = "Infisical", url = "https://infisical.com/" }
+jwt = { label = "JSON Web Tokens", url = "https://jwt.io/" }
+keycloak = { label = "Keycloak", url = "https://www.keycloak.org/" }
+kics = { label = "KICS", url = "https://www.kics.io/" }
+kube-bench = { label = "kube-bench", url = "https://github.com/aquasecurity/kube-bench" }
+kube-hunter = { label = "kube-hunter", url = "https://aquasecurity.github.io/kube-hunter/" }
+kubescape = { label = "Kubescape", url = "https://kubescape.io" }
+kyverno = { label = "Kyverno", url = "https://kyverno.io/" }
+lets-encrypt = { label = "Let's Encrypt", url = "https://letsencrypt.org/" }
+libsodium = { label = "libsodium", url = "https://doc.libsodium.org/" }
+metasploit = { label = "Metasploit", url = "https://www.metasploit.com/" }
+microsoft-entra = { label = "Microsoft Entra ID", url = "https://www.microsoft.com/security/business/identity-access/microsoft-entra-id" }
+minisign = { label = "Minisign", url = "https://jedisct1.github.io/minisign/" }
+nmap = { label = "Nmap", url = "https://nmap.org/" }
+npm-audit = { label = "npm audit", url = "https://docs.npmjs.com/cli/commands/npm-audit" }
+nuclei = { label = "Nuclei", url = "https://github.com/projectdiscovery/nuclei" }
+okta = { label = "Okta", url = "https://www.okta.com/" }
+open-policy-agent = { label = "Open Policy Agent", url = "https://www.openpolicyagent.org/" }
+openbao = { label = "OpenBao", url = "https://openbao.org/" }
+openfga = { label = "OpenFGA", url = "https://openfga.dev/" }
+openscap = { label = "OpenSCAP", url = "https://www.open-scap.org/" }
+openssh = { label = "OpenSSH", url = "https://www.openssh.com/" }
+openssl = { label = "OpenSSL", url = "https://www.openssl.org/" }
+ory = { label = "Ory", url = "https://www.ory.com/" }
+osv-scanner = { label = "OSV-Scanner", url = "https://google.github.io/osv-scanner/" }
+owasp-zap = { label = "ZAP", url = "https://www.zaproxy.org/" }
+pgp = { label = "OpenPGP", url = "https://www.openpgp.org/" }
+pip-audit = { label = "pip-audit", url = "https://github.com/pypa/pip-audit" }
+prowler = { label = "Prowler", url = "https://prowler.com/" }
+retire-js = { label = "Retire.js", url = "https://retirejs.github.io/retire.js" }
+rustls = { label = "Rustls", url = "https://github.com/rustls/rustls" }
+safety = { label = "Safety", url = "https://www.getsafety.com/" }
+scorecard = { label = "OpenSSF Scorecard", url = "https://scorecard.dev/" }
+sealed-secrets = { label = "Sealed Secrets", url = "https://github.com/bitnami/sealed-secrets" }
+sigstore = { label = "Sigstore", url = "https://www.sigstore.dev/" }
+slsa = { label = "SLSA", url = "https://slsa.dev/" }
+snyk = { label = "Snyk", url = "https://snyk.io/" }
+socket = { label = "Socket", url = "https://socket.dev/" }
+sops = { label = "SOPS", url = "https://getsops.io/" }
+spdx = { label = "SPDX", url = "https://spdx.dev/" }
+sqlcipher = { label = "SQLCipher", url = "https://www.zetetic.net/sqlcipher/" }
+syft = { label = "Syft", url = "https://github.com/anchore/syft" }
+tink = { label = "Tink", url = "https://developers.google.com/tink" }
+trivy = { label = "Trivy", url = "https://trivy.dev/" }
+trufflehog = { label = "TruffleHog", url = "https://github.com/trufflesecurity/trufflehog" }
+vault = { label = "HashiCorp Vault", url = "https://www.hashicorp.com/products/vault" }
+vaultwarden = { label = "Vaultwarden", url = "https://github.com/dani-garcia/vaultwarden" }
+wazuh = { label = "Wazuh", url = "https://wazuh.com/" }
+wireshark = { label = "Wireshark", url = "https://www.wireshark.org" }
+yara = { label = "YARA", url = "https://virustotal.github.io/yara/" }
+yubikey = { label = "YubiKey", url = "https://www.yubico.com/" }
+zitadel = { label = "ZITADEL", url = "https://zitadel.com/" }
+
+[ai-runtime]
+anthropic = { label = "Anthropic API", url = "https://claude.com/platform/api" }
+antigravity = { label = "Antigravity", url = "https://antigravity.google/" }
+azure-openai = { label = "Azure OpenAI", url = "https://azure.microsoft.com/products/ai-foundry/models/openai/" }
+bedrock = { label = "Amazon Bedrock", url = "https://aws.amazon.com/bedrock/" }
+candle = { label = "Candle", url = "https://github.com/huggingface/candle" }
+claude = { label = "Claude", url = "https://claude.com/product/overview" }
+claude-code = { label = "Claude Code", url = "https://claude.com/product/claude-code" }
+cline = { label = "Cline", url = "https://cline.bot" }
+codex = { label = "Codex", url = "https://openai.com/codex/" }
+cohere = { label = "Cohere", url = "https://cohere.com/" }
+comfyui = { label = "ComfyUI", url = "https://www.comfy.org/" }
+copilot = { label = "GitHub Copilot", url = "https://github.com/features/copilot" }
+coreml = { label = "Core ML", url = "https://developer.apple.com/machine-learning/core-ml/" }
+cursor = { label = "Cursor", url = "https://cursor.com/" }
+deepseek = { label = "DeepSeek", url = "https://www.deepseek.com/" }
+directml = { label = "DirectML", url = "https://learn.microsoft.com/windows/ai/directml/dml" }
+gemini = { label = "Gemini", url = "https://gemini.google.com/" }
+gemini-cli = { label = "Gemini CLI", url = "https://geminicli.com" }
+groq = { label = "Groq", url = "https://groq.com/" }
+hugging-face = { label = "Hugging Face", url = "https://huggingface.co/" }
+jan = { label = "Jan", url = "https://jan.ai/" }
+langfuse = { label = "Langfuse", url = "https://langfuse.com/" }
+litellm = { label = "LiteLLM", url = "https://www.litellm.ai/" }
+llama = { label = "Llama", url = "https://github.com/meta-llama" }
+llama-cpp = { label = "llama.cpp", url = "https://github.com/ggml-org/llama.cpp" }
+lm-studio = { label = "LM Studio", url = "https://lmstudio.ai/" }
+localai = { label = "LocalAI", url = "https://localai.io" }
+mistral = { label = "Mistral AI", url = "https://mistral.ai/" }
+ml-net = { label = "ML.NET", url = "https://dotnet.microsoft.com/apps/ai/ml-dotnet" }
+mlflow = { label = "MLflow", url = "https://mlflow.org/" }
+mlx = { label = "MLX", url = "https://github.com/ml-explore/mlx" }
+ollama = { label = "Ollama", url = "https://ollama.com/" }
+onnx = { label = "ONNX Runtime", url = "https://onnxruntime.ai/" }
+open-webui = { label = "Open WebUI", url = "https://openwebui.com/" }
+openai = { label = "OpenAI API", url = "https://openai.com/api/" }
+opencode = { label = "opencode", url = "https://opencode.ai" }
+openrouter = { label = "OpenRouter", url = "https://openrouter.ai/" }
+openvino = { label = "OpenVINO", url = "https://docs.openvino.ai" }
+perplexity = { label = "Perplexity", url = "https://www.perplexity.ai/" }
+qwen = { label = "Qwen", url = "https://qwen.ai/" }
+replicate = { label = "Replicate", url = "https://replicate.com/" }
+rocm = { label = "ROCm", url = "https://www.amd.com/en/products/software/rocm.html" }
+sglang = { label = "SGLang", url = "https://docs.sglang.io/" }
+stable-diffusion = { label = "Stable Diffusion", url = "https://stability.ai/" }
+tensorrt = { label = "TensorRT", url = "https://developer.nvidia.com/tensorrt" }
+together-ai = { label = "Together AI", url = "https://www.together.ai/" }
+vercel-ai-sdk = { label = "AI SDK", url = "https://ai-sdk.dev/" }
+vertex-ai = { label = "Vertex AI", url = "https://cloud.google.com/vertex-ai" }
+vllm = { label = "vLLM", url = "https://vllm.ai/" }
+wandb = { label = "Weights & Biases", url = "https://wandb.ai/" }
+whisper = { label = "Whisper", url = "https://github.com/openai/whisper" }
+whisper-cpp = { label = "whisper.cpp", url = "https://github.com/ggml-org/whisper.cpp" }
+windsurf = { label = "Windsurf", url = "https://devin.ai/desktop" }
+xai = { label = "xAI", url = "https://x.ai/" }
+
+[code-intelligence]
+angular-language-service = { label = "Angular Language Service", url = "https://angular.dev/tools/language-service" }
+antlr = { label = "ANTLR", url = "https://www.antlr.org/" }
+ast-grep = { label = "ast-grep", url = "https://ast-grep.github.io/" }
+babel = { label = "Babel", url = "https://babeljs.io/" }
+basedpyright = { label = "basedpyright", url = "https://docs.basedpyright.com" }
+bash-language-server = { label = "Bash Language Server", url = "https://github.com/bash-lsp/bash-language-server" }
+bison = { label = "GNU Bison", url = "https://www.gnu.org/software/bison/" }
+clangd = { label = "clangd", url = "https://clangd.llvm.org/" }
+codeql = { label = "CodeQL", url = "https://codeql.github.com/" }
+comby = { label = "Comby", url = "https://comby.dev" }
+cranelift = { label = "Cranelift", url = "https://cranelift.dev/" }
+ctags = { label = "Universal Ctags", url = "https://ctags.io/" }
+eclipse-jdtls = { label = "Eclipse JDT Language Server", url = "https://github.com/eclipse-jdtls/eclipse.jdt.ls" }
+elixir-ls = { label = "ElixirLS", url = "https://elixir-lsp.github.io/elixir-ls" }
+emmylua = { label = "EmmyLua", url = "https://github.com/EmmyLuaLs/emmylua-analyzer-rust" }
+flex = { label = "Flex", url = "https://github.com/westes/flex" }
+ghidra = { label = "Ghidra", url = "https://github.com/NationalSecurityAgency/ghidra" }
+gopls = { label = "gopls", url = "https://go.dev/gopls/" }
+haskell-language-server = { label = "Haskell Language Server", url = "https://github.com/haskell/haskell-language-server" }
+intelephense = { label = "Intelephense", url = "https://intelephense.com/" }
+intellij-platform = { label = "IntelliJ Platform", url = "https://www.jetbrains.com/opensource/idea/" }
+jedi = { label = "Jedi", url = "https://jedi.readthedocs.io/" }
+joern = { label = "Joern", url = "https://joern.io" }
+jscodeshift = { label = "jscodeshift", url = "https://jscodeshift.com/" }
+kotlin-language-server = { label = "Kotlin Language Server", url = "https://github.com/fwcd/kotlin-language-server" }
+lark = { label = "Lark", url = "https://github.com/lark-parser/lark" }
+llvm = { label = "LLVM", url = "https://llvm.org/" }
+lua-language-server = { label = "Lua Language Server", url = "https://luals.github.io" }
+marksman = { label = "Marksman", url = "https://github.com/artempyanykh/marksman" }
+metals = { label = "Metals", url = "https://scalameta.org/metals/" }
+mlir = { label = "MLIR", url = "https://mlir.llvm.org/" }
+nil = { label = "nil", url = "https://github.com/oxalica/nil" }
+nixd = { label = "nixd", url = "https://github.com/nix-community/nixd" }
+nom = { label = "nom", url = "https://github.com/rust-bakery/nom" }
+omnisharp = { label = "OmniSharp", url = "https://www.omnisharp.net/" }
+openrewrite = { label = "OpenRewrite", url = "https://docs.openrewrite.org/" }
+pest = { label = "pest", url = "https://pest.rs/" }
+phpactor = { label = "Phpactor", url = "https://phpactor.readthedocs.io/" }
+pylance = { label = "Pylance", url = "https://github.com/microsoft/pylance-release" }
+python-lsp-server = { label = "Python LSP Server", url = "https://github.com/python-lsp/python-lsp-server" }
+rector = { label = "Rector", url = "https://getrector.com/" }
+resharper = { label = "ReSharper", url = "https://www.jetbrains.com/resharper" }
+roslyn = { label = "Roslyn", url = "https://github.com/dotnet/roslyn" }
+ruby-lsp = { label = "Ruby LSP", url = "https://shopify.github.io/ruby-lsp" }
+rust-analyzer = { label = "rust-analyzer", url = "https://rust-analyzer.github.io" }
+scip = { label = "SCIP", url = "https://github.com/scip-code/scip" }
+solargraph = { label = "Solargraph", url = "https://solargraph.org" }
+sourcegraph = { label = "Sourcegraph", url = "https://sourcegraph.com/" }
+sourcekit-lsp = { label = "SourceKit-LSP", url = "https://github.com/swiftlang/sourcekit-lsp" }
+terraform-ls = { label = "Terraform Language Server", url = "https://github.com/hashicorp/terraform-ls" }
+texlab = { label = "TexLab", url = "https://github.com/latex-lsp/texlab" }
+tinymist = { label = "Tinymist", url = "https://myriad-dreamin.github.io/tinymist/" }
+ts-morph = { label = "ts-morph", url = "https://ts-morph.com/" }
+yaml-language-server = { label = "YAML Language Server", url = "https://github.com/redhat-developer/yaml-language-server" }
+zls = { label = "ZLS", url = "https://zigtools.org/zls/" }
+
+# Static analysis and validation
+[linter]
+actionlint = { label = "actionlint", url = "https://github.com/rhysd/actionlint" }
+angular-eslint = { label = "angular-eslint", url = "https://github.com/angular-eslint/angular-eslint" }
+ansible-lint = { label = "Ansible Lint", url = "https://docs.ansible.com/projects/lint/" }
+are-the-types-wrong = { label = "Are the Types Wrong?", url = "https://arethetypeswrong.github.io/" }
+axe-core = { label = "axe-core", url = "https://www.deque.com/axe/" }
+bandit = { label = "Bandit", url = "https://bandit.readthedocs.io/" }
+bashate = { label = "bashate", url = "https://github.com/openstack/bashate" }
+biome = { label = "Biome", url = "https://biomejs.dev" }
+brakeman = { label = "Brakeman", url = "https://brakemanscanner.org" }
+buf = { label = "Buf", url = "https://buf.build" }
+cargo-machete = { label = "cargo-machete", url = "https://github.com/bnjbvr/cargo-machete" }
+cargo-semver-checks = { label = "cargo-semver-checks", url = "https://github.com/obi1kenobi/cargo-semver-checks" }
+cargo-udeps = { label = "cargo-udeps", url = "https://github.com/est31/cargo-udeps" }
+cfn-lint = { label = "cfn-lint", url = "https://github.com/aws-cloudformation/cfn-lint" }
+checkmake = { label = "checkmake", url = "https://github.com/checkmake/checkmake" }
+checkov = { label = "Checkov", url = "https://www.checkov.io" }
+checkstyle = { label = "Checkstyle", url = "https://checkstyle.org" }
+clang-tidy = { label = "clang-tidy", url = "https://clang.llvm.org/extra/clang-tidy" }
+clippy = { label = "Clippy", url = "https://doc.rust-lang.org/clippy/" }
+clj-kondo = { label = "clj-kondo", url = "https://github.com/clj-kondo/clj-kondo" }
+codeclimate = { label = "Code Climate", url = "https://codeclimate.com" }
+codenarc = { label = "CodeNarc", url = "https://codenarc.org/" }
+codespell = { label = "codespell", url = "https://github.com/codespell-project/codespell" }
+commitlint = { label = "commitlint", url = "https://commitlint.js.org" }
+compose-lint = { label = "compose-lint", url = "https://tmatens.github.io/compose-lint/" }
+conftest = { label = "Conftest", url = "https://www.conftest.dev/" }
+cppcheck = { label = "Cppcheck", url = "https://cppcheck.sourceforge.io" }
+cpplint = { label = "cpplint", url = "https://github.com/cpplint/cpplint" }
+credo = { label = "Credo", url = "https://github.com/rrrene/credo" }
+cspell = { label = "CSpell", url = "https://cspell.org" }
+dclint = { label = "DCLint", url = "https://github.com/zavoloklom/docker-compose-linter" }
+deadnix = { label = "deadnix", url = "https://github.com/astro/deadnix" }
+depcheck = { label = "depcheck", url = "https://github.com/depcheck/depcheck" }
+dependency-cruiser = { label = "dependency-cruiser", url = "https://github.com/sverweij/dependency-cruiser" }
+deptrac = { label = "Deptrac", url = "https://github.com/deptrac/deptrac" }
+detekt = { label = "detekt", url = "https://detekt.dev/" }
+dialyzer = { label = "Dialyzer", url = "https://www.erlang.org/doc/apps/dialyzer/dialyzer.html" }
+djlint = { label = "djLint", url = "https://djlint.com" }
+dotenv-linter = { label = "dotenv-linter", url = "https://dotenv-linter.github.io/" }
+dotnet-analyzers = { label = ".NET Analyzers", url = "https://learn.microsoft.com/dotnet/fundamentals/code-analysis/overview" }
+dylint = { label = "Dylint", url = "https://github.com/trailofbits/dylint" }
+editorconfig-checker = { label = "editorconfig-checker", url = "https://editorconfig-checker.github.io/" }
+elm-review = { label = "elm-review", url = "https://package.elm-lang.org/packages/jfmengels/elm-review/latest" }
+erb-lint = { label = "ERB Lint", url = "https://github.com/Shopify/erb_lint" }
+errcheck = { label = "errcheck", url = "https://github.com/kisielk/errcheck" }
+error-prone = { label = "Error Prone", url = "https://errorprone.info" }
+eslint = { label = "ESLint", url = "https://eslint.org/" }
+flake8 = { label = "Flake8", url = "https://github.com/PyCQA/flake8" }
+fsharplint = { label = "FSharpLint", url = "https://github.com/fsprojects/FSharpLint" }
+gixy = { label = "Gixy", url = "https://github.com/yandex/gixy" }
+go-vet = { label = "go vet", url = "https://pkg.go.dev/cmd/vet" }
+golangci-lint = { label = "golangci-lint", url = "https://golangci-lint.run" }
+gosec = { label = "gosec", url = "https://securego.io/" }
+hadolint = { label = "Hadolint", url = "https://github.com/hadolint/hadolint" }
+haml-lint = { label = "HAML-Lint", url = "https://github.com/sds/haml-lint" }
+hlint = { label = "HLint", url = "https://github.com/ndmitchell/hlint" }
+html-validate = { label = "HTML-validate", url = "https://html-validate.org/" }
+htmlhint = { label = "HTMLHint", url = "https://htmlhint.com" }
+infer = { label = "Infer", url = "https://fbinfer.com/" }
+jscpd = { label = "jscpd", url = "https://jscpd.dev" }
+jshint = { label = "JSHint", url = "https://jshint.com/" }
+jslint = { label = "JSLint", url = "https://www.jslint.com/" }
+knip = { label = "Knip", url = "https://knip.dev/" }
+kube-linter = { label = "KubeLinter", url = "https://github.com/stackrox/kube-linter" }
+kube-score = { label = "kube-score", url = "https://kube-score.com" }
+kubeconform = { label = "kubeconform", url = "https://github.com/yannh/kubeconform" }
+larastan = { label = "Larastan", url = "https://github.com/larastan/larastan" }
+lintr = { label = "lintr", url = "https://lintr.r-lib.org/" }
+lizard = { label = "Lizard", url = "https://github.com/terryyin/lizard" }
+lockfile-lint = { label = "lockfile-lint", url = "https://github.com/lirantal/lockfile-lint" }
+ls-lint = { label = "ls-lint", url = "https://ls-lint.org/" }
+luacheck = { label = "Luacheck", url = "https://github.com/lunarmodules/luacheck" }
+lychee = { label = "lychee", url = "https://lychee.cli.rs/" }
+madge = { label = "Madge", url = "https://github.com/pahen/madge" }
+mago = { label = "Mago", url = "https://mago.carthage.software" }
+markdownlint = { label = "markdownlint", url = "https://github.com/DavidAnson/markdownlint" }
+mega-linter = { label = "MegaLinter", url = "https://megalinter.io/" }
+meziantou-analyzer = { label = "Meziantou.Analyzer", url = "https://github.com/meziantou/Meziantou.Analyzer" }
+mypy = { label = "mypy", url = "https://mypy-lang.org/" }
+nilaway = { label = "NilAway", url = "https://github.com/uber-go/nilaway" }
+nu-html-checker = { label = "Nu Html Checker", url = "https://validator.github.io/validator/" }
+nullaway = { label = "NullAway", url = "https://github.com/apache/nullaway" }
+oclint = { label = "OCLint", url = "https://oclint.org/" }
+opengrep = { label = "Opengrep", url = "https://www.opengrep.dev/" }
+oxc = { label = "Oxc", url = "https://oxc.rs/" }
+oxlint = { label = "Oxlint", url = "https://oxc.rs/docs/guide/usage/linter" }
+pa11y = { label = "Pa11y", url = "https://pa11y.org/" }
+perlcritic = { label = "Perl::Critic", url = "https://metacpan.org/pod/Perl::Critic" }
+phan = { label = "Phan", url = "https://github.com/phan/phan" }
+php-codesniffer = { label = "PHP_CodeSniffer", url = "https://github.com/PHPCSStandards/PHP_CodeSniffer" }
+phpmd = { label = "PHP Mess Detector", url = "https://phpmd.org" }
+phpstan = { label = "PHPStan", url = "https://phpstan.org" }
+pmd = { label = "PMD", url = "https://pmd.github.io" }
+polaris = { label = "Polaris", url = "https://www.fairwinds.com/polaris" }
+poutine = { label = "poutine", url = "https://boostsecurityio.github.io/poutine/" }
+proselint = { label = "proselint", url = "https://github.com/amperser/proselint" }
+protolint = { label = "protolint", url = "https://github.com/yoheimuta/protolint" }
+psalm = { label = "Psalm", url = "https://psalm.dev" }
+psscriptanalyzer = { label = "PSScriptAnalyzer", url = "https://github.com/PowerShell/PSScriptAnalyzer" }
+publint = { label = "publint", url = "https://publint.dev/" }
+puppet-lint = { label = "Puppet Lint", url = "https://github.com/rodjek/puppet-lint" }
+pycodestyle = { label = "pycodestyle", url = "https://pycodestyle.pycqa.org/" }
+pydocstyle = { label = "pydocstyle", url = "https://github.com/PyCQA/pydocstyle" }
+pyflakes = { label = "Pyflakes", url = "https://github.com/PyCQA/pyflakes" }
+pylint = { label = "Pylint", url = "https://www.pylint.org/" }
+pyre = { label = "Pyre", url = "https://pyre-check.org/" }
+pyrefly = { label = "Pyrefly", url = "https://pyrefly.org/" }
+pyright = { label = "Pyright", url = "https://microsoft.github.io/pyright/" }
+pytype = { label = "pytype", url = "https://google.github.io/pytype" }
+redocly = { label = "Redocly CLI", url = "https://redocly.com/docs/cli" }
+reek = { label = "Reek", url = "https://github.com/troessner/reek" }
+regal = { label = "Regal", url = "https://www.openpolicyagent.org/projects/regal" }
+remark-lint = { label = "remark-lint", url = "https://remark.js.org" }
+reviewdog = { label = "reviewdog", url = "https://github.com/reviewdog/reviewdog" }
+revive = { label = "revive", url = "https://revive.run" }
+roslynator = { label = "Roslynator", url = "https://github.com/dotnet/roslynator" }
+rpmlint = { label = "rpmlint", url = "https://github.com/rpm-software-management/rpmlint" }
+rubocop = { label = "RuboCop", url = "https://rubocop.org/" }
+ruff = { label = "Ruff", url = "https://astral.sh/ruff" }
+scapegoat = { label = "Scapegoat", url = "https://github.com/scapegoat-scala/scapegoat" }
+secretlint = { label = "Secretlint", url = "https://github.com/secretlint/secretlint" }
+selene = { label = "selene", url = "https://kampfkarren.github.io/selene" }
+semgrep = { label = "Semgrep", url = "https://semgrep.dev" }
+shellcheck = { label = "ShellCheck", url = "https://www.shellcheck.net" }
+slither = { label = "Slither", url = "https://github.com/crytic/slither" }
+solhint = { label = "Solhint", url = "https://protofire.github.io/solhint" }
+sonarcloud = { label = "SonarQube Cloud", url = "https://www.sonarsource.com/products/sonarqube/cloud/" }
+sonarlint = { label = "SonarQube for IDE", url = "https://www.sonarsource.com/products/sonarqube/ide/" }
+sonarqube = { label = "SonarQube", url = "https://www.sonarsource.com/products/sonarqube/" }
+sorbet = { label = "Sorbet", url = "https://sorbet.org" }
+spectral = { label = "Spectral", url = "https://stoplight.io/open-source/spectral" }
+spotbugs = { label = "SpotBugs", url = "https://spotbugs.github.io" }
+sqlfluff = { label = "SQLFluff", url = "https://www.sqlfluff.com/" }
+sqruff = { label = "sqruff", url = "https://github.com/quarylabs/sqruff" }
+squawk = { label = "Squawk", url = "https://squawkhq.com" }
+standardjs = { label = "StandardJS", url = "https://standardjs.com/" }
+standardrb = { label = "Standard Ruby", url = "https://github.com/standardrb/standard" }
+staticcheck = { label = "Staticcheck", url = "https://staticcheck.dev/" }
+statix = { label = "statix", url = "https://github.com/oppiliappan/statix" }
+steep = { label = "Steep", url = "https://github.com/soutaro/steep" }
+stylecop = { label = "StyleCop", url = "https://github.com/DotNetAnalyzers/StyleCopAnalyzers" }
+stylelint = { label = "Stylelint", url = "https://stylelint.io/" }
+super-linter = { label = "Super-Linter", url = "https://github.com/super-linter/super-linter" }
+svelte-check = { label = "svelte-check", url = "https://svelte.dev/docs/cli/sv-check" }
+swiftlint = { label = "SwiftLint", url = "https://github.com/realm/SwiftLint" }
+syncpack = { label = "Syncpack", url = "https://syncpack.dev/" }
+terrascan = { label = "Terrascan", url = "https://github.com/tenable/terrascan" }
+textlint = { label = "textlint", url = "https://textlint.org/" }
+tflint = { label = "TFLint", url = "https://github.com/terraform-linters/tflint" }
+tfsec = { label = "tfsec", url = "https://github.com/aquasecurity/tfsec" }
+tombi = { label = "Tombi", url = "https://github.com/tombi-toml/tombi" }
+tsgolint = { label = "tsgolint", url = "https://github.com/oxc-project/tsgolint" }
+tslint = { label = "TSLint", url = "https://palantir.github.io/tslint/" }
+tsqllint = { label = "TSQLLint", url = "https://github.com/tsqllint/tsqllint" }
+twig-cs-fixer = { label = "Twig CS Fixer", url = "https://github.com/VincentLanglet/Twig-CS-Fixer" }
+ty = { label = "ty", url = "https://docs.astral.sh/ty/" }
+typescript-eslint = { label = "typescript-eslint", url = "https://typescript-eslint.io/" }
+typos = { label = "typos", url = "https://github.com/crate-ci/typos" }
+vacuum = { label = "vacuum", url = "https://quobix.com/vacuum/" }
+vale = { label = "Vale", url = "https://vale.sh" }
+verible = { label = "Verible", url = "https://github.com/chipsalliance/verible" }
+vint = { label = "Vint", url = "https://github.com/Vimjas/vint" }
+vue-tsc = { label = "vue-tsc", url = "https://github.com/vuejs/language-tools" }
+vulture = { label = "Vulture", url = "https://github.com/jendrikseipp/vulture" }
+wartremover = { label = "WartRemover", url = "https://www.wartremover.org" }
+xo = { label = "XO", url = "https://github.com/xojs/xo" }
+yamllint = { label = "yamllint", url = "https://yamllint.readthedocs.io" }
+zizmor = { label = "zizmor", url = "https://zizmor.sh" }
+
+# Formatters
+[formatter]
+air = { label = "Air", url = "https://posit-dev.github.io/air/" }
+alejandra = { label = "Alejandra", url = "https://alejandra.kamadorueda.com/" }
+asmfmt = { label = "asmfmt", url = "https://github.com/klauspost/asmfmt" }
+astyle = { label = "Artistic Style", url = "https://astyle.sourceforge.net/" }
+autoflake = { label = "autoflake", url = "https://github.com/PyCQA/autoflake" }
+autopep8 = { label = "autopep8", url = "https://github.com/hhatto/autopep8" }
+beautysh = { label = "Beautysh", url = "https://github.com/lovesegfault/beautysh" }
+black = { label = "Black", url = "https://black.readthedocs.io/" }
+blade-formatter = { label = "Blade Formatter", url = "https://github.com/shufo/blade-formatter" }
+buildifier = { label = "Buildifier", url = "https://github.com/bazel-contrib/buildtools" }
+clang-format = { label = "clang-format", url = "https://clang.llvm.org/docs/ClangFormat.html" }
+cljfmt = { label = "cljfmt", url = "https://github.com/weavejester/cljfmt" }
+csharpier = { label = "CSharpier", url = "https://csharpier.com/" }
+dart-format = { label = "dart format", url = "https://dart.dev/tools/dart-format" }
+dfmt = { label = "dfmt", url = "https://github.com/dlang-community/dfmt" }
+docformatter = { label = "docformatter", url = "https://github.com/PyCQA/docformatter" }
+dotnet-format = { label = "dotnet format", url = "https://github.com/dotnet/format" }
+dprint = { label = "dprint", url = "https://dprint.dev/" }
+easy-coding-standard = { label = "Easy Coding Standard", url = "https://github.com/ecsphp/ecs" }
+editorconfig = { label = "EditorConfig", url = "https://editorconfig.org/" }
+elm-format = { label = "elm-format", url = "https://github.com/avh4/elm-format" }
+erlfmt = { label = "erlfmt", url = "https://github.com/WhatsApp/erlfmt" }
+fantomas = { label = "Fantomas", url = "https://fsprojects.github.io/fantomas/" }
+fish-indent = { label = "fish_indent", url = "https://fishshell.com/docs/current/cmds/fish_indent.html" }
+fourmolu = { label = "Fourmolu", url = "https://fourmolu.github.io/" }
+gci = { label = "gci", url = "https://github.com/daixiang0/gci" }
+gersemi = { label = "gersemi", url = "https://github.com/BlankSpruce/gersemi" }
+gofmt = { label = "gofmt", url = "https://pkg.go.dev/cmd/gofmt" }
+gofumpt = { label = "gofumpt", url = "https://github.com/mvdan/gofumpt" }
+goimports = { label = "goimports", url = "https://pkg.go.dev/golang.org/x/tools/cmd/goimports" }
+golines = { label = "golines", url = "https://github.com/golangci/golines" }
+google-java-format = { label = "google-java-format", url = "https://github.com/google/google-java-format" }
+htmlbeautifier = { label = "HTML Beautifier", url = "https://github.com/threedaymonk/htmlbeautifier" }
+isort = { label = "isort", url = "https://pycqa.github.io/isort/" }
+js-beautify = { label = "JS Beautifier", url = "https://beautifier.io" }
+ktfmt = { label = "ktfmt", url = "https://kotlin.github.io/ktfmt/" }
+ktlint = { label = "ktlint", url = "https://ktlint.github.io" }
+laravel-pint = { label = "Laravel Pint", url = "https://laravel.com/docs/pint" }
+latexindent = { label = "latexindent", url = "https://latexindentpl.readthedocs.io" }
+leptosfmt = { label = "leptosfmt", url = "https://github.com/bram209/leptosfmt" }
+mbake = { label = "mbake", url = "https://github.com/EbodShojaei/bake" }
+mdformat = { label = "Mdformat", url = "https://mdformat.readthedocs.io/" }
+mix-format = { label = "mix format", url = "https://hexdocs.pm/mix/Mix.Tasks.Format.html" }
+nginxfmt = { label = "nginxfmt", url = "https://github.com/slomkowski/nginx-config-formatter" }
+nimpretty = { label = "nimpretty", url = "https://nim-lang.org/docs/tools.html" }
+nixfmt = { label = "nixfmt", url = "https://github.com/NixOS/nixfmt" }
+nixpkgs-fmt = { label = "nixpkgs-fmt", url = "https://github.com/nix-community/nixpkgs-fmt" }
+nufmt = { label = "nufmt", url = "https://github.com/nushell/nufmt" }
+ocamlformat = { label = "OCamlFormat", url = "https://github.com/ocaml-ppx/ocamlformat" }
+ormolu = { label = "Ormolu", url = "https://github.com/tweag/ormolu" }
+oxfmt = { label = "Oxfmt", url = "https://oxc.rs/docs/guide/usage/formatter" }
+perltidy = { label = "Perltidy", url = "https://perltidy.sourceforge.net/" }
+pgformatter = { label = "pgFormatter", url = "https://github.com/darold/pgFormatter" }
+php-cs-fixer = { label = "PHP CS Fixer", url = "https://cs.symfony.com/" }
+prettier = { label = "Prettier", url = "https://prettier.io" }
+prettypst = { label = "prettypst", url = "https://github.com/antonWetzel/prettypst" }
+purs-tidy = { label = "purs-tidy", url = "https://github.com/natefaubion/purescript-tidy" }
+pyupgrade = { label = "pyupgrade", url = "https://github.com/asottile/pyupgrade" }
+rufo = { label = "Rufo", url = "https://github.com/ruby-formatter/rufo" }
+rustfmt = { label = "rustfmt", url = "https://github.com/rust-lang/rustfmt" }
+scalafmt = { label = "Scalafmt", url = "https://scalameta.org/scalafmt/" }
+shfmt = { label = "shfmt", url = "https://github.com/mvdan/sh" }
+sleek = { label = "Sleek", url = "https://github.com/nrempel/sleek" }
+sql-formatter = { label = "SQL Formatter", url = "https://sql-formatter-org.github.io/sql-formatter/" }
+sqlfmt = { label = "sqlfmt", url = "https://sqlfum.pt/" }
+styler = { label = "styler", url = "https://styler.r-lib.org" }
+stylish-haskell = { label = "stylish-haskell", url = "https://github.com/haskell/stylish-haskell" }
+stylua = { label = "StyLua", url = "https://github.com/JohnnyMorganz/StyLua" }
+swift-format = { label = "swift-format", url = "https://github.com/swiftlang/swift-format" }
+swiftformat = { label = "SwiftFormat", url = "https://github.com/swiftformat/SwiftFormat" }
+taplo = { label = "Taplo", url = "https://taplo.tamasfe.dev" }
+terraform-fmt = { label = "terraform fmt", url = "https://developer.hashicorp.com/terraform/cli/commands/fmt" }
+tofu-fmt = { label = "tofu fmt", url = "https://opentofu.org/docs/cli/commands/fmt/" }
+treefmt = { label = "treefmt", url = "https://treefmt.com/latest/" }
+typstyle = { label = "typstyle", url = "https://typstyle-rs.github.io/typstyle/" }
+usort = { label = "usort", url = "https://usort.readthedocs.io/" }
+xmllint = { label = "xmllint", url = "https://gitlab.gnome.org/GNOME/libxml2" }
+xstyler = { label = "XAML Styler", url = "https://github.com/Xavalon/XamlStyler" }
+yamlfix = { label = "yamlfix", url = "https://lyz-code.github.io/yamlfix/" }
+yamlfmt = { label = "yamlfmt", url = "https://github.com/google/yamlfmt" }
+yapf = { label = "YAPF", url = "https://github.com/google/yapf" }
+zigfmt = { label = "zig fmt", url = "https://ziglang.org/" }
+zprint = { label = "zprint", url = "https://github.com/kkinnear/zprint" }
+
+# Test frameworks, runners, mocks, benchmarks and coverage
+[testing]
+afl = { label = "AFL++", url = "https://aflplus.plus/" }
+allure = { label = "Allure Report", url = "https://allurereport.org/" }
+appium = { label = "Appium", url = "https://appium.io/" }
+approvaltests = { label = "ApprovalTests", url = "https://approvaltests.com/" }
+artillery = { label = "Artillery", url = "https://www.artillery.io/" }
+ava = { label = "AVA", url = "https://github.com/avajs/ava" }
+awesomeassertions = { label = "AwesomeAssertions", url = "https://awesomeassertions.org/" }
+bats = { label = "Bats", url = "https://github.com/bats-core/bats-core" }
+behat = { label = "Behat", url = "https://docs.behat.org/" }
+benchmarkdotnet = { label = "BenchmarkDotNet", url = "https://benchmarkdotnet.org/" }
+browserstack = { label = "BrowserStack", url = "https://www.browserstack.com/" }
+bruno = { label = "Bruno", url = "https://www.usebruno.com/" }
+bunit = { label = "bUnit", url = "https://bunit.dev/" }
+busted = { label = "busted", url = "https://lunarmodules.github.io/busted/" }
+cargo-fuzz = { label = "cargo-fuzz", url = "https://rust-fuzz.github.io/book/cargo-fuzz.html" }
+cargo-llvm-cov = { label = "cargo-llvm-cov", url = "https://github.com/taiki-e/cargo-llvm-cov" }
+cargo-mutants = { label = "cargo-mutants", url = "https://mutants.rs/" }
+cargo-nextest = { label = "cargo-nextest", url = "https://nexte.st" }
+catch2 = { label = "Catch2", url = "https://github.com/catchorg/Catch2" }
+chai = { label = "Chai", url = "https://www.chaijs.com/" }
+chromatic = { label = "Chromatic", url = "https://www.chromatic.com/" }
+codeception = { label = "Codeception", url = "https://codeception.com/" }
+codecov = { label = "Codecov", url = "https://about.codecov.io/" }
+coverage-py = { label = "Coverage.py", url = "https://coverage.readthedocs.io/" }
+coveralls = { label = "Coveralls", url = "https://coveralls.io/" }
+coverlet = { label = "Coverlet", url = "https://github.com/coverlet-coverage/coverlet" }
+criterion = { label = "Criterion.rs", url = "https://github.com/criterion-rs/criterion.rs" }
+cucumber = { label = "Cucumber", url = "https://cucumber.io/" }
+cypress = { label = "Cypress", url = "https://www.cypress.io/" }
+doctest = { label = "doctest", url = "https://github.com/doctest/doctest" }
+exunit = { label = "ExUnit", url = "https://hexdocs.pm/ex_unit/" }
+fakeiteasy = { label = "FakeItEasy", url = "https://fakeiteasy.github.io/" }
+fluentassertions = { label = "FluentAssertions", url = "https://fluentassertions.com/" }
+fscheck = { label = "FsCheck", url = "https://fscheck.github.io/FsCheck/" }
+gatling = { label = "Gatling", url = "https://gatling.io/" }
+ginkgo = { label = "Ginkgo", url = "https://onsi.github.io/ginkgo/" }
+googletest = { label = "GoogleTest", url = "https://google.github.io/googletest/" }
+hypothesis = { label = "Hypothesis", url = "https://hypothesis.works/" }
+infection = { label = "Infection", url = "https://infection.github.io/" }
+insomnia = { label = "Insomnia", url = "https://insomnia.rest/" }
+insta = { label = "insta", url = "https://insta.rs/" }
+istanbul = { label = "Istanbul", url = "https://istanbul.js.org/" }
+jasmine = { label = "Jasmine", url = "https://jasmine.github.io/" }
+jest = { label = "Jest", url = "https://jestjs.io/" }
+jmeter = { label = "Apache JMeter", url = "https://jmeter.apache.org/" }
+junit = { label = "JUnit", url = "https://junit.org/" }
+k6 = { label = "k6", url = "https://k6.io" }
+karma = { label = "Karma", url = "https://karma-runner.github.io/" }
+kcov = { label = "kcov", url = "https://simonkagstrom.github.io/kcov/" }
+kotest = { label = "Kotest", url = "https://kotest.io/" }
+lcov = { label = "LCOV", url = "https://github.com/linux-test-project/lcov" }
+libfuzzer = { label = "libFuzzer", url = "https://llvm.org/docs/LibFuzzer.html" }
+lighthouse = { label = "Lighthouse", url = "https://developer.chrome.com/docs/lighthouse/" }
+locust = { label = "Locust", url = "https://locust.io/" }
+minitest = { label = "minitest", url = "https://github.com/minitest/minitest" }
+miri = { label = "Miri", url = "https://github.com/rust-lang/miri" }
+mocha = { label = "Mocha", url = "https://mochajs.org/" }
+mockito = { label = "Mockito", url = "https://site.mockito.org/" }
+mockk = { label = "MockK", url = "https://mockk.io/" }
+moq = { label = "Moq", url = "https://github.com/devlooped/moq" }
+mstest = { label = "MSTest", url = "https://learn.microsoft.com/dotnet/core/testing/unit-testing-mstest-intro" }
+msw = { label = "Mock Service Worker", url = "https://mswjs.io/" }
+nbomber = { label = "NBomber", url = "https://nbomber.com/" }
+nox = { label = "Nox", url = "https://nox.thea.codes/" }
+nsubstitute = { label = "NSubstitute", url = "https://nsubstitute.github.io/" }
+nunit = { label = "NUnit", url = "https://nunit.org/" }
+pact = { label = "Pact", url = "https://pact.io/" }
+percy = { label = "Percy", url = "https://www.browserstack.com/percy" }
+pest-php = { label = "Pest", url = "https://pestphp.com/" }
+phpspec = { label = "phpspec", url = "https://github.com/phpspec/phpspec" }
+phpunit = { label = "PHPUnit", url = "https://phpunit.de" }
+pitest = { label = "PIT", url = "https://pitest.org/" }
+playwright = { label = "Playwright", url = "https://playwright.dev/" }
+postman = { label = "Postman", url = "https://www.postman.com/" }
+proptest = { label = "proptest", url = "https://github.com/proptest-rs/proptest" }
+puppeteer = { label = "Puppeteer", url = "https://pptr.dev/" }
+pytest = { label = "pytest", url = "https://docs.pytest.org/" }
+quickcheck = { label = "QuickCheck", url = "https://hackage.haskell.org/package/QuickCheck" }
+reportgenerator = { label = "ReportGenerator", url = "https://reportgenerator.io/" }
+reqnroll = { label = "Reqnroll", url = "https://reqnroll.net/" }
+respawn = { label = "Respawn", url = "https://github.com/jbogard/Respawn" }
+rest-assured = { label = "REST Assured", url = "https://rest-assured.io/" }
+robot-framework = { label = "Robot Framework", url = "https://robotframework.org/" }
+rspec = { label = "RSpec", url = "https://rspec.info/" }
+rstest = { label = "rstest", url = "https://github.com/la10736/rstest" }
+scalatest = { label = "ScalaTest", url = "https://www.scalatest.org/" }
+selenium = { label = "Selenium", url = "https://www.selenium.dev/" }
+sharpfuzz = { label = "SharpFuzz", url = "https://github.com/Metalnem/sharpfuzz" }
+shellspec = { label = "ShellSpec", url = "https://shellspec.info/" }
+shouldly = { label = "Shouldly", url = "https://docs.shouldly.org/" }
+specflow = { label = "SpecFlow", url = "https://en.wikipedia.org/wiki/SpecFlow" }
+spock = { label = "Spock", url = "https://spockframework.org/" }
+storybook = { label = "Storybook", url = "https://storybook.js.org/" }
+stryker = { label = "Stryker Mutator", url = "https://stryker-mutator.io/" }
+swift-testing = { label = "Swift Testing", url = "https://developer.apple.com/documentation/testing" }
+testcafe = { label = "TestCafe", url = "https://testcafe.io/" }
+testcontainers = { label = "Testcontainers", url = "https://testcontainers.com/" }
+testify = { label = "Testify", url = "https://github.com/stretchr/testify" }
+testing-library = { label = "Testing Library", url = "https://testing-library.com/" }
+testng = { label = "TestNG", url = "https://testng.org/" }
+tox = { label = "tox", url = "https://tox.wiki/" }
+tunit = { label = "TUnit", url = "https://tunit.dev/" }
+unittest = { label = "unittest", url = "https://docs.python.org/3/library/unittest.html" }
+valgrind = { label = "Valgrind", url = "https://www.valgrind.org/" }
+verify = { label = "Verify", url = "https://github.com/VerifyTests/Verify" }
+vitest = { label = "Vitest", url = "https://vitest.dev/" }
+webdriverio = { label = "WebdriverIO", url = "https://webdriver.io/" }
+wiremock = { label = "WireMock", url = "https://wiremock.org/docs/" }
+xctest = { label = "XCTest", url = "https://developer.apple.com/documentation/xctest" }
+xunit = { label = "xUnit.net", url = "https://xunit.net/" }
+
+# Build tools, bundlers, package managers and packaging
+[build]
+ant = { label = "Apache Ant", url = "https://ant.apache.org/" }
+asdf = { label = "asdf", url = "https://asdf-vm.com/" }
+autoprefixer = { label = "Autoprefixer", url = "https://github.com/postcss/autoprefixer" }
+autotools = { label = "GNU Autotools", url = "https://www.gnu.org/software/automake/" }
+bazel = { label = "Bazel", url = "https://bazel.build/" }
+bower = { label = "Bower", url = "https://bower.io/" }
+buck2 = { label = "Buck2", url = "https://buck2.build/" }
+buildah = { label = "Buildah", url = "https://buildah.io/" }
+buildkit = { label = "BuildKit", url = "https://github.com/moby/buildkit" }
+buildpacks = { label = "Cloud Native Buildpacks", url = "https://buildpacks.io/" }
+bundler = { label = "Bundler", url = "https://bundler.io/" }
+cabal = { label = "Cabal", url = "https://www.haskell.org/cabal/" }
+cake = { label = "Cake", url = "https://cakebuild.net/" }
+cargo = { label = "Cargo", url = "https://doc.rust-lang.org/cargo/" }
+cargo-binstall = { label = "cargo-binstall", url = "https://github.com/cargo-bins/cargo-binstall" }
+cargo-dist = { label = "cargo-dist", url = "https://axodotdev.github.io/cargo-dist/" }
+cargo-edit = { label = "cargo-edit", url = "https://github.com/killercup/cargo-edit" }
+cargo-make = { label = "cargo-make", url = "https://sagiegurari.github.io/cargo-make/" }
+clang = { label = "Clang", url = "https://clang.llvm.org/" }
+cmake = { label = "CMake", url = "https://www.cmake.org/" }
+composer = { label = "Composer", url = "https://getcomposer.org/" }
+conan = { label = "Conan", url = "https://conan.io" }
+cross = { label = "cross", url = "https://github.com/cross-rs/cross" }
+dagger = { label = "Dagger", url = "https://dagger.io" }
+earthly = { label = "Earthly", url = "https://github.com/earthly/earthly" }
+electron-builder = { label = "electron-builder", url = "https://www.electron.build/" }
+emscripten = { label = "Emscripten", url = "https://emscripten.org/" }
+esbuild = { label = "esbuild", url = "https://esbuild.github.io/" }
+farm = { label = "Farm", url = "https://www.farmfe.org/" }
+fastlane = { label = "fastlane", url = "https://fastlane.tools" }
+fnm = { label = "fnm", url = "https://github.com/Schniz/fnm" }
+gcc = { label = "GCC", url = "https://gcc.gnu.org/" }
+gitversion = { label = "GitVersion", url = "https://gitversion.net/" }
+goreleaser = { label = "GoReleaser", url = "https://goreleaser.com/" }
+gradle = { label = "Gradle", url = "https://www.gradle.org/" }
+grunt = { label = "Grunt", url = "https://gruntjs.com/" }
+gulp = { label = "gulp", url = "https://gulpjs.com/" }
+hatch = { label = "Hatch", url = "https://hatch.pypa.io/" }
+hex = { label = "Hex", url = "https://hex.pm/" }
+inno-setup = { label = "Inno Setup", url = "https://jrsoftware.org/isinfo.php" }
+just = { label = "just", url = "https://just.systems" }
+kaniko = { label = "kaniko", url = "https://github.com/GoogleContainerTools/kaniko" }
+leiningen = { label = "Leiningen", url = "https://leiningen.org/" }
+lerna = { label = "Lerna", url = "https://lerna.js.org" }
+lightning-css = { label = "Lightning CSS", url = "https://lightningcss.dev/" }
+luarocks = { label = "LuaRocks", url = "https://luarocks.org/" }
+make = { label = "Make", url = "https://www.gnu.org/software/make/" }
+maturin = { label = "Maturin", url = "https://github.com/PyO3/maturin" }
+maven = { label = "Apache Maven", url = "https://maven.apache.org/" }
+meson = { label = "Meson", url = "https://mesonbuild.com/" }
+microbundle = { label = "microbundle", url = "https://github.com/developit/microbundle" }
+minver = { label = "MinVer", url = "https://github.com/adamralph/minver" }
+mise = { label = "mise", url = "https://mise.jdx.dev/" }
+mix = { label = "Mix", url = "https://hexdocs.pm/mix/" }
+mold = { label = "mold", url = "https://github.com/rui314/mold" }
+moon = { label = "moon", url = "https://moonrepo.dev/moon" }
+msbuild = { label = "MSBuild", url = "https://learn.microsoft.com/visualstudio/msbuild/msbuild" }
+nerdbank-gitversioning = { label = "Nerdbank.GitVersioning", url = "https://dotnet.github.io/Nerdbank.GitVersioning/" }
+ng-packagr = { label = "ng-packagr", url = "https://github.com/ng-packagr/ng-packagr" }
+ninja = { label = "Ninja", url = "https://ninja-build.org/" }
+nsis = { label = "NSIS", url = "https://nsis.sourceforge.io/" }
+nuke = { label = "NUKE", url = "https://github.com/nuke-build/nuke" }
+nvm = { label = "nvm", url = "https://github.com/nvm-sh/nvm" }
+nx = { label = "Nx", url = "https://nx.dev" }
+pants = { label = "Pants", url = "https://www.pantsbuild.org/" }
+parcel = { label = "Parcel", url = "https://parceljs.org/" }
+pdm = { label = "PDM", url = "https://pdm-project.org" }
+pip = { label = "pip", url = "https://pip.pypa.io/" }
+pipenv = { label = "Pipenv", url = "https://pipenv.pypa.io/" }
+pixi = { label = "Pixi", url = "https://pixi.prefix.dev/" }
+pkg-config = { label = "pkg-config", url = "https://gitlab.freedesktop.org/pkg-config/pkg-config" }
+pnpm = { label = "pnpm", url = "https://pnpm.io/" }
+poetry = { label = "Poetry", url = "https://python-poetry.org/" }
+postcss = { label = "PostCSS", url = "https://postcss.org" }
+pyenv = { label = "pyenv", url = "https://github.com/pyenv/pyenv" }
+rake = { label = "Rake", url = "https://ruby.github.io/rake/" }
+rolldown = { label = "Rolldown", url = "https://rolldown.rs/" }
+rollup = { label = "Rollup", url = "https://rollupjs.org/" }
+rsbuild = { label = "Rsbuild", url = "https://rsbuild.rs/" }
+rspack = { label = "Rspack", url = "https://rspack.rs/" }
+rustup = { label = "rustup", url = "https://rust-lang.github.io/rustup/" }
+sbt = { label = "sbt", url = "https://www.scala-sbt.org/" }
+sccache = { label = "sccache", url = "https://github.com/mozilla/sccache" }
+scons = { label = "SCons", url = "https://www.scons.org/" }
+sdkman = { label = "SDKMAN!", url = "https://sdkman.io/" }
+setuptools = { label = "setuptools", url = "https://setuptools.pypa.io/" }
+snowpack = { label = "Snowpack", url = "https://www.snowpack.dev/" }
+sourcelink = { label = "Source Link", url = "https://github.com/dotnet/sourcelink" }
+stack = { label = "Stack", url = "https://docs.haskellstack.org/" }
+svgo = { label = "SVGO", url = "https://svgo.dev/" }
+swc = { label = "SWC", url = "https://swc.rs" }
+swift-package-manager = { label = "Swift Package Manager", url = "https://www.swift.org/documentation/package-manager/" }
+task = { label = "Task", url = "https://taskfile.dev/" }
+terser = { label = "Terser", url = "https://terser.org/" }
+tsc = { label = "tsc", url = "https://www.typescriptlang.org/docs/handbook/compiler-options.html" }
+tsdown = { label = "tsdown", url = "https://tsdown.dev/" }
+tsup = { label = "tsup", url = "https://tsup.egoist.dev/" }
+turborepo = { label = "Turborepo", url = "https://turborepo.dev/" }
+uv = { label = "uv", url = "https://docs.astral.sh/uv/" }
+vcpkg = { label = "vcpkg", url = "https://vcpkg.io/" }
+velopack = { label = "Velopack", url = "https://velopack.io/" }
+verdaccio = { label = "Verdaccio", url = "https://www.verdaccio.org/" }
+vite = { label = "Vite", url = "https://vite.dev/" }
+volta = { label = "Volta", url = "https://volta.sh" }
+wasm-bindgen = { label = "wasm-bindgen", url = "https://wasm-bindgen.github.io/wasm-bindgen/" }
+wasm-opt = { label = "Binaryen", url = "https://github.com/WebAssembly/binaryen" }
+wasm-pack = { label = "wasm-pack", url = "https://wasm-bindgen.github.io/wasm-pack/" }
+webpack = { label = "webpack", url = "https://webpack.js.org/" }
+wix = { label = "WiX Toolset", url = "https://www.firegiant.com/wixtoolset/" }
+xcode = { label = "Xcode", url = "https://developer.apple.com/xcode" }
+xmake = { label = "Xmake", url = "https://xmake.io/" }
+yarn = { label = "Yarn", url = "https://yarnpkg.com/" }
+zigbuild = { label = "cargo-zigbuild", url = "https://github.com/rust-cross/cargo-zigbuild" }
+
+# Infrastructure, observability, migrations and releases
+[devops]
+act = { label = "act", url = "https://nektosact.com" }
+ansible = { label = "Ansible", url = "https://www.redhat.com/en/ansible-collaborative" }
+ansible-molecule = { label = "Molecule", url = "https://docs.ansible.com/projects/molecule/" }
+argo-rollouts = { label = "Argo Rollouts", url = "https://argoproj.github.io/rollouts/" }
+argo-workflows = { label = "Argo Workflows", url = "https://argoproj.github.io/workflows/" }
+atlantis = { label = "Atlantis", url = "https://www.runatlantis.io/" }
+atlas = { label = "Atlas", url = "https://atlasgo.io/" }
+aws-cdk = { label = "AWS CDK", url = "https://aws.amazon.com/cdk/" }
+backstage = { label = "Backstage", url = "https://backstage.io/" }
+borgbackup = { label = "BorgBackup", url = "https://www.borgbackup.org/" }
+changesets = { label = "Changesets", url = "https://github.com/changesets/changesets" }
+chef = { label = "Chef", url = "https://www.chef.io/" }
+cilium = { label = "Cilium", url = "https://cilium.io/" }
+cloud-init = { label = "cloud-init", url = "https://cloud-init.io/" }
+cloudformation = { label = "AWS CloudFormation", url = "https://aws.amazon.com/cloudformation/" }
+commitizen = { label = "Commitizen", url = "https://commitizen-tools.github.io/commitizen/" }
+consul = { label = "Consul", url = "https://developer.hashicorp.com/consul" }
+conventional-commits = { label = "Conventional Commits", url = "https://www.conventionalcommits.org/" }
+crossplane = { label = "Crossplane", url = "https://www.crossplane.io/" }
+datadog = { label = "Datadog", url = "https://www.datadoghq.com/" }
+dbmate = { label = "Dbmate", url = "https://github.com/amacneil/dbmate" }
+dbup = { label = "DbUp", url = "https://dbup.github.io/" }
+dependabot = { label = "Dependabot", url = "https://docs.github.com/en/code-security/dependabot" }
+devcontainers = { label = "Dev Containers", url = "https://containers.dev/" }
+devenv = { label = "devenv", url = "https://devenv.sh/" }
+devspace = { label = "DevSpace", url = "https://devspace.sh/" }
+direnv = { label = "direnv", url = "https://direnv.net/" }
+dive = { label = "dive", url = "https://github.com/wagoodman/dive" }
+docker-compose = { label = "Docker Compose", url = "https://docs.docker.com/compose/" }
+elastic-stack = { label = "Elastic Stack", url = "https://www.elastic.co/elastic-stack" }
+fluent-bit = { label = "Fluent Bit", url = "https://fluentbit.io" }
+fluentd = { label = "Fluentd", url = "https://www.fluentd.org/" }
+flux = { label = "Flux", url = "https://fluxcd.io/" }
+flyway = { label = "Flyway", url = "https://www.red-gate.com/products/flyway/" }
+git-cliff = { label = "git-cliff", url = "https://git-cliff.org/" }
+goose = { label = "goose", url = "https://pressly.github.io/goose/" }
+grafana = { label = "Grafana", url = "https://grafana.com" }
+graylog = { label = "Graylog", url = "https://graylog.org/" }
+helm = { label = "Helm", url = "https://helm.sh/" }
+helmfile = { label = "Helmfile", url = "https://github.com/helmfile/helmfile" }
+honeycomb = { label = "Honeycomb", url = "https://www.honeycomb.io/" }
+husky = { label = "Husky", url = "https://typicode.github.io/husky/" }
+icinga = { label = "Icinga", url = "https://icinga.com/" }
+jaeger = { label = "Jaeger", url = "https://www.jaegertracing.io/" }
+k9s = { label = "K9s", url = "https://k9scli.io/" }
+keep-a-changelog = { label = "Keep a Changelog", url = "https://keepachangelog.com/" }
+kibana = { label = "Kibana", url = "https://www.elastic.co/kibana" }
+kind = { label = "kind", url = "https://kind.sigs.k8s.io/" }
+kubectl = { label = "kubectl", url = "https://kubernetes.io/docs/reference/kubectl/" }
+kustomize = { label = "Kustomize", url = "https://kustomize.io/" }
+lefthook = { label = "Lefthook", url = "https://lefthook.dev/" }
+lens = { label = "Lens", url = "https://lenshq.io/" }
+lint-staged = { label = "lint-staged", url = "https://github.com/lint-staged/lint-staged" }
+liquibase = { label = "Liquibase", url = "https://www.liquibase.com/community" }
+litestream = { label = "Litestream", url = "https://litestream.io/" }
+logstash = { label = "Logstash", url = "https://www.elastic.co/logstash" }
+loki = { label = "Grafana Loki", url = "https://grafana.com/oss/loki" }
+longhorn = { label = "Longhorn", url = "https://longhorn.io/" }
+mimir = { label = "Grafana Mimir", url = "https://grafana.com/oss/mimir/" }
+nagios = { label = "Nagios", url = "https://www.nagios.org/" }
+netdata = { label = "Netdata", url = "https://www.netdata.cloud/" }
+new-relic = { label = "New Relic", url = "https://newrelic.com/" }
+opentelemetry-collector = { label = "OpenTelemetry Collector", url = "https://opentelemetry.io/docs/collector/" }
+opentofu = { label = "OpenTofu", url = "https://opentofu.org/" }
+packer = { label = "Packer", url = "https://developer.hashicorp.com/packer" }
+patroni = { label = "Patroni", url = "https://patroni.github.io/latest/" }
+pgbackrest = { label = "pgBackRest", url = "https://pgbackrest.org" }
+pgbouncer = { label = "PgBouncer", url = "https://www.pgbouncer.org/" }
+podman-compose = { label = "Podman Compose", url = "https://github.com/containers/podman-compose" }
+portainer = { label = "Portainer", url = "https://www.portainer.io/" }
+pre-commit = { label = "pre-commit", url = "https://pre-commit.com" }
+prek = { label = "prek", url = "https://prek.j178.dev/" }
+prometheus = { label = "Prometheus", url = "https://prometheus.io/" }
+proxysql = { label = "ProxySQL", url = "https://proxysql.com/" }
+pulumi = { label = "Pulumi", url = "https://www.pulumi.com/" }
+puppet = { label = "Puppet", url = "https://www.puppet.com/" }
+release-please = { label = "Release Please", url = "https://github.com/googleapis/release-please" }
+release-plz = { label = "release-plz", url = "https://release-plz.dev/" }
+renovate = { label = "Renovate", url = "https://docs.renovatebot.com/" }
+restic = { label = "restic", url = "https://restic.net/" }
+rook = { label = "Rook", url = "https://rook.io/" }
+saltstack = { label = "Salt", url = "https://saltproject.io/" }
+semantic-release = { label = "semantic-release", url = "https://semantic-release.gitbook.io/" }
+semver = { label = "Semantic Versioning", url = "https://semver.org/" }
+sentry = { label = "Sentry", url = "https://sentry.io/" }
+seq = { label = "Seq", url = "https://datalust.co/" }
+serverless-framework = { label = "Serverless Framework", url = "https://www.serverless.com/" }
+skaffold = { label = "Skaffold", url = "https://skaffold.dev/" }
+skopeo = { label = "Skopeo", url = "https://github.com/podman-container-tools/skopeo" }
+splunk = { label = "Splunk", url = "https://www.splunk.com/" }
+sst = { label = "SST", url = "https://sst.dev/" }
+systemd = { label = "systemd", url = "https://systemd.io" }
+tempo = { label = "Grafana Tempo", url = "https://grafana.com/oss/tempo/" }
+terraform = { label = "Terraform", url = "https://developer.hashicorp.com/terraform" }
+terragrunt = { label = "Terragrunt", url = "https://terragrunt.com/" }
+thanos = { label = "Thanos", url = "https://thanos.io" }
+tilt = { label = "Tilt", url = "https://tilt.dev/" }
+uptime-kuma = { label = "Uptime Kuma", url = "https://uptime.kuma.pet/" }
+vagrant = { label = "Vagrant", url = "https://developer.hashicorp.com/vagrant" }
+vector = { label = "Vector", url = "https://vector.dev/" }
+velero = { label = "Velero", url = "https://velero.io/" }
+victoriametrics = { label = "VictoriaMetrics", url = "https://victoriametrics.com/" }
+zabbix = { label = "Zabbix", url = "https://www.zabbix.com/" }
+zipkin = { label = "Zipkin", url = "https://zipkin.io" }
+
+[tool]
+alacritty = { label = "Alacritty", url = "https://alacritty.org/" }
+asciinema = { label = "asciinema", url = "https://asciinema.org" }
+atuin = { label = "Atuin", url = "https://atuin.sh/" }
+bat = { label = "bat", url = "https://github.com/sharkdp/bat" }
+beyond-compare = { label = "Beyond Compare", url = "https://www.scootersoftware.com/" }
+blender = { label = "Blender", url = "https://www.blender.org/" }
+btop = { label = "btop", url = "https://github.com/aristocratos/btop" }
+chezmoi = { label = "chezmoi", url = "https://chezmoi.io/" }
+curl = { label = "curl", url = "https://curl.se" }
+datagrip = { label = "DataGrip", url = "https://www.jetbrains.com/datagrip/" }
+dbeaver = { label = "DBeaver", url = "https://dbeaver.io/" }
+delta = { label = "delta", url = "https://dandavison.github.io/delta/" }
+difftastic = { label = "Difftastic", url = "https://difftastic.wilfred.me.uk/" }
+docfx = { label = "DocFX", url = "https://dotnet.github.io/docfx/" }
+dotmemory = { label = "dotMemory", url = "https://www.jetbrains.com/dotmemory/" }
+dotpeek = { label = "dotPeek", url = "https://www.jetbrains.com/decompiler/" }
+dottrace = { label = "dotTrace", url = "https://www.jetbrains.com/profiler/" }
+doxygen = { label = "Doxygen", url = "https://www.doxygen.nl/" }
+drawio = { label = "draw.io", url = "https://www.drawio.com/" }
+eclipse = { label = "Eclipse IDE", url = "https://eclipseide.org/" }
+emacs = { label = "Emacs", url = "https://www.gnu.org/software/emacs/" }
+excalidraw = { label = "Excalidraw", url = "https://excalidraw.com/" }
+eza = { label = "eza", url = "https://eza.rocks" }
+fd = { label = "fd", url = "https://github.com/sharkdp/fd" }
+ffmpeg = { label = "FFmpeg", url = "https://ffmpeg.org/" }
+figma = { label = "Figma", url = "https://www.figma.com/" }
+fork = { label = "Fork", url = "https://git-fork.com/" }
+fzf = { label = "fzf", url = "https://junegunn.github.io/fzf/" }
+gdb = { label = "GDB", url = "https://www.gnu.org/software/gdb/" }
+gh = { label = "GitHub CLI", url = "https://cli.github.com/" }
+ghostty = { label = "Ghostty", url = "https://ghostty.org/" }
+gimp = { label = "GIMP", url = "https://www.gimp.org/" }
+git = { label = "Git", url = "https://git-scm.com" }
+git-lfs = { label = "Git LFS", url = "https://git-lfs.com/" }
+gitkraken = { label = "GitKraken", url = "https://www.gitkraken.com/" }
+goland = { label = "GoLand", url = "https://www.jetbrains.com/go/" }
+gource = { label = "Gource", url = "https://gource.io/" }
+graphviz = { label = "Graphviz", url = "https://graphviz.org/" }
+gum = { label = "Gum", url = "https://github.com/charmbracelet/gum" }
+helix = { label = "Helix", url = "https://helix-editor.com" }
+homebrew = { label = "Homebrew", url = "https://brew.sh/" }
+httpie = { label = "HTTPie", url = "https://httpie.io/" }
+hyperfine = { label = "hyperfine", url = "https://github.com/sharkdp/hyperfine" }
+ilspy = { label = "ILSpy", url = "https://github.com/icsharpcode/ILSpy" }
+imagemagick = { label = "ImageMagick", url = "https://imagemagick.org" }
+inkscape = { label = "Inkscape", url = "https://inkscape.org/" }
+intellij-idea = { label = "IntelliJ IDEA", url = "https://www.jetbrains.com/idea" }
+iterm2 = { label = "iTerm2", url = "https://iterm2.com/" }
+javadoc = { label = "Javadoc", url = "https://docs.oracle.com/en/java/javase/21/javadoc/" }
+jdk-flight-recorder = { label = "JDK Flight Recorder", url = "https://docs.oracle.com/javacomponents/jmc-5-4/jfr-runtime-guide/about.htm" }
+jsdoc = { label = "JSDoc", url = "https://jsdoc.app/" }
+jujutsu = { label = "Jujutsu", url = "https://docs.jj-vcs.dev/" }
+jupyter = { label = "Jupyter", url = "https://jupyter.org/" }
+karabiner = { label = "Karabiner-Elements", url = "https://karabiner-elements.pqrs.org/" }
+kiota = { label = "Kiota", url = "https://learn.microsoft.com/openapi/kiota/" }
+kitty = { label = "kitty", url = "https://sw.kovidgoyal.net/kitty/" }
+latex = { label = "LaTeX", url = "https://www.latex-project.org/" }
+lazy-nvim = { label = "lazy.nvim", url = "https://lazy.folke.io/" }
+lazydocker = { label = "lazydocker", url = "https://github.com/jesseduffield/lazydocker" }
+lazygit = { label = "lazygit", url = "https://github.com/jesseduffield/lazygit/" }
+libreoffice = { label = "LibreOffice", url = "https://www.libreoffice.org/" }
+likec4 = { label = "LikeC4", url = "https://likec4.dev" }
+linqpad = { label = "LINQPad", url = "https://www.linqpad.net/" }
+lldb = { label = "LLDB", url = "https://lldb.llvm.org/" }
+mason-nvim = { label = "mason.nvim", url = "https://github.com/mason-org/mason.nvim" }
+mdbook = { label = "mdBook", url = "https://rust-lang.github.io/mdBook/" }
+mercurial = { label = "Mercurial", url = "https://mercurial-scm.org/" }
+mermaid = { label = "Mermaid", url = "https://mermaid.js.org/" }
+nano = { label = "GNU nano", url = "https://www.nano-editor.org/" }
+navicat = { label = "Navicat", url = "https://www.navicat.com/" }
+neovim = { label = "Neovim", url = "https://neovim.io/" }
+nix = { label = "Nix", url = "https://nixos.org/" }
+nswag = { label = "NSwag", url = "https://github.com/RicoSuter/NSwag" }
+obsidian = { label = "Obsidian", url = "https://obsidian.md/" }
+oh-my-posh = { label = "Oh My Posh", url = "https://ohmyposh.dev" }
+oh-my-zsh = { label = "Oh My Zsh", url = "https://ohmyz.sh/" }
+openapi-generator = { label = "OpenAPI Generator", url = "https://openapi-generator.tech/" }
+pandoc = { label = "Pandoc", url = "https://pandoc.org/" }
+perf = { label = "perf", url = "https://perfwiki.github.io/main/" }
+perfview = { label = "PerfView", url = "https://github.com/microsoft/perfview" }
+pgadmin = { label = "pgAdmin", url = "https://www.pgadmin.org/" }
+phpmyadmin = { label = "phpMyAdmin", url = "https://www.phpmyadmin.net" }
+phpstorm = { label = "PhpStorm", url = "https://www.jetbrains.com/phpstorm/" }
+plantuml = { label = "PlantUML", url = "https://plantuml.com/" }
+powerlevel10k = { label = "Powerlevel10k", url = "https://github.com/romkatv/powerlevel10k" }
+psreadline = { label = "PSReadLine", url = "https://github.com/PowerShell/PSReadLine" }
+pycharm = { label = "PyCharm", url = "https://www.jetbrains.com/pycharm/" }
+redoc = { label = "Redoc", url = "https://github.com/Redocly/redoc" }
+rider = { label = "JetBrains Rider", url = "https://www.jetbrains.com/rider/" }
+ripgrep = { label = "ripgrep", url = "https://github.com/BurntSushi/ripgrep" }
+rustdoc = { label = "rustdoc", url = "https://doc.rust-lang.org/rustdoc/" }
+rustrover = { label = "RustRover", url = "https://www.jetbrains.com/rust/" }
+samply = { label = "samply", url = "https://github.com/mstange/samply" }
+scalar = { label = "Scalar", url = "https://scalar.com/" }
+sed = { label = "sed", url = "https://www.gnu.org/software/sed/" }
+sourcetree = { label = "Sourcetree", url = "https://www.sourcetreeapp.com/" }
+sphinx = { label = "Sphinx", url = "https://www.sphinx-doc.org/" }
+sqlpackage = { label = "SqlPackage", url = "https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage" }
+ssms = { label = "SQL Server Management Studio", url = "https://learn.microsoft.com/ssms/" }
+starship = { label = "Starship", url = "https://starship.rs/" }
+stow = { label = "GNU Stow", url = "https://www.gnu.org/software/stow/" }
+structurizr = { label = "Structurizr", url = "https://structurizr.com/" }
+subversion = { label = "Apache Subversion", url = "https://subversion.apache.org/" }
+superfile = { label = "superfile", url = "https://superfile.dev/" }
+swagger-ui = { label = "Swagger UI", url = "https://swagger.io/tools/swagger-ui/" }
+swashbuckle = { label = "Swashbuckle", url = "https://github.com/domaindrivendev/Swashbuckle.AspNetCore" }
+telescope = { label = "Telescope", url = "https://github.com/nvim-telescope/telescope.nvim" }
+tmux = { label = "tmux", url = "https://tmux.github.io/" }
+tokei = { label = "tokei", url = "https://github.com/XAMPPRocky/tokei" }
+tpm = { label = "Tmux Plugin Manager", url = "https://github.com/tmux-plugins/tpm" }
+tree-sitter = { label = "Tree-sitter", url = "https://tree-sitter.github.io/" }
+typedoc = { label = "TypeDoc", url = "https://typedoc.org/" }
+vhs = { label = "VHS", url = "https://github.com/charmbracelet/vhs" }
+vim = { label = "Vim", url = "https://www.vim.org/" }
+warp-terminal = { label = "Warp", url = "https://www.warp.dev/" }
+webstorm = { label = "WebStorm", url = "https://www.jetbrains.com/webstorm/" }
+wezterm = { label = "WezTerm", url = "https://wezterm.org/" }
+wget = { label = "Wget", url = "https://www.gnu.org/software/wget/" }
+windows-terminal = { label = "Windows Terminal", url = "https://github.com/microsoft/terminal" }
+winmerge = { label = "WinMerge", url = "https://winmerge.org/" }
+yazi = { label = "Yazi", url = "https://yazi-rs.github.io" }
+yq = { label = "yq", url = "https://github.com/mikefarah/yq" }
+zed-editor = { label = "Zed", url = "https://zed.dev/" }
+zellij = { label = "Zellij", url = "https://zellij.dev" }
+zinit = { label = "Zinit", url = "https://github.com/zdharma-continuum/zinit" }
+zoxide = { label = "zoxide", url = "https://github.com/ajeetdsouza/zoxide" }

@@ -56,10 +56,10 @@ mod release_diagnostics {
 }
 
 /// Each test owns its filesystem to avoid accidental coupling through parallel execution.
-struct TemporaryDirectory(PathBuf);
+pub(crate) struct TemporaryDirectory(pub(crate) PathBuf);
 
 impl TemporaryDirectory {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = env::temp_dir().join(format!(
             "sourcefield-cli-{}-{}",
@@ -83,7 +83,7 @@ impl Drop for TemporaryDirectory {
 /// Build synthetic canonical data independently of production account information.
 fn state() -> ProfileState {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let config = load_config(root.join("config/profile.toml")).unwrap();
+    let config = sourcefield_core::load_config(root.join("config/profile.toml")).unwrap();
     let snapshot: Snapshot = read_json(&root.join("config/offline-snapshot.json")).unwrap();
 
     build_state(&config, &snapshot, "2026-09-05T12:00:00Z").unwrap()
@@ -739,7 +739,7 @@ fn strict_online_mode_rejects_dated_fallback() {
 fn generated_live_history_round_trips_producer_metadata() {
     let directory = TemporaryDirectory::new();
     let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let config = load_config(fixture_root.join("config/profile.toml")).unwrap();
+    let config = sourcefield_core::load_config(fixture_root.join("config/profile.toml")).unwrap();
     let mut snapshot: Snapshot =
         read_json(&fixture_root.join("config/offline-snapshot.json")).unwrap();
     snapshot.mode = SnapshotMode::Live;
@@ -794,7 +794,7 @@ async fn refresh_fixture(directory: &Path, strict: bool, observed: Result<Snapsh
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let config_path = directory.join("profile.toml");
     if !config_path.exists() {
-        let mut config = load_config(fixtures.join("config/profile.toml"))?;
+        let mut config = sourcefield_core::load_config(fixtures.join("config/profile.toml"))?;
         config.collection.collect_private_repository_count = false;
         fs::write(&config_path, toml::to_string_pretty(&config)?)?;
     }
@@ -1036,7 +1036,7 @@ async fn access_fixture(
 ) -> (bool, Snapshot) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let config_path = directory.join("profile.toml");
-    let mut config = load_config(fixtures.join("config/profile.toml")).unwrap();
+    let mut config = sourcefield_core::load_config(fixtures.join("config/profile.toml")).unwrap();
     config.collection.collect_private_repository_count = config_request;
     fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
     let observed_request = std::cell::Cell::new(false);
@@ -1181,7 +1181,10 @@ async fn repeated_fallback_preserves_every_owned_byte_and_provenance() {
 
 /// Authored synthetic configuration used to authorize diagnostic source identities.
 fn fixture_config() -> sourcefield_core::Config {
-    load_config(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/profile.toml")).unwrap()
+    sourcefield_core::load_config(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/profile.toml"),
+    )
+    .unwrap()
 }
 
 #[test]

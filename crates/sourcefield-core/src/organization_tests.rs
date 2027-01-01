@@ -727,6 +727,38 @@ fn shared_technology_binding_rejects_conflicting_definition() {
 }
 
 #[test]
+fn shared_technology_keeps_its_own_link_and_otherwise_takes_the_imported_one() {
+    for (own, expected) in [
+        (None, "https://example.com/imported"),
+        (Some("https://example.com/own"), "https://example.com/own"),
+    ] {
+        // Arrange
+        let mut config = base();
+        let mut organization = organization("alpha");
+        let mut shared = organization.technologies[0].clone();
+        organization.technologies[0].url = Some("https://example.com/imported".into());
+        shared.id = "shared-rust".into();
+        shared.url = own.map(Into::into);
+        config.technologies.push(shared);
+        config
+            .shared_technologies
+            .insert("alpha/rust".into(), "shared-rust".into());
+
+        // Act
+        let (result, _) =
+            compose_organizations(&config, &[organization], &LayoutAssignments::new()).unwrap();
+
+        // Assert
+        let technology = result
+            .technologies
+            .iter()
+            .find(|item| item.id == "shared-rust")
+            .unwrap();
+        assert_eq!(technology.url.as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn shared_technology_binding_rejects_missing_canonical_source() {
     // Arrange
     let mut config = base();

@@ -165,6 +165,18 @@ fn crate_manifest_edit_changes_source_identity() {
 }
 
 #[test]
+fn embedded_data_edit_changes_source_identity() {
+    let fixture = Fixture::new();
+    let data = fixture.0.join("crates/sourcefield-render/src/catalog.toml");
+    fs::write(&data, "[tool]\n").unwrap();
+    let before = build_script::generator_fingerprint(&fixture.0);
+
+    fs::write(&data, "[linter]\n").unwrap();
+
+    assert_ne!(before, build_script::generator_fingerprint(&fixture.0));
+}
+
+#[test]
 fn build_script_edit_changes_source_identity() {
     let fixture = Fixture::new();
     let before = build_script::generator_fingerprint(&fixture.0);

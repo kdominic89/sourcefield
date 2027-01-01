@@ -21,7 +21,10 @@ pub(crate) async fn export_from_path(
     let assets = crate::relative_output(root, assets_dir)?;
     validate_asset_prefix(&assets)?;
     let destination = export_destination(destination)?;
-    let config = sourcefield_core::load_config(config_path)?;
+    // This command writes the earlier format and therefore cannot split a current file.
+    let config = sourcefield_core::load_profile(config_path)?
+        .into_complete()
+        .context("extract-organization reads configuration versions 1 and 2 only")?;
     let previous = crate::optional_json::<sourcefield_core::LayoutAssignments>(
         &assets_dir.join("layout.json"),
     )?
@@ -33,7 +36,7 @@ pub(crate) async fn export_from_path(
         .parent()
         .context("configuration directory missing")?;
     let resolved = crate::imports::resolve(
-        &config,
+        &config.clone().into(),
         crate::imports::ResolveOptions {
             root: config_directory,
             previous: &previous,
@@ -110,6 +113,7 @@ fn prepare_export(
                 repository: None,
                 digest: sourcefield_io::sha256_bytes(manifest.as_bytes()),
                 manifest: manifest.clone(),
+                icons: Default::default(),
             }
         } else {
             resolved
@@ -267,6 +271,7 @@ fn export(config: &Config, scope: &str, destination: &Path) -> Result<()> {
             schema_version: 1,
             imports: Vec::new(),
         },
+        values: Vec::new(),
     };
     let candidate = prepare_export(config, &resolved, Path::new("."), scope, &destination)?;
 

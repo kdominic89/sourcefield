@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::path::Path;
 
 use thiserror::Error;
 
@@ -18,25 +18,33 @@ pub enum ConfigError {
     /// The parsed configuration violates its semantic contract.
     #[error(transparent)]
     Validation(#[from] crate::ValidationError),
+    /// An entry of the configuration contradicts the rest of the file.
+    #[error("line {line}: {message}")]
+    Authored {
+        /// Line of the entry, counted from one.
+        line: usize,
+        /// Mistake in plain words.
+        message: String,
+    },
+    /// An icon file cannot be used.
+    #[error("{file}: {source}")]
+    Icon {
+        /// Icon file relative to the configuration.
+        file: String,
+        /// Reason, with the line in the icon file if there is one.
+        source: crate::ValidationError,
+    },
     /// The file is not a valid typed TOML configuration.
     #[error("failed to parse TOML configuration: {0}")]
     Parse(#[from] toml::de::Error),
 }
 
-/// Read typed TOML configuration without mutating the source file.
+/// Read a complete configuration, including the icon files beside it.
 ///
-/// Parsing rejects invalid public text and references, except technology affinities and icon
-/// keys in explicitly selected import namespaces. Composition requires the actual domains and
-/// definitions, validates their ownership, and applies full catalog usage limits.
+/// Parsing rejects invalid public text and references. A file in the current format with imports
+/// is complete only together with them, so it needs [`crate::load_profile`] instead.
 pub fn load_config(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
-    let path = path.as_ref();
-    let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
-        path: path.display().to_string(),
-        source,
-    })?;
-
-    let config = toml::from_str(&text)?;
-    crate::validate::validate_authored_config(&config)?;
+    let (config, _) = crate::load_profile(path)?.resolve(&mut [])?;
 
     Ok(config)
 }

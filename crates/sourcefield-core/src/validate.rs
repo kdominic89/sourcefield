@@ -363,6 +363,7 @@ fn validate_configuration(
     for technology in &config.technologies {
         insert(&mut ids, &format!("technology:{}", technology.id))?;
         unique_affinities(technology)?;
+        technology.url.as_deref().map_or(Ok(()), safe_url)?;
 
         for affinity in &technology.affinities {
             // Consumer capabilities may cross into selected canonical domains before the manifests
@@ -751,7 +752,7 @@ pub(crate) fn validate_maintainer(
 }
 
 /// Restrict authored outbound links to unambiguous absolute HTTPS URLs without credentials.
-fn safe_url(value: &str) -> Result<(), ValidationError> {
+pub(crate) fn safe_url(value: &str) -> Result<(), ValidationError> {
     let valid = value.strip_prefix("https://").is_some_and(|rest| {
         let host = rest.split('/').next().unwrap_or_default();
         !host.is_empty()

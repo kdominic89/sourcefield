@@ -80,6 +80,29 @@ class DistributionChecks(unittest.TestCase):
             # Assert
             self.assertEqual(actual["distributions"][0]["id"], "demo")
 
+    def test_current_profile_uses_defaults(self):
+        """The sole owner, the canvas width and the import source do not have to be written."""
+        # Arrange
+        with temporary_workspace() as root:
+            config = root / "profile.toml"
+            config.write_text(
+                'schema_version = 3\n[profile]\norganization = "example-labs"\n[readme]\nheight = 1400\n'
+                '[owner]\nid = "personal"\n[[imports]]\nrepository = "example-labs/.github"\n'
+                '[[distributions]]\nid = "demo"\nprovider = "npm"\nlabel = "Tools"\nfamily = "demo"\n'
+                '[[distributions.members]]\nname = "demo"\n'
+            )
+
+            # Act
+            actual = validator.validate_config(root, config)
+
+            # Assert
+            self.assertEqual(actual["render"], {"width": 1800, "height": 1400})
+            self.assertEqual(actual["distributions"][0]["domain"], "personal")
+            self.assertEqual(actual["imports"], [{"id": "example-labs", "source": {
+                "kind": "remote", "repository": "example-labs/.github", "ref": "main",
+                "path": "config/organization.toml",
+            }}])
+
     def test_reject_legacy_declaration(self):
         """Schema one cannot silently interpret distributions as NuGet."""
         # Arrange
@@ -267,6 +290,41 @@ class DistributionChecks(unittest.TestCase):
         }.items():
             with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
                 validator.validate_connections(config, changed, nodes)
+
+    def test_technology_links(self):
+        """A technology leads to the configured site or nowhere."""
+        # Arrange
+        config = {"technologies": [{"id": "rust", "url": "https://www.rust-lang.org/"}, {"id": "own"}]}
+        nodes = [
+            {"id": "technology:rust", "kind": "technology", "url": "https://www.rust-lang.org/"},
+            {"id": "technology:own", "kind": "technology"},
+        ]
+
+        # Act
+        validator.validate_technology_links(config, nodes)
+
+        # Assert
+        for name, changed in {
+            "missing": [{"id": "technology:rust", "kind": "technology"}, nodes[1]],
+            "changed": [dict(nodes[0], url="https://example.org/"), nodes[1]],
+            "invented": [nodes[0], dict(nodes[1], url="https://example.org/")],
+        }.items():
+            with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
+                validator.validate_technology_links(config, changed)
+
+    def test_archived_links(self):
+        """Archived technologies may lead to any public site, everything else only to its publication."""
+        for kind, url, accepted in (
+            ("technology", "https://en.cppreference.com/w/cpp", True),
+            ("technology", "https://wikis.khronos.org/opengl/Core_Language_(GLSL)", True),
+            ("technology", "http://example.org/", False),
+            ("technology", "https://user@example.org/", False),
+            ("technology", "javascript:alert(1)", False),
+            ("project", "https://github.com/example/kit", True),
+            ("project", "https://example.org/kit", False),
+        ):
+            with self.subTest(kind=kind, url=url):
+                self.assertEqual(captures.safe_link({"kind": kind, "url": url}), accepted)
 
     def test_legacy_rejects_sections(self):
         """Version drift cannot conceal provider semantics inside a legacy readers' graph."""

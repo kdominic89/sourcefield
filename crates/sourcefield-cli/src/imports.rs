@@ -1,6 +1,11 @@
 //! Resolve canonical organization manifests with immutable, replayable provenance.
 
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Duration,
+};
 
 use crate::modes::ExecutionMode;
 use anyhow::{Context, Result, bail, ensure};
@@ -10,8 +15,9 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use sourcefield_core::{
-    Config, ConfigError, LayoutAssignments, OrganizationImport, OrganizationSource,
-    compose_organizations, parse_organization,
+    AuthoredProfile, Config, ConfigError, EffectiveValue, IconDirectory, IconFiles,
+    LayoutAssignments, OrganizationImport, OrganizationSource, compose_organizations,
+    parse_organization_files,
 };
 
 // A canonical catalog with per-package geometry expands when TOML emits nested tables.
@@ -20,6 +26,7 @@ const MANIFEST_LIMIT: usize = 1024 * 1024;
 const TOTAL_MANIFEST_LIMIT: usize = 8 * 1024 * 1024;
 const IMPORT_LIMIT: usize = 32;
 const CAPTURE_SCHEMA: u32 = 1;
+const MESSAGE: &str = "invalid canonical organization manifest";
 const GITHUB_API: &str = "https://api.github.com/";
 
 /// Persisted canonical inputs sufficient to replay imports without network access.
@@ -48,6 +55,49 @@ pub struct CapturedImport {
     pub digest: String,
     /// Captured canonical facts; credentials and HTTP diagnostics are never stored.
     pub manifest: String,
+    /// Icon files that the manifest uses, by name relative to its icon directory.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<String, String>,
+}
+
+/// Serve icon files from a capture instead of the file system.
+struct CapturedIcons<'a>(&'a BTreeMap<String, String>);
+
+impl IconFiles for CapturedIcons<'_> {
+    fn read(&self, name: &str) -> std::io::Result<Option<String>> {
+        Ok(self.0.get(name).cloned())
+    }
+}
+
+/// Remember every icon file that a local manifest uses, so a replay has the same input.
+struct CapturingIcons {
+    directory: IconDirectory,
+    files: RefCell<BTreeMap<String, String>>,
+}
+
+impl IconFiles for CapturingIcons {
+    fn read(&self, name: &str) -> std::io::Result<Option<String>> {
+        let text = self.directory.read(name)?;
+
+        if let Some(text) = &text {
+            self.files
+                .borrow_mut()
+                .insert(name.to_owned(), text.clone());
+        }
+
+        Ok(text)
+    }
+}
+
+/// Fail instead of silently drawing an organization without its icons.
+struct RemoteIcons;
+
+impl IconFiles for RemoteIcons {
+    fn read(&self, _: &str) -> std::io::Result<Option<String>> {
+        Err(std::io::Error::other(
+            "icon files of a remote organization are not available",
+        ))
+    }
 }
 
 /// Import execution boundaries supplied by the CLI's staging transaction.
@@ -73,22 +123,29 @@ pub struct ResolvedImports {
     pub layout: LayoutAssignments,
     /// Captured input vector in authored organization order.
     pub capture: ImportCapture,
+    /// Effective values of the profile, followed by those of each organization.
+    pub values: Vec<EffectiveValue>,
 }
 
 /// Resolve every configured organization before returning any candidate output.
 ///
 /// Locked mode requires offline replay. Failure never mutates files; the caller
 /// owns the complete output transaction and retains its previous published state.
-pub async fn resolve(config: &Config, options: ResolveOptions<'_>) -> Result<ResolvedImports> {
-    resolve_at(config, options, GITHUB_API).await
+pub async fn resolve(
+    profile: &AuthoredProfile,
+    options: ResolveOptions<'_>,
+) -> Result<ResolvedImports> {
+    resolve_at(profile, options, GITHUB_API).await
 }
 
 /// An injectable API origin is private so production callers cannot redirect credentials.
 async fn resolve_at(
-    config: &Config,
+    profile: &AuthoredProfile,
     options: ResolveOptions<'_>,
     api: &str,
 ) -> Result<ResolvedImports> {
+    let config = profile.settings();
+
     ensure!(
         config.imports.len() <= IMPORT_LIMIT,
         "too many organization imports"
@@ -127,16 +184,17 @@ async fn resolve_at(
 
     let mut inputs = Vec::with_capacity(config.imports.len());
     let mut manifests = Vec::with_capacity(config.imports.len());
+    let mut imported_values = Vec::new();
     let mut ids = BTreeSet::new();
 
     let mut budget = TOTAL_MANIFEST_LIMIT;
     for import in &config.imports {
         ensure!(ids.insert(&import.id), "duplicate organization import ID");
 
-        let input = if options.mode.is_replay()
+        let replayed = options.mode.is_replay()
             || (options.mode.is_offline()
-                && matches!(import.source, OrganizationSource::Remote { .. }))
-        {
+                && matches!(import.source, OrganizationSource::Remote { .. }));
+        let mut input = if replayed {
             let capture = options
                 .captured
                 .context("offline remote imports require captured inputs")?;
@@ -167,6 +225,7 @@ async fn resolve_at(
                         commit: identity.map(|(_, commit)| commit),
                         digest: digest(&manifest),
                         manifest,
+                        icons: BTreeMap::new(),
                     }
                 }
                 OrganizationSource::Remote { .. } => fetch_remote(
@@ -194,8 +253,48 @@ async fn resolve_at(
 
         charge_manifest(&mut budget, &input.manifest)?;
 
-        let manifest = parse_organization(&input.manifest)
-            .map_err(|error| manifest_error(import, options.mode, &input.manifest, error))?;
+        let organization = match &import.source {
+            _ if replayed => {
+                parse_organization_files(&input.manifest, &CapturedIcons(&input.icons))
+            }
+            OrganizationSource::Remote { .. } => {
+                parse_organization_files(&input.manifest, &RemoteIcons)
+            }
+            OrganizationSource::Local { path } => {
+                let icons = CapturingIcons {
+                    directory: IconDirectory::beside(&options.root.join(path)),
+                    files: RefCell::default(),
+                };
+                let organization = parse_organization_files(&input.manifest, &icons);
+                input.icons = icons.files.into_inner();
+
+                organization
+            }
+        }
+        .map_err(|error| manifest_error(import, options.mode, &input.manifest, error))?;
+        let manifest = organization.manifest;
+
+        for icon in input.icons.values() {
+            charge_manifest(&mut budget, icon)?;
+        }
+
+        if !replayed
+            && options.mode.requires_published_imports()
+            && let OrganizationSource::Local { path } = &import.source
+        {
+            for (name, icon) in &input.icons {
+                let path = Path::new(path).with_file_name(format!("icons/{name}.svg"));
+                let path = path.to_str().context("icon path is not UTF-8")?;
+
+                verify_first_party(config, options.root, path, icon)
+                    .with_context(|| format!("icon file {path}"))?;
+            }
+        }
+
+        imported_values.extend(organization.values.into_iter().map(|mut value| {
+            value.path = format!("{}: {}", import.id, value.path);
+            value
+        }));
 
         if let OrganizationSource::Remote { repository, .. } = &import.source {
             let owner = repository
@@ -239,7 +338,10 @@ async fn resolve_at(
         inputs.push(input);
     }
 
-    let (config, layout) = compose_organizations(config, &manifests, options.previous)?;
+    let (config, mut values) = profile.resolve(&mut manifests)?;
+    let (config, layout) = compose_organizations(&config, &manifests, options.previous)?;
+
+    values.extend(imported_values);
 
     Ok(ResolvedImports {
         config,
@@ -248,6 +350,7 @@ async fn resolve_at(
             schema_version: CAPTURE_SCHEMA,
             imports: inputs,
         },
+        values,
     })
 }
 
@@ -258,30 +361,38 @@ fn manifest_error(
     text: &str,
     error: ConfigError,
 ) -> anyhow::Error {
-    const MESSAGE: &str = "invalid canonical organization manifest";
-
     // A replay of a local import still reads captured bytes, not the file on disk.
-    if !mode.is_replay()
-        && matches!(import.source, OrganizationSource::Local { .. })
-        && let ConfigError::Parse(error) = error
-        && let Some(span) = error.span()
-        && let Some(prefix) = text.get(..span.start)
-    {
-        let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-        let column = prefix
-            .rsplit_once('\n')
-            .map_or(prefix, |(_, tail)| tail)
-            .chars()
-            .count()
-            + 1;
-
-        return anyhow::anyhow!(
-            "{MESSAGE} for {} at line {line}, column {column}",
-            import.id
-        );
+    if !mode.is_replay() && matches!(import.source, OrganizationSource::Local { .. }) {
+        return match error {
+            ConfigError::Parse(error) => parse_error(import, text, &error),
+            // These messages name only the mistaken entry of a file that the caller owns.
+            ConfigError::Authored { .. } | ConfigError::Icon { .. } => {
+                anyhow::anyhow!("{MESSAGE} for {}: {error}", import.id)
+            }
+            _ => anyhow::anyhow!(MESSAGE),
+        };
     }
 
     anyhow::anyhow!(MESSAGE)
+}
+
+/// Point at the position without repeating text from the file.
+fn parse_error(import: &OrganizationImport, text: &str, error: &toml::de::Error) -> anyhow::Error {
+    let Some(prefix) = error.span().and_then(|span| text.get(..span.start)) else {
+        return anyhow::anyhow!(MESSAGE);
+    };
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let column = prefix
+        .rsplit_once('\n')
+        .map_or(prefix, |(_, tail)| tail)
+        .chars()
+        .count()
+        + 1;
+
+    anyhow::anyhow!(
+        "{MESSAGE} for {} at line {line}, column {column}",
+        import.id
+    )
 }
 
 /// Charge original UTF-8 bytes before parsing the next catalog.
@@ -558,6 +669,7 @@ async fn fetch_remote(
         repository: Some(repository.clone()),
         digest: digest(&manifest),
         manifest,
+        icons: BTreeMap::new(),
     })
 }
 
@@ -688,6 +800,7 @@ mod tests {
             repository: Some("example-labs/.github".into()),
             digest: digest(MANIFEST),
             manifest: MANIFEST.into(),
+            icons: BTreeMap::new(),
         }
     }
 
@@ -703,6 +816,79 @@ mod tests {
         // Assert
         assert!(result.is_ok());
         assert_eq!(budget, TOTAL_MANIFEST_LIMIT - MANIFEST_LIMIT);
+    }
+
+    /// A profile and an organization in one directory, as in the repository of an organization.
+    fn authored(directory: &Path, icon: &str) -> AuthoredProfile {
+        let config = directory.join("config");
+        std::fs::create_dir_all(config.join("icons")).unwrap();
+        std::fs::write(config.join("icons/tool.svg"), icon).unwrap();
+        std::fs::write(
+            config.join("organization.toml"),
+            "schema_version = 3\n\n[organization]\nid = \"example-labs\"\nsummary = \"Tools\"\n\n\
+             [[projects]]\nid = \"tool\"\nsummary = \"A tool\"\nbuilt = [{ with = [\"rust\"] }]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            config.join("profile.toml"),
+            "schema_version = 3\n\n[profile]\nvariant = \"organization\"\nusername = \"example-labs\"\n\
+             organization = \"example-labs\"\nheadline = \"Tools\"\n\
+             pages_url = \"https://example.invalid\"\n\
+             source_url = \"https://github.com/example-labs/.github\"\n\n\
+             [readme]\nheight = 1400\n\n[[imports]]\npath = \"organization.toml\"\n",
+        )
+        .unwrap();
+
+        sourcefield_core::load_profile(config.join("profile.toml")).unwrap()
+    }
+
+    const ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-50 -50 100 100\" \
+        data-radius=\"40\" fill=\"none\"><g><circle r=\"40\" stroke=\"currentColor\"/></g></svg>";
+
+    #[tokio::test]
+    async fn icon_files_of_a_local_import_replay_from_the_capture() {
+        // Arrange
+        let directory = crate::tests::TemporaryDirectory::new();
+        let profile = authored(&directory.0, ICON);
+        let root = directory.0.join("config");
+        let layout = LayoutAssignments::new();
+        let mut policy = options(&layout, None);
+        policy.root = &root;
+        policy.mode = ExecutionMode::OfflinePreview;
+        let first = resolve(&profile, policy).await.unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        // Act
+        let replay = resolve(&profile, options(&layout, Some(&first.capture)))
+            .await
+            .unwrap();
+
+        // Assert
+        assert_eq!(first.capture.imports[0].icons["tool"], ICON);
+        assert!(replay.config.projects[0].icon.is_some());
+        assert_eq!(
+            serde_json::to_value(&replay.config).unwrap(),
+            serde_json::to_value(&first.config).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mistake_in_a_local_icon_names_the_file() {
+        // Arrange
+        let directory = crate::tests::TemporaryDirectory::new();
+        let profile = authored(&directory.0, &ICON.replace("<g>", "<g onclick=\"x\">"));
+        let root = directory.0.join("config");
+        let layout = LayoutAssignments::new();
+        let mut policy = options(&layout, None);
+        policy.root = &root;
+        policy.mode = ExecutionMode::OfflinePreview;
+
+        // Act
+        let result = resolve(&profile, policy).await;
+
+        // Assert
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("icons/tool.svg"), "{message}");
     }
 
     #[test]
@@ -801,7 +987,7 @@ mod tests {
         let mut policy = options(&layout, Some(&capture));
         policy.mode = ExecutionMode::Refresh(crate::modes::FailurePolicy::AllowFallback);
 
-        let result = resolve_at(&config, policy, &api).await;
+        let result = resolve_at(&config.clone().into(), policy, &api).await;
 
         worker.join().unwrap();
         let message = format!("{:#}", result.unwrap_err());
@@ -858,7 +1044,7 @@ mod tests {
         let layout = LayoutAssignments::new();
 
         let result = resolve_at(
-            &config,
+            &config.clone().into(),
             options(&layout, Some(&capture)),
             "http://127.0.0.1:1/",
         )
@@ -875,7 +1061,12 @@ mod tests {
         config.imports.push(remote());
         let layout = LayoutAssignments::new();
 
-        let result = resolve_at(&config, options(&layout, None), "http://127.0.0.1:1/").await;
+        let result = resolve_at(
+            &config.clone().into(),
+            options(&layout, None),
+            "http://127.0.0.1:1/",
+        )
+        .await;
 
         assert!(result.unwrap_err().to_string().contains("captured inputs"));
     }
@@ -967,7 +1158,7 @@ mod tests {
 
         let layout = LayoutAssignments::new();
 
-        let result = resolve(&config, options(&layout, Some(&capture))).await;
+        let result = resolve(&config.clone().into(), options(&layout, Some(&capture))).await;
 
         assert!(
             result
@@ -991,7 +1182,7 @@ mod tests {
 
         let layout = LayoutAssignments::new();
 
-        let result = resolve(&config, options(&layout, Some(&capture))).await;
+        let result = resolve(&config.clone().into(), options(&layout, Some(&capture))).await;
 
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -1246,7 +1437,7 @@ mod tests {
 
         let layout = LayoutAssignments::new();
 
-        let result = resolve(&config, options(&layout, Some(&capture))).await;
+        let result = resolve(&config.clone().into(), options(&layout, Some(&capture))).await;
 
         assert!(
             result

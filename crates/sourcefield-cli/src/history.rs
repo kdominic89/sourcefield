@@ -15,7 +15,7 @@ use sourcefield_workspace::{
 };
 use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{document_bytes, load_config, load_history, read_json, stage_generated};
+use crate::{document_bytes, load_history, load_profile, read_json, stage_generated};
 
 /// Fixed name next to the index. The index refers to it, so readers never probe for it.
 pub(crate) const TIMELINE_FILE: &str = "timeline.json";
@@ -100,7 +100,8 @@ pub(crate) struct ImportOptions<'a> {
 
 /// Read earlier published states from the consumer's Git history and add their missing days.
 pub(crate) fn import(options: &ImportOptions<'_>) -> Result<()> {
-    let config = load_config(options.config).context("load profile configuration")?;
+    let profile = load_profile(options.config).context("load profile configuration")?;
+    let config = profile.settings();
     let retention = HistoryRetention::from_config(&config.collection)?;
     let daily_days = retention
         .daily_days

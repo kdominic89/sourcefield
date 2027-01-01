@@ -175,6 +175,13 @@ pub struct OrganizationPackage {
 pub fn parse_organization(text: &str) -> Result<OrganizationManifest, crate::ConfigError> {
     let manifest: OrganizationManifest = toml::from_str(text)?;
 
+    validate_manifest(&manifest)?;
+
+    Ok(manifest)
+}
+
+/// Check everything that one manifest can decide without its importer.
+pub(crate) fn validate_manifest(manifest: &OrganizationManifest) -> Result<(), crate::ConfigError> {
     if !matches!(manifest.schema_version, 1 | 2)
         || (manifest.schema_version == 1 && !manifest.distributions.is_empty())
     {
@@ -193,9 +200,9 @@ pub fn parse_organization(text: &str) -> Result<OrganizationManifest, crate::Con
         crate::repository_captions::validate_config(caption)?;
     }
 
-    validate_manifest_icons(&manifest).map_err(crate::ConfigError::Validation)?;
+    validate_manifest_icons(manifest).map_err(crate::ConfigError::Validation)?;
 
-    Ok(manifest)
+    Ok(())
 }
 
 /// Compose selected organization facts and stable geometry without mutating inputs.
@@ -401,6 +408,10 @@ pub fn compose_organizations(
         for technology in &organization.technologies {
             validate_local_id(&technology.id)?;
             crate::validate::unique_affinities(technology)?;
+            technology
+                .url
+                .as_deref()
+                .map_or(Ok(()), crate::validate::safe_url)?;
 
             if technology
                 .affinities
@@ -446,6 +457,7 @@ pub fn compose_organizations(
                     shared.affinities.push(organization.id.clone());
                 }
 
+                shared.url = shared.url.take().or_else(|| technology.url.clone());
                 shared.cross_domain |= technology.cross_domain;
                 unused_bindings.remove(&canonical_id);
             } else {

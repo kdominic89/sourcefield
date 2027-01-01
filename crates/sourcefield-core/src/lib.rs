@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod authoring;
 mod config;
 mod connections;
 mod distributions;
@@ -38,6 +39,7 @@ mod surface_labels;
 mod timeline;
 mod validate;
 
+pub use authoring::*;
 pub use config::{ConfigError, load_config};
 pub use connections::{ConnectionConfig, ConnectionRole};
 pub use graph::{GraphError, PreparedProfile, build_prepared_state, build_state, prepare_profile};

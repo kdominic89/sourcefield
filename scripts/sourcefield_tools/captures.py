@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 
 from sourcefield_tools.artifacts import digest_file, load_json, require
+from sourcefield_tools.authoring import organization_view
 from sourcefield_tools.distributions import validate_distributions, validate_package_totals, validate_sections
 from sourcefield_tools.observations import timestamp, validate_projection_inputs, validate_snapshot
 from sourcefield_tools.timeline import validate_timeline
@@ -19,6 +20,17 @@ ROLES = {
     "resolved-config.json", "source-snapshot.json", "render-snapshot.json",
     "import-capture.json", "layout.json", "profile-state.json",
 }
+# Technologies lead to sites of their own. Everything else is published on GitHub or NuGet.
+_PUBLICATION_LINK = r"https://(?:github\.com|www\.nuget\.org)/[a-zA-Z0-9._/-]+"
+_LINKS = {"technology": r"https://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:/[^\s<>\"'\\]*)?"}
+
+
+def safe_link(node: dict) -> bool:
+    """Accept only the destinations that an entry of this kind can have."""
+    url = node["url"]
+
+    return (re.fullmatch(_LINKS.get(node.get("kind"), _PUBLICATION_LINK), url) is not None
+            and not {"", ".", ".."}.intersection(url.removesuffix("/").split("/")[3:]))
 
 
 def _archive(index: int, entry: dict, directory: Path, seen: set[str]) -> None:
@@ -47,11 +59,8 @@ def _archive(index: int, entry: dict, directory: Path, seen: set[str]) -> None:
     for node in state["nodes"]:
         require(all(math.isfinite(node[key]) for key in ("x", "y", "radius")) and node["radius"] > 0,
                 "invalid archive geometry")
-        url = node.get("url")
-        if url is not None:
-            require(node.get("visibility") != "private-abstract"
-                    and re.fullmatch(r"https://(?:github\.com|www\.nuget\.org)/[a-zA-Z0-9._/-]+", url)
-                    and not {"", ".", ".."}.intersection(url.removesuffix("/").split("/")[3:]), "unsafe archive link")
+        if node.get("url") is not None:
+            require(node.get("visibility") != "private-abstract" and safe_link(node), "unsafe archive link")
 
     validate_sections(state)
     validate_package_totals(state)
@@ -115,7 +124,7 @@ def _imports(authored: dict, config: dict, capture: dict) -> None:
     budget = 8 * 1024 * 1024
     for source, item in zip(imports, capture["imports"]):
         raw = item["manifest"].encode("utf-8")
-        budget -= len(raw)
+        budget -= len(raw) + sum(len(icon.encode("utf-8")) for icon in item.get("icons", {}).values())
         require(budget >= 0 and len(raw) <= 1024 * 1024 and item["id"] == source["id"]
                 and item["source"] == source["source"] and hashlib.sha256(raw).hexdigest() == item["digest"],
                 "organization capture source or digest mismatch")
@@ -123,7 +132,7 @@ def _imports(authored: dict, config: dict, capture: dict) -> None:
             require(item["repository"].lower() == item["source"]["repository"].lower()
                     and re.fullmatch("[0-9a-fA-F]{40}", item["commit"]), "invalid remote organization revision")
 
-        manifest = tomllib.loads(item["manifest"])
+        manifest = organization_view(tomllib.loads(item["manifest"]))
         validate_distributions(manifest)
         require(manifest["id"] == item["id"], "organization capture identity mismatch")
         distributions.extend(_resolved_distribution(value, item["id"]) for value in manifest.get("distributions", []))

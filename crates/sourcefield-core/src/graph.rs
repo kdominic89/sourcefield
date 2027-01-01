@@ -451,7 +451,7 @@ pub fn build_prepared_state(
                 .map(|affinity| format!("Affinity: {affinity}"))
                 .collect(),
             tags: vec![technology.category.clone()],
-            url: None,
+            url: technology.url.clone(),
             visibility: None,
             show_in_readme: technology.show_in_readme,
             visual: Some(technology.category.clone()),

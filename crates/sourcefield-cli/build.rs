@@ -67,7 +67,7 @@ pub fn main() {
     println!("cargo:rustc-env=SOURCEFIELD_SOURCE_COMMIT={revision}");
 }
 
-/// Inventory authored Rust and package manifests, excluding build outputs and Git internals.
+/// Inventory authored Rust, embedded data and package manifests, excluding build outputs and Git internals.
 fn collect_generator_sources(root: &Path, directory: &Path, names: &mut BTreeSet<String>) {
     let metadata = fs::symlink_metadata(directory).expect("inspect source directory");
     assert!(
@@ -91,8 +91,7 @@ fn collect_generator_sources(root: &Path, directory: &Path, names: &mut BTreeSet
             }
         } else if path
             .extension()
-            .is_some_and(|extension| matches!(extension.to_str(), Some("rs" | "cjs")))
-            || entry.file_name() == "Cargo.toml"
+            .is_some_and(|extension| matches!(extension.to_str(), Some("rs" | "cjs" | "toml")))
         {
             assert!(
                 kind.is_file(),

@@ -6,6 +6,16 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## Unreleased
 
+### Added
+
+- Write profiles and organizations in a shorter format, `schema_version = 3`. Names, owners,
+  package links, technology labels and release lines follow from the other entries or from a
+  built-in catalog of more than 1,700 technologies and can still be set individually.
+- Read icons from SVG files in an `icons` directory beside the configuration.
+- Link every technology to its official site in the details. `url` sets a different address.
+- Recognize a technology that a profile and its organizations both use as one technology.
+- List every effective value and its origin with `sourcefield config show`.
+
 ### Fixed
 
 - Keep the field at its full size when the details of a profile or organization open.

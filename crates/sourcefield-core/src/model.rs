@@ -210,6 +210,9 @@ pub struct TechnologyConfig {
     pub label: String,
     /// Technology layer used by semantic filtering.
     pub category: String,
+    /// Official site offered in the details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// Ownership domain identifiers associated with the technology.
     #[serde(default)]
     pub affinities: Vec<String>,

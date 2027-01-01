@@ -9,6 +9,7 @@ mod modes;
 mod observations;
 mod polling;
 mod runtime;
+mod settings;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,7 +26,7 @@ use sha2::Digest;
 use sourcefield_collector::Collector;
 use sourcefield_core::{
     HistoryLimitReached, HistoryRetention, ProfileState, Snapshot, SnapshotMode,
-    build_prepared_state, build_state, expanded_config, load_config, prepare_profile,
+    build_prepared_state, build_state, expanded_config, load_profile, prepare_profile,
     render_project_readme, render_sections_readme, restore_package_cache, validate_config,
     validate_state,
 };
@@ -114,12 +115,29 @@ enum Command {
         #[arg(long)]
         abandoned_lock_token: Option<String>,
     },
+    /// Inspect the configuration.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// Validate configuration, semantic state and generated SVG assets.
     Validate {
         #[arg(long, default_value = "config/profile.toml")]
         config: PathBuf,
         #[arg(long, default_value = "assets/profile-state.json")]
         state: PathBuf,
+        #[arg(long, default_value = "assets")]
+        assets: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// List every effective value and whether it is set, derived or a default.
+    Show {
+        #[arg(long, default_value = "config/profile.toml")]
+        config: PathBuf,
+        /// Directory with the captured imports of the last generation.
         #[arg(long, default_value = "assets")]
         assets: PathBuf,
     },
@@ -210,6 +228,10 @@ async fn main() -> Result<()> {
 
             sourcefield_workspace::recover(&root)
         }
+
+        Command::Config {
+            command: ConfigCommand::Show { config, assets },
+        } => settings::show(&root.join(config), &root.join(assets)).await,
 
         Command::Validate {
             config,
@@ -331,7 +353,7 @@ where
         None
     };
 
-    let authored = load_config(config_path).context("load profile configuration")?;
+    let authored = load_profile(config_path).context("load profile configuration")?;
     let previous =
         optional_json::<sourcefield_core::LayoutAssignments>(&assets_dir.join("layout.json"))?
             .unwrap_or_default();
@@ -751,7 +773,7 @@ where
 /// Reconstruct captured composition, semantic state and SVG bytes from current authored inputs.
 /// Validation is offline and never treats an unrelated resolved configuration as authored truth.
 async fn validate(config_path: &Path, state_path: &Path, assets_dir: &Path) -> Result<()> {
-    let authored = load_config(config_path).context("load profile configuration")?;
+    let authored = load_profile(config_path).context("load profile configuration")?;
     let resolved_path = assets_dir.join("resolved-config.json");
     let mut snapshot_file = "source-snapshot.json";
     let config = if resolved_path.exists() {
@@ -783,7 +805,7 @@ async fn validate(config_path: &Path, state_path: &Path, assets_dir: &Path) -> R
     } else {
         // Pre-capture direct-authored assets remain readable. Deleting one capture must not
         // downgrade validation.
-        if !authored.imports.is_empty()
+        if !authored.settings().imports.is_empty()
             || [
                 "generation-record.json",
                 "import-capture.json",
@@ -796,7 +818,7 @@ async fn validate(config_path: &Path, state_path: &Path, assets_dir: &Path) -> R
             bail!("captured generation requires resolved configuration and its generation record");
         }
 
-        authored
+        authored.resolve(&mut [])?.0
     };
 
     validate_config(&config).context("validate profile configuration")?;

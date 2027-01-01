@@ -418,6 +418,19 @@ test('details lead back through the entries that were opened before', async () =
     assert.equal(elements.get('#detail-link').href, 'https://github.com/owner/tool');
 });
 
+test('a technology leads to its official site', async () => {
+    const { elements, evaluate, show } = await browserHarness();
+    const state = profileState();
+    state.nodes.push({ id: 'technology:cpp', kind: 'technology', label: 'C++', tags: ['language'], x: 3, y: 3,
+        url: 'https://en.cppreference.com/w/cpp' });
+    show(state);
+
+    evaluate('openEntry')('technology:cpp');
+
+    assert.equal(elements.get('#detail-link').href, 'https://en.cppreference.com/w/cpp');
+    assert.equal(elements.get('#detail-link-label').textContent, 'Open website');
+});
+
 test('closed details give up their link and return the focus once', async () => {
     const { elements, evaluate, show } = await browserHarness();
     show(profileState());

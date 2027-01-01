@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sourcefield_tools.artifacts import digest_file, load_json, require_file
+from sourcefield_tools.authoring import profile_view
 from sourcefield_tools.captures import validate_generation, validate_history
 from sourcefield_tools.distributions import (
     validate_distributions,
@@ -106,8 +107,9 @@ def require_files(root: Path, assets: Path | None = None, docs: Path | None = No
 def validate_config(root: Path, config_path: Path | None = None) -> dict[str, Any]:
     """Validate generic configuration structure independently of profile identity."""
     with (config_path or root / "config/profile.toml").open("rb") as handle:
-        config = tomllib.load(handle)
+        authored = tomllib.load(handle)
 
+    config = profile_view(authored)
     validate_distributions(config)
 
     for section in ("domains", "technologies", "projects", "publications", "distributions"):
@@ -316,6 +318,14 @@ def validate_connections(config: dict[str, Any], edges: list[dict[str, Any]], no
         fail("state technology relationships differ from configuration")
 
 
+def validate_technology_links(config: dict[str, Any], nodes: list[dict[str, Any]]) -> None:
+    """Require every technology to lead exactly where the configuration says."""
+    expected = {f"technology:{item['id']}": item.get("url") for item in config.get("technologies", [])}
+    actual = {node["id"]: node.get("url") for node in nodes if node.get("kind") == "technology"}
+    if actual != expected:
+        fail("state technology links differ from configuration")
+
+
 def validate_state(root: Path, config: dict[str, Any], assets: Path | None = None,
                    docs: Path | None = None) -> dict[str, Any]:
     """Check configured identities, geometry and graph references in both public copies."""
@@ -391,6 +401,7 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
         fail("state hardware differs from configuration")
 
     validate_connections(config, edges, id_set)
+    validate_technology_links(config, nodes)
 
     if presentation.get("curves", {}) != authored.get("curves", {}):
         fail("state curve controls differ from configuration")

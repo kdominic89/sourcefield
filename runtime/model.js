@@ -22,6 +22,8 @@ const TOOLING = 5;
 
 /** Packages drawn around one owner. The rest stays available in lists and is counted in headings. */
 export const MAX_FAMILY = 48;
+/** Counted repositories without a name that are drawn per owner and visibility. */
+const MAX_UNNAMED = 60;
 /** Packages and components drawn at the same time across all owners. */
 export const MAX_SATELLITES = 640;
 
@@ -158,6 +160,43 @@ function technologyLinks(edges, owners) {
     return [...links.values()];
 }
 
+/** Public repositories outside the ring, with their container image and the projects that use them. */
+function namedRepositories(entries, edges, targets) {
+    return entries.map(entry => ({
+        ...entry, components: [], packages: [], members: [], satellites: [],
+        usedBy: edges.filter(edge => edge.kind === 'uses' && edge.to === entry.id)
+            .map(edge => targets.get(edge.from)?.owner).filter(Boolean),
+    }));
+}
+
+/** GitHub counts more repositories than the page names. The others appear without any detail. */
+function unnamedRepositories({ stats = {} }, domains, named) {
+    const organizations = domains.filter(domain => domain.scope === 'organization').length;
+
+    return domains.flatMap(({ id, domain, scope }) => {
+        const personal = scope !== 'organization';
+        // The count of all organizations together says nothing about a single one.
+        const counts = [
+            [false, personal ? stats.personal_public_repositories :
+                organizations === 1 ? stats.organization_public_repositories : null],
+            [true, personal ? stats.private_repository_count : null],
+        ];
+
+        return counts.flatMap(([sealed, total]) => {
+            const known = named.filter(entry => entry.domain === domain &&
+                (entry.visibility !== 'public') === sealed).length;
+            const count = Math.max(0, Math.min(MAX_UNNAMED, (total ?? 0) - known));
+            const sort = sealed ? 'private' : 'public';
+
+            return Array.from({ length: count }, (_, index) => ({
+                id: `unnamed:${id}:${sort}:${index}`, kind: 'unnamed', domain, sealed,
+                name: sealed ? 'Private repository' : 'Public repository',
+                text: `One of ${count} more ${sort} repositories`,
+            }));
+        });
+    });
+}
+
 /**
  * Sort by the first position in each list of IDs. Unlisted entries follow in their present order.
  * @param {object[]} entries Entries to sort.
@@ -182,7 +221,8 @@ function arrange(entries, idsOf, ...lists) {
  * Build the scene model.
  * @param {object} state Snapshot that passed the browser's validation.
  * @param {object} [order] Display order, by default the one of the snapshot.
- * @returns {object} Domains, owners of satellites in list order, package families, technologies and a lookup by ID.
+ * @returns {object} Domains, owners of satellites in list order, repositories outside the ring, package families,
+ * technologies and a lookup by ID.
  */
 export function buildModel(state, order = state.presentation?.order) {
     const { projects: sequence = [], release_lines: lines = [], technologies: leads = [] } = order ?? {};
@@ -284,13 +324,15 @@ export function buildModel(state, order = state.presentation?.order) {
         .sort((left, right) => left.layer - right.layer);
 
     const interests = nodes('interest');
+    const repositories = namedRepositories(nodes('repository'), state.edges, targets);
+    const unnamed = unnamedRepositories(state, domains, [...projects, ...repositories]);
     const lookup = new Map([
         ...families.flatMap(family => family.packages), ...interests, ...domains, ...owners,
-        ...owners.flatMap(owner => owner.members), ...technologies,
+        ...owners.flatMap(owner => owner.members), ...repositories, ...technologies,
     ].map(item => [item.id, item]).concat(aliases));
 
     return {
-        domains, owners, families, technologies, interests, byId: lookup,
+        domains, owners, families, technologies, interests, repositories, unnamed, byId: lookup,
         downloads: sumDownloads(families.flatMap(family => family.packages)),
     };
 }

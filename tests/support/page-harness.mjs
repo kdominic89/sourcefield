@@ -11,9 +11,14 @@ class SceneProbe {
     constructor({ reduced = false } = {}) {
         Object.assign(this, {
             reduced, running: !reduced, immersive: false, zoom: 1, engine: 'WebGL2', model: null, themes: [], bursts: 0,
-            view: { form: 'field', domain: null, role: 'all', focus: null },
+            view: { form: 'field', domain: null, role: 'all', focus: null, depth: 0 },
         });
     }
+
+    get depths() { return { field: 2, capabilities: 1 }[this.view.form] ?? 0; }
+    get depth() { return Math.min(this.view.depth, this.depths); }
+    depthIsFree() { return this.depths > 0 && !this.view.focus; }
+    setDepth(depth) { this.view.depth = Math.max(0, Math.min(this.depths, depth)); }
 
     setModel(model) { this.model = model; }
     setTheme(light) { this.themes.push(light); }
@@ -26,7 +31,10 @@ class SceneProbe {
     resize() {}
     zoomBy(factor) { this.zoom *= factor; }
     pan(...step) { this.panned = step; }
-    shows(id) { return this.model.owners.some(owner => owner.id === id); }
+    shows(id) {
+        return [...this.model.owners, ...this.model.repositories, ...this.model.technologies]
+            .some(entry => entry.id === id);
+    }
     burst() { this.bursts++; }
     canBurst() { return true; }
     bursting() { return []; }

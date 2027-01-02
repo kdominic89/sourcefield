@@ -316,6 +316,136 @@ async function checkFallback(browser, base, output) {
     }
 }
 
+/** Add two repositories and a few counted ones to the published state, whatever profile is tested. */
+async function addRepositories(context) {
+    await context.route('**/profile-state.json', async route => {
+        const response = await route.fetch();
+        const state = await response.json();
+        const { domain, x, y } = state.nodes.find(node => node.kind === 'domain');
+        const project = state.nodes.find(node => node.kind === 'project');
+        const icon = state.nodes.find(node => node.icon)?.icon;
+
+        for (const [name, options] of [['lint', { icon, image: { name: 'ghcr.io/sample/lint', version: '1.4.0' } }],
+            ['spec', {}]]) {
+            const id = `repository:${name}`;
+            state.nodes.push({ id, kind: 'repository', domain, label: name, summary: `Checks ${name}`, x, y, radius: 12,
+                visibility: 'public', url: `https://github.com/sample/${name}`, ...options });
+            state.edges.push({ from: project.id, to: id, kind: 'uses', weight: .1 });
+        }
+
+        Object.assign(state.stats, { personal_public_repositories: 20, organization_public_repositories: 20 });
+        await route.fulfill({ response, json: state });
+    });
+}
+
+/** Press one depth button and wait until the flight ends. */
+async function changeDepth(page, button, level) {
+    await page.locator(button).click();
+    await page.waitForFunction(level => {
+        const { classList } = document.querySelector('#stage');
+
+        return level === Number(classList.contains('far')) + Number(classList.contains('wide'));
+    }, level);
+    assert.equal(await idleDraws(page), 0, 'a paused field must not draw');
+}
+
+/** Names that two entries would show at the same place. */
+async function crossedNames(page) {
+    return page.evaluate(() => {
+        const names = [...document.querySelectorAll('.node:not([hidden], .mute)')]
+            .map(node => ({ id: node.dataset.id, box: node.querySelector('.tag b').getBoundingClientRect() }))
+            .filter(({ box }) => box.width);
+
+        return names.flatMap(({ id, box }, index) => names.slice(index + 1)
+            .filter(({ box: other }) => box.left < other.right - 2 && box.right > other.left + 2 &&
+                box.top < other.bottom - 2 && box.bottom > other.top + 2).map(other => `${id} / ${other.id}`));
+    });
+}
+
+/** Zoom out to galaxies and nebulae, through the other formations and back to the same picture. */
+async function checkDepth(browser, base, output, { name, webgl = true, ...options }) {
+    const context = await browser.newContext({ colorScheme: 'dark', ...options });
+
+    try {
+        const errors = await watchContext(context);
+        await addRepositories(context);
+        if (!webgl) await context.addInitScript(withoutWebGL);
+        await context.addInitScript(countDraws);
+        const page = await openField(context, base);
+        const shown = async id => page.locator(`.node[data-id="${id}"][aria-hidden="false"]`).count();
+        const pressed = button => page.locator(button).evaluate(element => element === document.activeElement);
+        const inside = async () => {
+            for (const entry of await entries(page)) assert.ok(entry.inside, `${name}: ${entry.id} is outside the stage`);
+        };
+        const technologies = await page.locator('.node-technology').count();
+
+        if (options.reducedMotion !== 'reduce') await page.locator('#motion-button').click();
+        await idleDraws(page);
+        const before = await entries(page);
+        const { nodes } = await readState(context, base);
+        const repositories = nodes.filter(node => node.kind === 'repository').length;
+        const organizations = nodes.filter(node => node.kind === 'domain' && node.scope === 'organization').length;
+        // The number of public repositories covers all organizations together, so several of them show none.
+        const counted = organizations === 1 || nodes.some(node => node.kind === 'domain' && node.scope !== 'organization');
+        assert.equal(await shown('repository:lint'), 0, 'the normal field has no further repositories');
+
+        await changeDepth(page, '#farther-button', 1);
+        assert.deepEqual([await shown('repository:lint'), await shown('repository:spec')], [1, 1]);
+        assert.equal(await page.locator('.node-unnamed:not([hidden])').count() > 0, counted);
+        assert.deepEqual(await crossedNames(page), []);
+        await inside();
+        await page.screenshot({ path: join(output, `scene-${name}-galaxies.png`) });
+
+        await changeDepth(page, '#farther-button', 2);
+        assert.equal(await page.locator('.node-technology[aria-hidden="false"]').count(), technologies);
+        assert.deepEqual(await crossedNames(page), []);
+        assert.ok(await pressed('#nearer-button'), 'the keyboard continues on the button that is left');
+        await inside();
+        await page.screenshot({ path: join(output, `scene-${name}-universe.png`) });
+
+        await page.locator('button[data-form="systems"]').click();
+        assert.equal(await page.locator('#depth').isVisible(), false);
+        await idleDraws(page);
+        assert.deepEqual([await shown('repository:lint'), await shown('repository:spec')], [1, 1]);
+        await inside();
+
+        await page.locator('button[data-form="capabilities"]').click();
+        await idleDraws(page);
+        assert.equal(await shown('repository:lint'), 0, 'Capabilities shows projects only');
+        assert.deepEqual(await crossedNames(page), []);
+        await inside();
+        await page.screenshot({ path: join(output, `scene-${name}-nebulae.png`) });
+
+        await page.locator('button[data-form="field"]').click();
+        await idleDraws(page);
+        assert.equal(await page.locator('#stage.wide').count(), 1, 'the field returns to the chosen depth');
+        await changeDepth(page, '#nearer-button', 1);
+
+        await page.locator('.node[data-id="repository:lint"]').press('Enter');
+        assert.equal(await page.locator('#detail-title').textContent(), 'lint');
+        assert.match(await page.locator('#detail-content').textContent(), /docker pull ghcr\.io\/sample\/lint:1\.4\.0/);
+        assert.equal(await page.locator('#stage.far').count(), 0, 'details use the normal picture');
+        await page.keyboard.press('Escape');
+        await idleDraws(page);
+        assert.equal(await page.locator('#stage.far').count(), 1);
+
+        await changeDepth(page, '#nearer-button', 0);
+        assert.ok(await pressed('#farther-button'));
+        const after = new Map((await entries(page)).map(entry => [entry.id, entry]));
+        for (const entry of before) {
+            const other = after.get(entry.id);
+            assert.ok(Math.hypot(other.x - entry.x, other.y - entry.y) < 3, `${name}: ${entry.id} moved`);
+        }
+
+        assert.equal(await page.locator('#more-cards .small-card').count(), repositories + 2);
+        assert.deepEqual(errors, []);
+
+        return { technologies, entries: before.length };
+    } finally {
+        await context.close();
+    }
+}
+
 /** A phone has no Escape key. The controls must remain reachable without scrolling the document. */
 async function checkMobileControls(page) {
     const controls = page.locator('#roles button:visible, .dock button:visible');
@@ -503,8 +633,14 @@ export async function runSceneChecks({ browser, base, output }) {
         checkWebGL(browser, base, output), checkFallback(browser, base, output),
         checkReducedMotion(browser, base), checkTouchList(browser, base),
     ]);
+    // The flight between two depths has many frames, so only the cheap renderer shows it.
+    const depth = await Promise.all([
+        { name: 'depth', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' },
+        { name: 'depth-phone', viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' },
+        { name: 'depth-canvas', viewport: { width: 1200, height: 800 }, webgl: false },
+    ].map(options => checkDepth(browser, base, output, options)));
     // A supernova needs hundreds of frames. Without a graphics card, other pages would leave it too few.
     const supernova = await checkSupernova(browser, base, output);
 
-    return { webgl, canvas, reduced, supernova, touch };
+    return { webgl, canvas, reduced, depth, supernova, touch };
 }

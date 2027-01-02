@@ -68,6 +68,16 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredOrganiza
         publications.push(source.package_group(entry.into_inner(), &owner)?);
     }
 
+    let mut repositories = Vec::with_capacity(file.repositories.len());
+
+    for entry in file.repositories {
+        if let Some(name) = &entry.get_ref().owner {
+            return Err(source.error(name.span(), "an organization owns all of its repositories"));
+        }
+
+        repositories.push(source.repository(entry, &owner)?);
+    }
+
     let readme: BTreeSet<_> = organization
         .readme_technologies
         .iter()
@@ -93,6 +103,7 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredOrganiza
         technologies,
         projects,
         publications,
+        repositories,
     };
 
     order.arrange(&mut manifest)?;

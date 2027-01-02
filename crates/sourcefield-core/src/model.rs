@@ -68,6 +68,9 @@ pub struct Config {
     /// Public registry publication groups.
     #[serde(default)]
     pub publications: Vec<PublicationConfig>,
+    /// Public repositories without a place of their own, in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<crate::RepositoryConfig>,
     /// Approved personal interests.
     #[serde(default)]
     pub interests: Vec<InterestConfig>,
@@ -460,6 +463,9 @@ pub struct Snapshot {
     /// Active NuGet release lines keyed by the exact public owner/repository name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub release_lines: crate::ReleaseLines,
+    /// Newest version per container image, as the registry lists it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub image_versions: crate::ImageVersions,
     /// Sanitized public diagnostics; never raw upstream errors.
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -751,12 +757,17 @@ pub enum NodeKind {
     Package,
     /// Personal interest.
     Interest,
+    /// Public repository outside the projects.
+    Repository,
 }
 
 /// A graph object at a stable design-space coordinate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
+    /// Container image of a repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<crate::ContainerImage>,
     /// Optional projection metadata and unlinked future packages, only for publications.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family_info: Option<Box<crate::PublicationFamily>>,
@@ -837,6 +848,8 @@ pub enum EdgeKind {
     Affinity,
     /// Technology shared across ownership groups.
     SharedCapability,
+    /// A project that works with another repository of the profile.
+    Uses,
 }
 
 /// A directed, typed connection between existing graph nodes.
@@ -1119,6 +1132,7 @@ impl Default for Snapshot {
             private_repository_count: None,
             packages: Vec::new(),
             release_lines: Default::default(),
+            image_versions: Default::default(),
             warnings: Vec::new(),
         }
     }

@@ -105,7 +105,11 @@ fn validate_configuration(
         .iter()
         .filter_map(|item| item.family_info.as_deref())
         .flat_map(crate::PublicationFamily::icon_references);
-    let icons = selected.chain(hubs).chain(families);
+    let repositories = config
+        .repositories
+        .iter()
+        .filter_map(|entry| entry.icon.as_deref());
+    let icons = selected.chain(hubs).chain(families).chain(repositories);
 
     for icon in icons.clone() {
         if matches!(references, ValidationPhase::Authored)
@@ -164,7 +168,8 @@ fn validate_configuration(
                 })
                 .sum::<usize>(),
         )
-        .saturating_add(config.interests.len());
+        .saturating_add(config.interests.len())
+        .saturating_add(config.repositories.len());
 
     let relationships = config
         .projects
@@ -185,6 +190,11 @@ fn validate_configuration(
             .technologies
             .iter()
             .map(|technology| technology.affinities.len())
+            .sum::<usize>()
+        + config
+            .repositories
+            .iter()
+            .map(|entry| entry.used_by.len())
             .sum::<usize>();
 
     if nodes > crate::MAX_GRAPH_NODES || relationships > crate::MAX_GRAPH_EDGES {
@@ -565,6 +575,7 @@ fn validate_configuration(
     }
 
     let resolved = matches!(references, ValidationPhase::Resolved);
+    crate::repositories::validate(config, resolved)?;
     crate::connections::validate_featured(&config.presentation.featured, |id| {
         !resolved || ids.contains(id)
     })?;
@@ -595,6 +606,25 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
             crate::repository_captions::validate_materialized(caption)?;
         }
 
+        if node.kind != NodeKind::Repository && node.image.is_some() {
+            return Err(ValidationError::InvalidValue(
+                "container images are supported only on repository nodes".into(),
+            ));
+        }
+
+        if let Some(image) = &node.image
+            && (crate::image_path(&image.name).is_none()
+                || image
+                    .version
+                    .as_deref()
+                    .is_some_and(|version| crate::image_version(version).is_none()))
+        {
+            return Err(ValidationError::InvalidValue(format!(
+                "invalid container image of {}",
+                node.id
+            )));
+        }
+
         if let Some(key) = &node.icon {
             match node.kind {
                 NodeKind::Domain => {
@@ -606,10 +636,11 @@ pub fn validate_state(state: &ProfileState) -> Result<(), ValidationError> {
                         state.canvas.height,
                     )?;
                 }
-                NodeKind::Project => {}
+                NodeKind::Project | NodeKind::Repository => {}
                 _ => {
                     return Err(ValidationError::InvalidValue(
-                        "icon references are supported only on project nodes and hubs".into(),
+                        "icon references are supported only on projects, repositories and hubs"
+                            .into(),
                     ));
                 }
             }

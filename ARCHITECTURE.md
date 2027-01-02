@@ -47,9 +47,11 @@ Browser source is authored in `runtime/` as plain modules:
 - `providers.js` names the registries and builds their install commands.
 - `dom.js` creates elements without markup strings. `theme.js` sets the theme before the first paint.
 - `model.js` derives owners, packages and technology relationships without access to the page.
-- `scene-layout.js` places these entries for each formation and fits the camera, also without the page.
+- `scene-layout.js` places these entries for each formation, and `scene-depth.js` the zoomed out levels.
+  Both use the camera in `scene-camera.js` and work without the page.
 - `scene.js` moves the entries, handles input and keeps the accessible buttons above the canvas.
 - `scene-renderer.js` draws with WebGL2, or with the 2D canvas where WebGL2 is unavailable.
+  `scene-shaders.js` holds its GLSL sources and `scene-shapes.js` its particles and solids.
 - `icons.js` draws typed icon definitions; `builtin-icons.js` is generated from Core's artwork.
 
 Technical manuals live in `docs/`; they are not a deployable profile site. Runtime files reach

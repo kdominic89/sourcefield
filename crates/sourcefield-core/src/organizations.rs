@@ -63,6 +63,9 @@ pub struct OrganizationManifest {
     /// Organization-local registry groups without coordinates.
     #[serde(default)]
     pub publications: Vec<OrganizationPublication>,
+    /// Public repositories without a place of their own, in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<crate::RepositoryConfig>,
 }
 
 /// Canonical project facts shared by every consumer profile.
@@ -204,6 +207,16 @@ pub(crate) fn validate_manifest(manifest: &OrganizationManifest) -> Result<(), c
         crate::repository_captions::validate_config(caption)?;
     }
 
+    let occupied = manifest
+        .projects
+        .iter()
+        .filter_map(|project| project.repository.as_deref())
+        .map(str::to_ascii_lowercase)
+        .collect();
+
+    crate::repositories::validate_entries(&manifest.repositories, occupied, |id| {
+        manifest.projects.iter().any(|project| project.id == id)
+    })?;
     validate_manifest_icons(manifest).map_err(crate::ConfigError::Validation)?;
 
     Ok(())
@@ -473,6 +486,10 @@ pub fn compose_organizations(
                 technology.id = canonical_id;
                 config.technologies.push(technology);
             }
+        }
+
+        for entry in &organization.repositories {
+            config.repositories.push(entry.scoped(&organization.id));
         }
 
         let first = config.projects.len();
@@ -1193,7 +1210,12 @@ fn validate_manifest_icons(manifest: &OrganizationManifest) -> Result<(), Valida
         .filter_map(|group| group.family_info.as_deref())
         .flat_map(crate::PublicationFamily::icon_references);
 
-    for icon in projects.chain(families) {
+    let repositories = manifest
+        .repositories
+        .iter()
+        .filter_map(|entry| entry.icon.as_deref());
+
+    for icon in projects.chain(families).chain(repositories) {
         if !icon.starts_with("builtin:") {
             crate::validate_local_icon_id(icon)?;
         }

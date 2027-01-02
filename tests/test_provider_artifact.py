@@ -312,6 +312,61 @@ class DistributionChecks(unittest.TestCase):
             with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
                 validator.validate_technology_links(config, changed)
 
+    def test_repositories(self):
+        """Repositories repeat the configuration, stay outside the README image and name only their users."""
+        # Arrange
+        config = {"repositories": [
+            {"id": "lint", "domain": "me", "repository": "me/lint", "summary": "Checks files", "icon": "lint",
+             "image": "ghcr.io/me/lint", "used_by": ["app"]},
+            {"id": "labs/spec", "domain": "labs", "repository": "labs/spec", "summary": "Checks text"},
+        ]}
+        nodes = [
+            {"id": "repository:lint", "kind": "repository", "domain": "me", "url": "https://github.com/me/lint",
+             "summary": "Checks files", "icon": "lint", "visibility": "public", "show_in_readme": False,
+             "image": {"name": "ghcr.io/me/lint", "version": "1.4.0"}},
+            {"id": "repository:labs/spec", "kind": "repository", "domain": "labs", "summary": "Checks text",
+             "url": "https://github.com/labs/spec", "visibility": "public", "show_in_readme": False},
+        ]
+        edges = [{"from": "project:app", "to": "repository:lint", "kind": "uses"}]
+
+        # Act
+        validator.validate_repositories(config, nodes, edges)
+        validator.validate_repositories({}, [], [])
+
+        # Assert
+        changes = {
+            "missing": (nodes[:1], edges),
+            "order": (nodes[::-1], edges),
+            "summary": ([dict(nodes[0], summary="Other"), nodes[1]], edges),
+            "link": ([dict(nodes[0], url="https://github.com/me/other"), nodes[1]], edges),
+            "icon": ([dict(nodes[0], icon="other"), nodes[1]], edges),
+            "image": ([nodes[0], dict(nodes[1], image={"name": "ghcr.io/labs/spec"})], edges),
+            "version": ([dict(nodes[0], image={"name": "ghcr.io/me/lint", "version": "latest"}), nodes[1]], edges),
+            "private": ([dict(nodes[0], visibility="private-abstract"), nodes[1]], edges),
+            "readme": ([dict(nodes[0], show_in_readme=True), nodes[1]], edges),
+            "no user": (nodes, []),
+            "repeated user": (nodes, edges * 2),
+            "invented user": (nodes, [*edges, {"from": "project:app", "to": "repository:labs/spec", "kind": "uses"}]),
+        }
+        for name, (changed, links) in changes.items():
+            with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
+                validator.validate_repositories(config, changed, links)
+
+    def test_image_versions(self):
+        """A snapshot names container images of one registry with complete versions."""
+        # Arrange
+        def snapshot(images):
+            return {"schema_version": 1, "image_versions": images}
+
+        # Act
+        validate_snapshot(snapshot({"ghcr.io/me/lint": "1.4.0", "ghcr.io/me/group/lint": "v2.0.0"}))
+
+        # Assert
+        for images in ([], {"docker.io/me/lint": "1.4.0"}, {"ghcr.io/lint": "1.4.0"},
+                       {"ghcr.io/me/lint:1": "1.4.0"}, {"ghcr.io/me/lint": "latest"}, {"ghcr.io/me/lint": None}):
+            with self.subTest(images), self.assertRaises((AssertionError, SystemExit)):
+                validate_snapshot(snapshot(images))
+
     def test_display_order(self):
         """The published order is the configured one and names only existing entries."""
         # Arrange

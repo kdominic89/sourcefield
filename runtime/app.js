@@ -248,6 +248,9 @@ function paletteActions() {
             () => playback.toggle()]] : []),
         ...(scene.engine === 'WebGL2' && !scene.reduced && scene.canBurst()
             ? [['Start a supernova', 'nova', () => scene.burst()]] : []),
+        ...(scene.depthIsFree() && scene.depth < scene.depths ?
+            [['Zoom out further', 'far', () => scene.setDepth(scene.depth + 1)]] : []),
+        ...(scene.depthIsFree() && scene.depth ? [['Back to the main view', 'near', () => scene.setDepth(0)]] : []),
         ['Switch color theme', 'theme', toggleTheme],
         ...(scene.reduced ? [] : [[scene.running ? 'Pause motion' : 'Resume motion',
             scene.running ? 'pause' : 'play', toggleMotion]]),
@@ -515,8 +518,33 @@ function updateControls() {
     burst.classList.toggle('busy', bursting.length > 0);
     if (bursting.length) burst.style.setProperty('--color', scene.ownerColor(bursting[0]));
 
+    updateDepth();
     updateMotionButton();
     slideFormations();
+}
+
+/** Say where each depth button leads, and hide the one that leads nowhere. */
+function updateDepth() {
+    const { scene } = app;
+    const { depth, depths } = scene;
+    const [farther, nearer] = ['#farther-button', '#nearer-button'].map(id => document.querySelector(id));
+    const group = document.querySelector('#depth');
+    const focused = [farther, nearer].find(button => button === document.activeElement);
+    const name = (button, text) => {
+        button.title = text;
+        button.setAttribute('aria-label', text);
+    };
+
+    group.hidden = !scene.depthIsFree();
+    group.classList.toggle('active', depth > 0);
+    farther.hidden = depth >= depths;
+    nearer.hidden = depth === 0;
+    name(farther, depth ? 'Zoom out to the whole universe' :
+        scene.view.form === 'field' ? 'Zoom out to the galaxies' : 'Zoom out to the nebulae');
+    name(nearer, depth > 1 ? 'Zoom in to the galaxies' : 'Zoom in to the main view');
+
+    // The last step hides the pressed button, so the keyboard continues on the other one.
+    if (focused?.hidden && !group.hidden) (focused === farther ? nearer : farther).focus({ preventScroll: true });
 }
 
 /** Move the background of each button group to its pressed button. */
@@ -607,6 +635,8 @@ function bindEvents() {
 
     motionButton.addEventListener('click', toggleMotion);
     document.querySelector('#burst-button').addEventListener('click', () => scene.burst());
+    document.querySelector('#farther-button').addEventListener('click', () => scene.setDepth(scene.depth + 1));
+    document.querySelector('#nearer-button').addEventListener('click', () => scene.setDepth(scene.depth - 1));
     document.querySelector('#zoom-in').addEventListener('click', () => scene.zoomBy(1.25));
     document.querySelector('#zoom-out').addEventListener('click', () => scene.zoomBy(.8));
     document.querySelector('#reset-button').addEventListener('click', resetView);
@@ -748,6 +778,9 @@ function handleKey(event) {
         scene.zoomBy(1.25);
     } else if (key === '-') {
         scene.zoomBy(.8);
+    } else if (key === 'z') {
+        // The capital letter goes back one step. The small one starts again behind the last step.
+        scene.setDepth(event.key === 'Z' ? scene.depth - 1 : scene.depth < scene.depths ? scene.depth + 1 : 0);
     }
 }
 
@@ -858,10 +891,12 @@ function focusEntry(item) {
         app.projects.update(createView());
     }
 
+    // From far away, the field shows all technologies itself.
+    const stays = scene.view.form === 'field' && scene.depth > 1;
     const fits = role === 'all' || (role === 'personal' ? item.personal : item.links?.some(link => link.role === role));
     scene.set({
         domain: app.domain, focus: [item.id, item.parent?.id].find(id => scene.shows(id)) ?? null,
-        ...(technology && { form: 'capabilities', role: fits ? role : 'all' }),
+        ...(technology && !stays && { form: 'capabilities', role: fits ? role : 'all' }),
     });
 }
 
@@ -871,7 +906,8 @@ function renderDetails() {
     const item = view.model.byId.get(app.trail.at(-1));
     const link = destination(item);
     const placed = !['technology', 'domain', 'interest'].includes(item.kind);
-    const pictured = item.icon && !['technology', 'component', 'interest'].includes(item.kind);
+    const pictured = item.kind === 'repository' ||
+        (item.icon && !['technology', 'component', 'interest'].includes(item.kind));
 
     detailPanel.style.setProperty('--color', view.color(item));
     document.querySelector('#detail-back').hidden = app.trail.length < 2;

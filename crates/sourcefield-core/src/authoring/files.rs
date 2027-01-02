@@ -38,6 +38,8 @@ pub(super) struct ProfileFile {
     #[serde(default)]
     pub(super) packages: Vec<Spanned<PackageGroupEntry>>,
     #[serde(default)]
+    pub(super) repositories: Vec<Spanned<RepositoryEntry>>,
+    #[serde(default)]
     pub(super) distributions: Vec<Distribution>,
     #[serde(default)]
     pub(super) technologies: BTreeMap<Spanned<String>, TechnologyEntry>,
@@ -57,6 +59,8 @@ pub(super) struct OrganizationFile {
     pub(super) projects: Vec<Spanned<ProjectEntry>>,
     #[serde(default)]
     pub(super) packages: Vec<Spanned<PackageGroupEntry>>,
+    #[serde(default)]
+    pub(super) repositories: Vec<Spanned<RepositoryEntry>>,
     #[serde(default)]
     pub(super) distributions: Vec<Distribution>,
     #[serde(default)]
@@ -281,6 +285,19 @@ pub(super) struct PackagesEntry {
     #[serde(default)]
     pub(super) known: Vec<Spanned<KnownPackageEntry>>,
     pub(super) show_in_readme: Option<bool>,
+}
+
+/// A public repository that the page names without drawing it as a project.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RepositoryEntry {
+    pub(super) id: String,
+    pub(super) owner: Option<Spanned<String>>,
+    pub(super) summary: String,
+    pub(super) icon: Option<Spanned<String>>,
+    pub(super) image: Option<Spanned<String>>,
+    #[serde(default)]
+    pub(super) used_by: Vec<String>,
 }
 
 /// Packages without a project of their own.

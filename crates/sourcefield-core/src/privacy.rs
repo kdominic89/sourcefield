@@ -85,6 +85,9 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
     });
     crate::registry::retain_confirmed_plans(config, &mut scoped);
     crate::release_lines::scope_lines(config, &mut scoped);
+    scoped
+        .image_versions
+        .retain(|image, _| crate::repositories::selects_image(config, image));
 
     // A failed authored package has no observation payload; retain its approved source key
     // so removing unavailable data cannot also remove the explanation for its absence.
@@ -136,6 +139,10 @@ pub fn scope_snapshot(config: &Config, snapshot: &Snapshot) -> Snapshot {
                 .publications
                 .iter()
                 .any(|group| crate::release_repository(config, group) == Some(repo));
+        }
+
+        if let Some(image) = source.source.strip_prefix(crate::IMAGE_SOURCE) {
+            return crate::repositories::selects_image(config, image);
         }
 
         if let Some(owner) = source.source.strip_prefix("github:repositories:") {

@@ -78,6 +78,14 @@ pub(crate) fn require_live(config: &Config, snapshot: &Snapshot, strict: bool) -
         }
     }
 
+    for image in config
+        .repositories
+        .iter()
+        .filter_map(|entry| entry.image.as_deref())
+    {
+        approved.insert(format!("{}{image}", sourcefield_core::IMAGE_SOURCE));
+    }
+
     let mut details = missing_policies
         .into_iter()
         .map(|repo| format!("{RELEASE_POLICY_SOURCE}{repo}=Missing"))

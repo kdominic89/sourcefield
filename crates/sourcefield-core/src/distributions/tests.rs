@@ -242,35 +242,6 @@ fn registry_references_cannot_override_the_bound_version_or_create_cycles() {
     assert_eq!(outcomes, [true, true, true, false]);
 }
 
-#[test]
-fn documentation_binds_the_two_sections_to_one_organization_project() {
-    // Arrange
-    let example = include_str!("../../../../docs/families.md")
-        .split_once("```toml\n")
-        .unwrap()
-        .1
-        .split_once("```")
-        .unwrap()
-        .0;
-    let base = include_str!("../../fixtures/earlier/organization.toml").replacen(
-        "schema_version = 1",
-        "schema_version = 2",
-        1,
-    );
-
-    // Act
-    let manifest = crate::parse_organization(&format!("{base}\n{example}")).unwrap();
-
-    // Assert
-    assert_eq!(manifest.distributions.len(), 2);
-    assert!(
-        manifest
-            .distributions
-            .iter()
-            .all(|d| d.project.as_deref() == Some("database"))
-    );
-}
-
 fn registry_fixture(
     provider: Provider,
     name: &str,

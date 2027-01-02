@@ -7,11 +7,18 @@ checks. A signed listing confirms public availability without claiming who built
 ## Public npm inventory
 
 An ordinary member only needs a public registry ID and optional ordered dist-tags. The default
-is `latest`. A missing tag has no substitute. To authorize automatic admission, attach this
-table to an npm distribution whose public project ID is `ink`. The identifiers below are
+is `latest`. A missing tag has no substitute. To authorize automatic admission, add a `manifest`
+to an npm distribution with a public project, here `ink`. The identifiers below are
 synthetic. Use the actual public repository ID and signing workflow in production.
 
 ```toml
+[[distributions]]
+id = "ink-packages"
+project = "ink"
+family = "ink"
+label = "Ink packages"
+provider = "npm"
+
 [distributions.manifest]
 repository = "example/ink"
 repository_id = 45
@@ -128,10 +135,19 @@ separate authorized public repository. Installing it enables public writes on di
    `REPORT_SUBJECT` to the exact authorized identity and `REPORT_AUTHORIZED` to
    `true` after approval. Each template instance publishes one subject at
    `releases/report.json`. Use a separate public path and binding for each subject.
-3. Attach a report binding to the corresponding explicit member. For example, use the
-   following table for `sample.ink` with the publisher's actual repository identity.
+3. Attach a report binding to the corresponding explicit member. This example lists `sample.ink`.
+   Use the actual repository identity of the publisher.
 
 ```toml
+[[distributions]]
+id = "ink-extension"
+family = "ink"
+label = "Editor extension"
+provider = "vscode-marketplace"
+
+[[distributions.members]]
+name = "sample.ink"
+
 [distributions.members.report]
 repository = "example/ink-checks"
 repository_id = 46

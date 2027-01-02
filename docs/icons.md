@@ -1,22 +1,8 @@
 # Project, hub and package icons
 
-Select a built-in motif on a project without changing its palette or ring behavior:
-
-```toml
-visual = "migrations"
-icon = "builtin:database-safe"
-```
-
-`builtin:sourcefield` draws the five-node network with three staggered signals.
-`builtin:database-safe` draws the open safe and three-tier database cylinder. These use the same
-typed primitives as consumer-authored icons. The `visual` field still selects the existing colors
-and provides the legacy glyph when `icon` is absent. An explicit unknown icon is an error.
-
-## Add your own motif
-
-Copy [the example file](../examples/icons/orbit.svg) into an `icons` directory beside your profile
-or organization manifest, then add `icon = "orbit"` to a project. A project without `icon` uses the
-file with the same name as its ID. A minimal file is:
+An icon is an SVG file in the `icons` directory beside the profile or the organization file. Every
+browser and drawing program can show it. Copy [the example](../examples/icons/orbit.svg), name it
+like the `id` of a project, and the project uses it. The smallest useful file is:
 
 ```svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-35 -35 70 70" data-radius="28">
@@ -24,195 +10,167 @@ file with the same name as its ID. A minimal file is:
 </svg>
 ```
 
-Reference `rings` from any number of projects in that configuration. State stores the definition
-once and each node stores its key. Rendering borrows it and writes primitives directly.
-The authored element order is the SVG paint order; later elements cover earlier elements.
-
-Local icon IDs start with an ASCII lowercase letter and contain only lowercase letters, digits and
-hyphens, up to 64 characters. Organization namespaces keep the existing organization-ID rule:
-nonempty ASCII letters, digits, hyphens and underscores, with no leading-letter restriction. They
-are case-sensitive and are not restricted by the local icon's 64-character limit. For example,
-`Example_Labs/rings` and `2-labs/rings` are valid qualified keys; `Example_Labs/Rings` is not.
-
-An organization declares local icon IDs. Importing `sample-labs` qualifies `rings` and its hub, project
-and family references as `sample-labs/rings`. Another organization can declare its own `rings`. A consumer
-project may also reference `sample-labs/rings` when that organization is explicitly imported; its
-definition is resolved and checked during composition. Collisions and references to absent
-definitions are rejected. Built-in references remain unchanged; consumer data cannot replace a built-in.
-
-[Organization extraction](operations.md#organization-extraction) changes only the selected
-organization's source. Other organizations remain imports, so their canonical updates keep flowing
-into the consumer. Extracting an already imported organization preserves its complete canonical
-manifest and existing qualified icon references. For an inline organization, extraction copies the
-required definitions into its new manifest and retains definitions still used by personal projects.
-If an inline project borrows a motif from another namespace, its exported manifest gets a copy under
-a deterministic local alias. That copied motif is independent of the foreign manifest; the remaining
-consumer's foreign import and its live references remain intact. Remote inputs require matching
-captures, and `--assets` selects their directory. A configuration that both declares and imports the
-same organization is rejected.
-
-## Complete orbital artwork
-
-Use `layers` for the whole decoration, including its rings. Keep `elements` at the top level
-for a traditional inset. Choose exactly one of these two forms. A full icon scales uniformly
-to its node's radius and fits a smaller badge or a larger hub using the same coordinates.
-The connector ends at that radius. A transparent hit disk keeps the gaps between strokes
-clickable while the outer halo remains decorative.
-
-This example places a stationary light at twelve o'clock on a rotating ring. Each layer
-owns its own animation and paints over the previous layer.
+Another name is selected with `icon`. Projects, [further repositories](configuration.md#further-repositories),
+owners, organizations and packages accept it. Several of them can use the same file.
 
 ```toml
-[icons.beacon]
-radius = 98
-accent = { dark = "#79cfff", light = "#17628e" }
-
-[[icons.beacon.gradients]]
-kind = "linear"
-start = [0, 0]
-end = [1, 1]
-stops = [
-  { offset = 0, color = { dark = "#ffbc7a", light = "#92500b" } },
-  { offset = 1, color = { dark = "#79cfff", light = "#17628e" } },
-]
-
-[[icons.beacon.layers]]
-motion = { kind = "orbit", seconds = 58, reverse = true }
-
-[[icons.beacon.layers.elements]]
-geometry = { shape = "circle", center = [0, 0], radius = 98 }
-stroke = { gradient = 0 }
-dash = [2, 10]
-
-[[icons.beacon.layers]]
-motion = { kind = "signal", seconds = 3.6, delay = -0.65 }
-
-[[icons.beacon.layers.elements]]
-geometry = { shape = "circle", center = [0, -98], radius = 4 }
-fill = { dark = "#fffaaa", light = "#aaccee" }
+[[projects]]
+id = "database"
+summary = "Database tools"
+built = [{ with = ["rust"] }]
+icon = "builtin:database-safe"
 ```
 
-Set `icon = "beacon"` on the domain, organization or project that uses the artwork.
-For evenly spaced stationary markers, author each center as
-`[r * sin(2 * pi * i / n), -r * cos(2 * pi * i / n)]` using numeric values in TOML.
-The top marker is exactly `[0, -r]` and the opposite one is `[0, r]` for even counts.
-A fixed ring of 14 markers stays symmetric as the live repository caption changes.
+Two icons are built in. `builtin:sourcefield` is a network of five nodes and `builtin:database-safe`
+an open safe with a database. Without an icon, a project shows the symbol of its
+[`style`](configuration.md#projects).
 
-Every layer requires nonempty `elements`. Its optional `opacity` defaults to 1.
-For motion, set `seconds` in [1, 300] and optionally `delay` in [-300, 0] seconds.
-Only `orbit` accepts `reverse = true`. The start of each cycle is offset by the delay.
+- Names consist of lowercase letters, digits and hyphens, start with a letter and have at most 64
+  characters.
+- A profile can use an icon of an imported organization as `example-labs/orbit`.
+- A missing file, an unknown name or an unsupported part of a file is an error. The message names
+  the file and the line.
 
-| Layer motion kind | Effect |
+An import brings the icons of its organization along.
+[Extracting an organization](operations.md#organization-extraction) copies the icons that it uses.
+
+## Two kinds of icons
+
+**An inset** has its shapes directly below `<svg>`. It is drawn inside the rings of the project and
+scaled down when the space is smaller than its radius. `data-radius` is above 0 and at most 64, and
+all coordinates stay inside that distance from the center.
+
+**Complete artwork** has all its shapes in `<g>` groups and replaces the rings as well. Each group
+can move on its own.
+
+### Complete orbital artwork
+
+`data-radius` is the size of the outer ring, from 1 to 200. The artwork scales with the project or
+hub, and connections end at this ring. Coordinates can reach twice that distance, so lights and
+halos can cross the ring. This example places a resting light on a turning ring:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-110 -110 220 220" data-radius="98" color="#79cfff" data-light-color="#17628e" fill="none">
+  <defs>
+    <linearGradient id="ring" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffbc7a" data-light-stop-color="#92500b"/>
+      <stop offset="1" stop-color="#79cfff" data-light-stop-color="#17628e"/>
+    </linearGradient>
+  </defs>
+  <g data-motion="orbit 58 reverse">
+    <circle r="98" stroke="url(#ring)" stroke-width="1.2" stroke-dasharray="2 10"/>
+  </g>
+  <g data-motion="signal 3.6 -0.65">
+    <circle cy="-98" r="4" fill="#fffaaa" data-light-fill="#aaccee"/>
+  </g>
+</svg>
+```
+
+The center of light `i` of `n` on a ring with radius `r` is
+`r * sin(2 * pi * i / n), -r * cos(2 * pi * i / n)`. The first one is at the top.
+
+`data-motion` contains a kind, the seconds of one cycle from 1 to 300, an optional start between
+-300 and 0 seconds, and `reverse` for an orbit in the other direction.
+
+| Kind | Effect |
 | --- | --- |
-| `orbit` | One clockwise turn around the icon origin by default |
-| `signal` | Opacity 0.18 to 1, peaking at 45% |
-| `pulse` | Opacity 0.25 to 0.85, peaking at 50% |
-| `spark` | Opacity 0.36 to 1, peaking at 45% |
-| `drift` | Move the stroke dash offset by -96.8 units |
-| `weight` | Vary the layer's stroke width from 1.3 to 2.6 units, peaking at 45% |
+| `orbit` | One clockwise turn around the center |
+| `signal` | Opacity from 0.18 to 1, brightest at 45% |
+| `pulse` | Opacity from 0.25 to 0.85, brightest at 50% |
+| `spark` | Opacity from 0.36 to 1, brightest at 45% |
+| `drift` | Dashes move along the line |
+| `weight` | Line width from 1.3 to 2.6, widest at 45% |
 
-An active opacity animation controls layer opacity for its duration. Set individual element
-opacity for a persistent multiplier. The `weight` preset controls stroke width while animated.
-Static output preserves the element widths. Motionless layers omit `motion`.
+While a group changes its opacity, its own `opacity` has no effect. Use the opacity of the shapes
+instead. Labels never move.
 
-## Geometry and paint
+## Package icons
 
-Coordinates are absolute, centered on `[0, 0]`, with positive Y pointing down. Full icons have an
-authored `radius` in [1, 200]. Full icons allow coordinates out to twice this radius so
-orbit markers and halos can cross the ring. A circular clip at that distance bounds the
-painted area. Inset icons have a radius in (0, 64] and keep coordinates inside that
-square. The renderer clips inset artwork to the circular node interior. It scales down
-when the interior is smaller than the authored radius and never enlarges the artwork.
-The built-in network uses radius 31 and the safe uses radius 35, preserving their approved
-proportions at project radii 47 and 51.
+A project with complete artwork passes its icon on to its packages. Their rings turn together, and
+neighboring packages turn in opposite directions. A `badge` draws a small sign into the middle:
 
-Each element has a required `geometry` table and these optional style fields:
+```toml
+[[projects]]
+id = "orbit"
+name = "Orbit"
+summary = "Database provider"
+repository = "orbit"
+built = [{ with = ["csharp"] }]
 
-| Field | Values | Default |
+[projects.packages]
+full_name = "Example.Orbit"
+summary = "Provider packages"
+nuget_owner = "example-labs"
+release_lines = false
+known = [
+  { id = "Example.Orbit" },
+  { id = "Example.Orbit.Cache", badge = "cache" },
+]
+```
+
+This needs `icons/orbit.svg` with groups and `icons/badges/cache.svg`. A badge has the same
+`data-radius` and coordinates as the icon of its project, exactly one group without motion, and no
+gradients. A package with an `icon` uses that file unchanged.
+
+## Supported SVG
+
+The file is checked when it is read. It can contain only what is listed here, so text, scripts,
+styles, transformations, images and external links are errors.
+
+| Element | Attributes |
+| --- | --- |
+| `svg` | `xmlns`, a square `viewBox` around `0 0`, `data-radius`, `color` |
+| `defs`, `linearGradient`, `radialGradient` | `id`, and for a line `x1`, `y1`, `x2`, `y2` from 0 to 1 |
+| `stop` | `offset`, `stop-color`, `stop-opacity` |
+| `g` | `data-motion`, `opacity` |
+| `circle` | `cx`, `cy`, `r` |
+| `ellipse` | `cx`, `cy`, `rx`, `ry` |
+| `rect` | `x`, `y`, `width`, `height`, `rx` up to half of the shorter side |
+| `path` | `d` with the absolute commands `M L H V Q C A Z` |
+
+Shapes also accept these attributes. All except the last four can be written at `svg` or `g` for
+every shape inside. Missing attributes mean what SVG says.
+
+| Attribute | Values | Without it |
 | --- | --- | --- |
-| `fill`, `stroke` | `none`, `accent`, `surface`, `recess`, `mint`, `purple`, `amber`, `blue` | `none`, `accent` |
-| `stroke_width` | Finite number in `(0, 8]` | `1.2` |
-| `opacity` | Finite number in `[0, 1]` | `1.0` |
-| `fill_opacity`, `stroke_opacity` | Independent finite opacity in [0, 1] | 1 |
-| `dash` | Up to four stroke-gap pairs, each length from 0.1 through twice the coordinate bound | Solid |
-| `glow` | Enable the built-in glow filter | `false` |
-| `line_cap` | `butt`, `round`, `square` | `round` |
-| `line_join` | `miter`, `round`, `bevel` | `round` |
-| `motion` | `{ kind = "signal", phase = 0 }`, phase `0`, `1` or `2` | None |
+| `fill` | Color, `none`, `currentColor` or `url(#id)` | error, because SVG would paint it black |
+| `stroke` | As `fill` | `none` |
+| `stroke-width` | Above 0, up to 8 | `1` |
+| `fill-opacity`, `stroke-opacity` | From 0 to 1 | `1` |
+| `stroke-linecap` | `butt`, `round`, `square` | `butt` |
+| `stroke-linejoin` | `miter`, `round`, `bevel` | `miter` |
+| `opacity` | From 0 to 1 | `1` |
+| `stroke-dasharray` | Up to four pairs of line and gap | solid |
+| `data-glow` | `true` | `false` |
+| `data-signal` | `0`, `1` or `2` for blinking in three staggered phases of 5.4 seconds | still |
 
-The optional icon-level `accent` overrides the visual role's accent using a theme pair.
-Both paints also accept a pair such as `{ dark = "#ffbc7a", light = "#92500b" }` or a local
-zero-based reference such as `{ gradient = 0 }`. Hex tokens require six RGB digits.
-A `none` stroke needs no width override.
+A moving group or a `data-signal` rests in the reduced-motion image and while the page is paused.
 
-An icon can reference up to eight gradients. Each requires 2 to 16 stops with nondecreasing
-`offset` in [0, 1], a `color` pair and optional `opacity` in [0, 1]. Each gradient must
-be used. A linear gradient takes distinct `start` and `end` pairs with components in [0, 1].
-A centered radial gradient uses `kind = "radial"` and omits the axis. The renderer creates
-separate resource IDs per occurrence and accepts no authored URLs.
+### Colors for dark and light
 
-| `geometry.shape` | Fields |
-| --- | --- |
-| `circle` | `center = [x, y]`, positive `radius` |
-| `ellipse` | `center = [x, y]`, positive `radii = [rx, ry]` |
-| `rect` | `origin = [x, y]`, positive `size = [width, height]`, optional nonnegative `corner_radius` |
-| `path` | Nonempty `commands` array, starting with `move` |
+- `currentColor` is the accent. `color` at `svg` sets it, otherwise it follows the style of the
+  project.
+- A color has six digits, such as `#79cfff`, and applies to the dark theme. `data-light-fill`,
+  `data-light-stroke`, `data-light-color` and `data-light-stop-color` set the one for the light
+  theme. Without them both themes use the same color.
+- `data-theme-fill` and `data-theme-stroke` use a color of the theme: `surface`, `recess`, `mint`,
+  `purple`, `amber` or `blue`. The plain color beside it is only for other programs.
+- A file can define up to eight gradients, each with 2 to 16 stops. Each gradient must be used.
 
-Rounded rectangle corners may not exceed half either dimension. Path commands use a `command`
-tag and explicit numeric fields:
+### Limits
 
-| Command | Fields |
-| --- | --- |
-| `move`, `line` | `to = [x, y]` |
-| `horizontal` | `x` |
-| `vertical` | `y` |
-| `quadratic` | `control = [x, y]`, `to = [x, y]` |
-| `cubic` | `control1 = [x, y]`, `control2 = [x, y]`, `to = [x, y]` |
-| `arc` | Positive `radii = [rx, ry]` up to twice the coordinate bound, `rotation` in `[-360, 360]`, boolean `large_arc`, boolean `sweep`, `to = [x, y]` |
-| `close` | None |
+A file has at most 256 KiB. An inset has up to 64 shapes, complete artwork up to 64 groups with 128
+shapes together, and a path up to 256 commands. A profile can have 128 icons including derived
+package icons, with 2,048 shapes and 16,384 path commands together. Groups, gradients and stops
+count as shapes here. Repeated use is limited to 8,192 drawn shapes and 32,768 path commands.
 
-There are no implicit or relative commands. Each contour must contain a drawing command; a new
-`move` starts another contour and is required after `close`. SVG/XML strings,
-free-form attributes, external assets, event handlers, CSS and recursive groups are not part of
-this format. Strict deserialization rejects unknown fields. Validation rejects nonfinite TOML
-numbers, invalid dimensions, unsupported motion, unresolved references and excessive catalogs.
+The state stores every icon once. Adding or changing an icon therefore changes the state hash.
 
-A catalog permits 128 custom definitions. An inset has up to 64 elements. A full icon
-has up to 64 layers with 128 elements total. Each path permits 256 commands. Each layer,
-gradient and color stop counts as another element against the combined limits of 2,048
-elements and 16,384 commands across the custom catalog. Imported catalogs share these aggregate
-budgets. Repeated references, including built-ins, may expand to at most 8,192 elements and
-32,768 path commands across selected references. This separate usage budget bounds the SVG output
-even when many nodes reuse one complex definition. The two fixed built-ins cannot increase with
-consumer input.
-
-## Motion and compatibility
-
-An individual element signal lasts 5.4 seconds. Its opacity rises from 0.35 to 1 at 45% and
-returns to 0.35. Phases start at 0, -1.8 and -3.6 seconds. Layer orbits rotate only the
-artwork. Labels stay fixed.
-An animated signal uses the preset opacity range; its element opacity applies when motion is
-disabled. Static SVGs omit animation rules. Reduced motion disables the effects; the browser's pause and
-resume controls apply to icon signals alongside the existing rings.
-
-Config schema 1 and state schema 3 gain optional fields. Existing inputs without a catalog or
-selector retain their semantic identity and SVG output. A consumer must upgrade its pinned
-generator before using populated new fields; older strict readers cannot interpret them.
-The complete catalog, including definitions that no project currently references, participates in
-the semantic hash and is retained in `profile-state.json`. Adding, removing or editing an unused
-definition therefore creates a new semantic state. This keeps identity and replay tied to the full
-validated configuration. Rendering selects motifs through active references. Storing a definition
-in state leaves it unselected by default. Catalog limits and validation also include unused entries.
-
-Replay still requires the recorded generator fingerprint and captured inputs; it never silently
-substitutes another icon definition.
-
-To render the complete example using the current generator:
+## Preview
 
 ```sh
 cargo run --locked -p sourcefield-cli --example icon_catalog -- --output /absolute/new-icon-preview
 ```
 
-The example writes dark, light and static SVGs plus validated configuration/state. It does not
-modify a consumer repository or collect network data. Its tests keep the example file
-readable as the contract evolves.
+This writes dark, light and still images of the built-in icons and the example file, together with
+their configuration and state. It changes no profile and collects no data.

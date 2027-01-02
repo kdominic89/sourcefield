@@ -1,15 +1,14 @@
 # Publication families and distribution sections
 
-Use `[[distributions]]` for provider-specific sections. Use `[projects.packages]` or
-`[[packages]]` for NuGet families with discovery prefixes, family artwork and framework
-release lines. Both models can appear in the same profile. An explicit
-legacy NuGet package ID is already reserved. Repeating it in a distribution fails
-validation, even with different capitalization.
+Use `[projects.packages]` for the [NuGet packages](#nuget-families) of a project, with discovery,
+artwork and release lines. Use `[[distributions]]` for packages, images and releases from the
+[18 providers](providers.md). Both can appear in the same file. A NuGet package that a family names
+cannot appear in a distribution as well, even with different capitalization.
 
 ## One project with two sections
 
-Append these tables to [the example organization](../examples/organization.toml). The example already declares the public
-`database` project. The following registry names are illustrative.
+Append these tables to [the example organization](../examples/organization.toml). The example
+already declares the public `database` project. The following registry names are illustrative.
 
 ```toml
 [[distributions]]
@@ -57,7 +56,7 @@ image pulls, installations and asset counts separate.
 ### Section layout
 
 Choose `layout` on each distribution. The profile's `presentation.publication_layout`
-continues to control the legacy NuGet view described below.
+controls only the [NuGet families](#choose-a-layout).
 
 | Value | Behavior |
 | --- | --- |
@@ -75,10 +74,17 @@ or unavailable observations. A selector such as `next` can move independently of
 
 Keep the section ID stable and edit its label for a presentation change. For an actual
 identity change, replace the current member name and record the predecessor in the
-same distribution. Add this table immediately after the Rust section above if the old
-name was `example-storage` and the current name is `example-database`.
+same distribution. This section knows that `example-database` was called `example-storage` before.
 
 ```toml
+[[distributions]]
+id = "database-crates"
+project = "database"
+family = "database"
+label = "Rust libraries"
+provider = "crates-io"
+members = [{ name = "example-database" }]
+
 [[distributions.transitions]]
 kind = "rename"
 from = ["example-storage"]
@@ -90,92 +96,105 @@ predecessors and one successor. Every chain must end at current members. A prede
 cannot remain active, and ambiguous or cyclic histories fail validation. A transition
 records editorial continuity. Each new name needs its own publication evidence.
 
-## Legacy NuGet families
+## NuGet families
 
-In this model a publication is a family. Keep the project's ID and the publication's ID identical within the same
-domain to reuse its visible repository link and artwork. The project still owns its implementation
-stack. The publication owns the package names, labels, provider badges and future plans. Organization
-imports scope the icon references along with the project icons. Both profiles can consume the same
-manifest while choosing different layouts.
-
-## Authoring
-
-This example belongs in the canonical organization manifest. It uses an existing built-in icon to
-avoid requiring an external file. Use a local icon key to select your own artwork.
+A family is a group of NuGet packages, usually those of one project. It takes its name, icon,
+technologies and NuGet owner from the project. The packages are written once, in the organization
+file or in the profile, and both profile variants can choose different layouts for them.
 
 ```toml
-[[publications]]
+[[projects]]
 id = "database"
-label = "Example.Database"
-surface_label = "Database"
-registry = "nuget"
-owner = "example-labs"
-summary = "Database tools and adapters"
-discovery_prefixes = ["Example.Database"]
-show_in_readme = true
+name = "Database"
+prefix = "Example."
+summary = "Database tools"
+repository = "database"
+built = [{ with = ["csharp", "dotnet"] }]
 
-[publications.family_info]
-accent = { dark = "#79cfff", light = "#17628e" }
+[projects.packages]
+summary = "Database tools and adapters"
+discover = ["Example.Database"]
+prefix = "Example.Database."
+core_name = "Core"
+accent = ["#79cfff", "#17628e"]
 badges = [
   { label = "Core", package = "Example.Database" },
-  { label = "SQLite", package = "Example.Database.Sqlite", icon = "builtin:database-safe" }
+  { label = "SQLite", package = "Example.Database.Sqlite", icon = "builtin:database-safe" },
 ]
-package_icons = { "Example.Database.Sqlite" = "builtin:database-safe" }
-
-[[publications.family_info.planned]]
-id = "Example.Database.Sqlite"
-label = "SQLite"
-summary = "SQLite adapter"
-
-[[publications.packages]]
-id = "Example.Database"
-family = "core"
-url = "https://www.nuget.org/packages/Example.Database/"
-summary = "Database abstractions"
+known = [
+  { id = "Example.Database", summary = "Database abstractions" },
+  { id = "Example.Database.Sqlite", name = "SQLite", summary = "SQLite adapter", icon = "builtin:database-safe", planned = true },
+]
 ```
 
-The optional `accent` sets the family's text color for each theme independently of the project
-motif. All three collections in `family_info` are optional. Leaving out the entire object preserves the
-existing serialized representation. Inline publications use the same object and also declare a
-domain and an anchor. A family may contain only plans, only published members or a mix.
+| `[projects.packages]` | Meaning | Without it |
+| --- | --- | --- |
+| `summary` | Description of the family | required |
+| `name`, `full_name` | Short and complete name | those of the project |
+| `nuget_owner` | NuGet owner of the packages | owner of the organization or profile |
+| `discover` | Package IDs whose family is collected, together with everything below them | only `known` |
+| `known` | Packages with texts, icons or plans of their own | none |
+| `prefix` | Text that package names leave out | none |
+| `core_name` | Short name of the package without a suffix | its ID |
+| `technologies` | Technologies of the family | those that the README image shows for the project |
+| `release_lines` | Show [release lines](#release-lines) | `true` for a public project shown in the README |
+| `accent` | Text color for dark and light | color of the project |
+| `badges` | Up to eight labels on the card | from the packages |
+| `show_in_readme` | Show the family in the README | `true` |
 
-- A badge has a required label and optional `icon` and `package` keys. Up to eight badges are allowed.
-  A badge without a package is a plain capability label. A badge targeting a planned package remains
-  unlinked until that package is published.
-- Keys in `package_icons` and badge targets must match the exact spelling of an authored member ID
-  within the same family. These keys refer to the IDs of packages, not their short display labels.
-- A planned member accepts only `id`, `label` and `summary`. Its ID must fall under a configured
-  discovery root and have a selected NuGet owner. Package IDs are unique across all families,
-  ignoring ASCII case. Plans reserve capacity within the same 512-node budget as published packages.
-- Badge labels, planned labels and planned summaries are trimmed, nonempty single lines of at most
-  64, 100 and 256 characters respectively. Icon keys follow the [icon catalog](icons.md) rules.
+A package under `known` needs only its `id`. Its link to NuGet follows from it.
+
+| `known` | Meaning | Without it |
+| --- | --- | --- |
+| `name`, `summary` | Short name and description | from the ID, none |
+| `icon` | [Icon](icons.md) of this package | from the project |
+| `badge` | File in `icons/badges/` that is drawn into the icon of the project | none |
+| `family` | Group of packages with the same purpose | ID of the project |
+| `planned` | Reserve the place of a package before its publication | `false` |
+
+A package has either an `icon` or a `badge`. See [package icons](icons.md#package-icons).
+
+- A badge under `badges` needs a label. `package` links it, and `icon` draws a symbol before it. A
+  badge without a package is a plain label. A badge of a planned package stays without a link until
+  the package is published.
+- `package` must match the spelling of an ID under `known`. It is not the short name.
+- A planned package needs a `name`. Its ID must fall under `discover`, and the family needs a NuGet
+  owner. Package IDs are unique across all families, ignoring case.
+- Badge labels, planned names and planned summaries are single lines of at most 64, 100 and 256
+  characters.
+
+Packages without a project use `[[packages]]` with their own `id` and `name`. They accept the same
+fields except `release_lines`. A profile with several owners names one with `owner`.
+
+```toml
+[[packages]]
+id = "templates"
+name = "Templates"
+summary = "Project templates"
+nuget_owner = "example-labs"
+known = [{ id = "Example.Templates" }]
+```
 
 ## Discovery, replay and README
 
-Plans carry no URL, version or download count. They do not create package nodes or increase the
-published package count. The managed README lists each visible family's public package links and
-then its remaining plans as plain text with a `(planned)` suffix. Compact and detailed views preserve
-authored package order within a family. Explicit legacy coordinates keep their existing ordering.
+Plans carry no link, version or download count, and they do not increase the number of published
+packages. The README lists the published packages of each family and then its plans as plain text
+with a `(planned)` suffix. Packages keep the order of the file.
 
-To promote a plan, Sourcefield requires a dated, non-preview observation with a matching NuGet owner,
-an unambiguous case-insensitive ID and a nonblank version. A missing or preview package source cannot
-confirm a release. Unconfirmed metadata for planned IDs is discarded before preparing public state.
-The remaining plans are stored on their publication node and participate in semantic identity.
+Sourcefield confirms a plan only through a dated observation with a matching NuGet owner, an
+unambiguous ID and a version. A missing or preview package source cannot confirm a release. The
+package then gets its link and keeps its name, summary and icon. Other plans remain.
 
-A verified observation adds a package with its canonical NuGet URL. The authored spelling, label,
-summary, icons and badge references survive. An explicit `label_overrides` entry takes precedence
-over the planned label. Other plans remain pending. A generation never edits the
-manifest. A subsequent run evaluates the recorded observations again, so a replay uses the same
-evidence. To keep a released package visible even without registry evidence, move the entry into
-`packages` with its public URL and family and retain any custom label in `label_overrides`.
+A generation never edits the configuration. A later run evaluates the recorded observations again,
+so a replay uses the same evidence. Remove `planned = true` to keep a released package visible even
+without evidence from the registry.
 
 ## Release lines
 
-Set `release_policy = true` in the family's existing `[publications.family_info]` table.
-The publication needs a NuGet owner, directly or through collection defaults. Its project
-must share its ID and domain, have public visibility and name a GitHub repository. Show
-both in the README. Only one enabled family may claim a repository. Other families keep
-their existing behavior and make no policy requests.
+The packages of a public project with a repository show release lines on their own, if the project
+is part of the README and has a NuGet owner. Set `release_lines = false` under
+`[projects.packages]` for a project without the policy file described here. Only one family can
+use the policy of a repository.
 
 Sourcefield reads two public files through GitHub's Contents API. With a public metadata
 credential (`GH_TOKEN` or `GITHUB_TOKEN`), it verifies the repository name, public visibility
@@ -244,7 +263,7 @@ A package published on multiple lines still counts once. README links stay unver
   evidence and `11.x missing` when all do. These labels have no version link.
 - Detailed rows show each member's own versions. Each observed version opens its NuGet
   version page. Planned entries show the targets with a planned label and no registry link.
-- Legacy SVGs keep their fixed layout. Package details in the interactive view use the
+- The `legacy` layout stays unchanged. Package details in the interactive view use the
   same line observations. With no policy evidence, the ordinary single-version view applies.
 
 Captures and states store `release_lines` by exact public repository name. Each entry has
@@ -253,26 +272,22 @@ Majors are ordered newest first. An absent map means no listed version was obser
 line. Versions retain nonzero revisions, omit build metadata and use lowercase prerelease labels
 so case variants agree across packages. The scoped evidence participates in the semantic hash
 and locked replay. See
-[rollout and recovery](operations.md#rolling-out-layered-icons-and-package-families).
+[shared organizations](operations.md#shared-organizations).
 
 ## Choose a layout
 
-Set the layout in the consumer's existing `[presentation]` table. Both profiles can use one
-organization manifest even when their views differ.
+Each profile sets the layout, even if several profiles import the same organization.
 
 ```toml
 [presentation]
 publication_layout = "compact"
 ```
 
-Omit the field or use `"legacy"` to keep the original positioned package list. The two adaptive
-layouts measure the project field, place visible families in three columns and resize the canvas
-before positioning the footer. They replace publication and package coordinates for this view.
-Project and hub coordinates remain consumer-owned. Both layouts reserve space for hidden project
-anchors and for curve controls, including the reflected handle of a smooth bridge. Those coordinates
-must still fit the interactive graph. Hidden publication families occupy no visible slot.
+`compact` is the default. It and `detailed` place the visible families in three columns below the
+projects and extend the canvas as needed. `legacy` keeps a plain list with positions of its own,
+see [places](configuration.md#places-in-the-readme-image). Hidden families take no place.
 
-- **Compact** (`"compact"`) preserves declaration order across the row. The heading and project
+- **Compact** (`"compact"`) keeps the configured order across the row. The heading and project
   artwork open the matching repository. The count opens the published package matching the family
   label, falling back to the first published member. By default, it shows a version only when every published
   member reports the same value. Different known versions yield `Mixed versions`. Missing observations
@@ -284,7 +299,7 @@ must still fit the interactive graph. Hidden publication families occupy no visi
   uses that reserve, so short provider names keep their natural width. When a badge or summary
   could cross a column boundary, the SVG bounds its width without dropping any text.
 - **Detailed** (`"detailed"`) assigns the largest families first to the shortest columns. Within a
-  column, empty or planned-only families lead and declaration order breaks ties. Each published row
+  column, empty or planned-only families lead and the configured order breaks ties. Each published row
   links to its NuGet package and can show its own observed version. Future rows follow the published
   entries. They carry a planned label in mixed families and a shared status in planned-only families.
   The tallest column determines the footer position.

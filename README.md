@@ -66,7 +66,7 @@ Use the [icon catalog](docs/icons.md) to draw hubs, project orbits and package m
 Each consumer can choose [curved connections](docs/configuration.md#orbital-layout) and a
 [compact family overview or detailed NuGet list](docs/families.md). Both layouts share the same
 organization manifest. Planned packages stay separate from published counts and links.
-Enable [release lines](docs/families.md#release-lines) to show each maintained package major
+[Release lines](docs/families.md#release-lines) show each maintained package major
 alongside its .NET targets. Each package uses its latest stable version on that line or the
 latest prerelease when the line has no stable version yet.
 
@@ -77,8 +77,8 @@ Use [distribution sections](docs/providers.md) to choose among 18 providers and 
 versions, channels and targets independently. Each section can have its own layout.
 The same selections drive the README links, SVG, browser and archived views.
 
-Existing schema 1 profiles need no edits. For new sections, follow the
-[configuration guide](docs/configuration.md) and [family examples](docs/families.md).
+Follow the [configuration guide](docs/configuration.md) and [family examples](docs/families.md).
+Configuration files of earlier versions need [one conversion](docs/operations.md#convert-earlier-configuration-files).
 Automatic npm admission and signed catalog checks have additional
 [evidence requirements](docs/evidence.md). See the [upgrade procedure](docs/operations.md)
 before changing the generator or either end of a shared organization import.

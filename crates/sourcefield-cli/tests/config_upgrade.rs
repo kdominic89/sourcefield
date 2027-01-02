@@ -87,11 +87,16 @@ impl Drop for Fixture {
 fn success(output: &Output) -> String {
     assert!(output.status.success(), "{}", error(output));
 
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    portable(&output.stdout)
 }
 
 fn error(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    portable(&output.stderr)
+}
+
+/// Messages name files with the separator of the platform.
+fn portable(text: &[u8]) -> String {
+    String::from_utf8_lossy(text).replace('\\', "/")
 }
 
 #[test]

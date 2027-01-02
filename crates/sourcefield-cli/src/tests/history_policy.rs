@@ -179,10 +179,10 @@ fn write_index(directory: &Path, index: &HistoryIndex) {
 
 /// A synthetic live state on a day relative to 1 September 2026.
 fn numbered_state(offset: i64) -> ProfileState {
-    let config = toml::from_str(include_str!(concat!(
+    let config = sourcefield_core::load_config(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../config/profile.toml"
-    )))
+    ))
     .unwrap();
     let mut state = build_state(&config, &Snapshot::default(), "1970-01-01T00:00:00Z").unwrap();
     let first = OffsetDateTime::parse("2026-09-01T12:00:00Z", &Rfc3339).unwrap();
@@ -600,6 +600,10 @@ fn legacy_document(state: &ProfileState, id: &str) -> serde_json::Value {
     for node in document["nodes"].as_array_mut().unwrap() {
         node.as_object_mut().unwrap().remove("icon");
     }
+    document["presentation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("order");
 
     document
 }
@@ -623,6 +627,11 @@ fn committed_consumer() -> (Fixture, PathBuf, String) {
         .replace(&format!("\"{project}\""), &format!("\"{scoped}\""));
 
     current = serde_json::from_str(&text).unwrap();
+    for id in &mut current.presentation.order.projects {
+        if *id == "project:legacy" {
+            id.clone_from(&scoped);
+        }
+    }
     fs::write(
         &config,
         include_str!(concat!(

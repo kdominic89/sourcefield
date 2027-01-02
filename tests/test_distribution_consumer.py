@@ -486,7 +486,7 @@ class CandidateProvenanceTests(unittest.TestCase):
         (source / "config").mkdir()
         # Git autocrlf normalizes CRLF on commit; canonical provenance requires identical bytes.
         (source / "config/organization.toml").write_text(
-            'schema_version = 1\nid = "example-labs"\n',
+            'schema_version = 3\n[organization]\nid = "example-labs"\n',
             encoding="utf-8",
             newline="\n",
         )
@@ -670,7 +670,7 @@ class CandidateProvenanceTests(unittest.TestCase):
             },
         ):
             root = Path(temporary)
-            manifest = b'schema_version = 1\nid = "example-labs"\n'
+            manifest = b'schema_version = 3\n[organization]\nid = "example-labs"\n'
             write_text = Path.write_text
 
             def write_windows_text(path: Path, data: str, **kwargs) -> int:

@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// Visual weight of projects that the profile describes itself. Imports use a smaller one.
-const OWN_WEIGHT: f32 = 0.8;
+pub(super) const OWN_WEIGHT: f32 = 0.8;
 
 /// A profile whose imports are not loaded yet.
 #[derive(Debug, Clone)]
@@ -55,11 +55,6 @@ impl AuthoredProfile {
     /// Places, technologies and references are incomplete until [`Self::resolve`].
     pub fn settings(&self) -> &Config {
         &self.config
-    }
-
-    /// Return a configuration that leaves no decision open, which only the earlier format does.
-    pub fn into_complete(self) -> Option<Config> {
-        self.deferred.is_none().then_some(self.config)
     }
 
     /// Complete the profile with the loaded imports, in the order of [`Config::imports`].
@@ -125,6 +120,7 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredProfile,
     let collection = collection(file.collection, &profile, &mut source.record);
     let render = render(file.readme, &mut source.record);
     let imports = imports(file.imports, &profile, &mut source)?;
+    source.imports = imports.iter().map(|import| import.id.clone()).collect();
     let mut readme = BTreeSet::new();
     let mut domains = Vec::new();
 

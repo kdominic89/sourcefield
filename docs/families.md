@@ -1,15 +1,14 @@
 # Publication families and distribution sections
 
-Use `[[distributions]]` for provider-specific sections in schema 2. Use the existing
-`[[publications]]` tables for NuGet families with discovery prefixes, family artwork
-and framework release lines. Both models can appear in the same profile. An explicit
+Use `[[distributions]]` for provider-specific sections. Use `[projects.packages]` or
+`[[packages]]` for NuGet families with discovery prefixes, family artwork and framework
+release lines. Both models can appear in the same profile. An explicit
 legacy NuGet package ID is already reserved. Repeating it in a distribution fails
 validation, even with different capitalization.
 
 ## One project with two sections
 
-Change the root version in [the example organization](../examples/organization.toml)
-to `schema_version = 2` and append these tables. The example already declares the public
+Append these tables to [the example organization](../examples/organization.toml). The example already declares the public
 `database` project. The following registry names are illustrative.
 
 ```toml

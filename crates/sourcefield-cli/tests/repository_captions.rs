@@ -15,6 +15,10 @@ use sourcefield_core::{
 };
 use sourcefield_workspace::OwnershipManifest;
 
+mod support;
+
+use support::{organization_files, read_profile, write, write_profile};
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Each probe uses actual CLI admission with isolated authored inputs and no inherited credentials.
@@ -23,6 +27,11 @@ struct Fixture(PathBuf);
 impl Fixture {
     /// Write a minimal consumer and its explicit observation seed below a physical temporary root.
     fn new(config: &Config) -> Self {
+        Self::importing(config, &[])
+    }
+
+    /// Write a consumer whose imports are described by the given manifests.
+    fn importing(config: &Config, organizations: &[OrganizationManifest]) -> Self {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "sourcefield-repository-captions-{}-{}",
             std::process::id(),
@@ -30,11 +39,7 @@ impl Fixture {
         ));
 
         fs::create_dir_all(root.join("config")).unwrap();
-        fs::write(
-            root.join("config/profile.toml"),
-            toml::to_string_pretty(config).unwrap(),
-        )
-        .unwrap();
+        write_profile(&root.join("config/profile.toml"), config, organizations);
         fs::write(
             root.join("config/offline-snapshot.json"),
             serde_json::to_vec(&Snapshot::default()).unwrap(),
@@ -65,7 +70,7 @@ impl Fixture {
             config.collection.github_user.clear();
         }
 
-        let fixture = Self::new(&config);
+        let fixture = Self::importing(&config, &[organization()]);
 
         fixture.write_manifest(&organization());
 
@@ -141,11 +146,10 @@ impl Fixture {
 
     /// Persist a canonical content edit while retaining the same consumer and generator build.
     fn write_manifest(&self, manifest: &OrganizationManifest) {
-        fs::write(
-            self.0.join("config/organization.toml"),
-            toml::to_string_pretty(manifest).unwrap(),
-        )
-        .unwrap();
+        write(
+            &self.0.join("config/organization.toml"),
+            &organization_files(manifest),
+        );
     }
 
     /// Read generated facts without deriving expected captions through the production formatter.
@@ -234,7 +238,10 @@ fn owner_caption() -> RepositoryCaptionConfig {
 
 /// Reuse approved synthetic geometry while removing unrelated technology and publication inputs.
 fn inline_config() -> Config {
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config = toml::from_str(include_str!(
+        "../../sourcefield-core/fixtures/earlier/profile.toml"
+    ))
+    .unwrap();
 
     config.technologies.clear();
     config.publications.clear();
@@ -266,8 +273,10 @@ fn inline_config() -> Config {
 
 /// The same manifest owns three selected public projects and one unlinked private abstraction.
 fn organization() -> OrganizationManifest {
-    let mut manifest: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+    let mut manifest: OrganizationManifest = toml::from_str(include_str!(
+        "../../sourcefield-core/fixtures/earlier/organization.toml"
+    ))
+    .unwrap();
     let mut project = manifest.projects.remove(0);
 
     project.implemented_with.clear();
@@ -349,12 +358,10 @@ fn extraction_preserves_canonical_caption_and_unselected_personal_setting() {
 
     // Assert
     success(&output);
-    let manifest: OrganizationManifest =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/organization.toml")).unwrap())
-            .unwrap();
-    let consumer: Config =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/profile.toml")).unwrap())
-            .unwrap();
+    let (consumer, organizations) = read_profile(&fixture.0.join("extracted/profile.toml"));
+    let [manifest] = organizations.as_slice() else {
+        panic!("one import expected");
+    };
 
     assert_eq!(manifest.repository_caption, Some(selected_caption()));
     assert_eq!(consumer.domains.len(), 1);
@@ -606,14 +613,17 @@ fn validation_rejects_unknown_inline_caption_source_before_loading_artifacts() {
 #[test]
 fn validation_rejects_multiline_inline_caption_label_before_loading_artifacts() {
     // Arrange
-    let mut config = inline_config();
+    let fixture = Fixture::new(&inline_config());
+    let path = fixture.0.join("config/profile.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    let label = "public_label = \"open\"";
+    assert!(text.contains(label));
 
-    config.domains[0]
-        .repository_caption
-        .as_mut()
-        .unwrap()
-        .public_label = "public\nprivate".into();
-    let fixture = Fixture::new(&config);
+    fs::write(
+        path,
+        text.replacen(label, "public_label = \"public\\nprivate\"", 1),
+    )
+    .unwrap();
 
     // Act
     let output = fixture.command(&fixture.0, &["validate"]);
@@ -656,7 +666,7 @@ fn validation_rejects_unknown_captured_caption_source_even_with_rebound_digests(
     let fixture = Fixture::imported(ProfileVariant::Personal);
 
     success(&fixture.generate());
-    let manifest = toml::to_string_pretty(&organization()).unwrap();
+    let manifest = organization_files(&organization()).text;
 
     fixture.tamper_captured_manifest(&manifest.replace("selected-projects", "unregistered-source"));
     let before = fixture.published();
@@ -686,10 +696,12 @@ fn validation_rejects_multiline_canonical_caption_label_even_with_rebound_digest
     let fixture = Fixture::imported(ProfileVariant::Personal);
 
     success(&fixture.generate());
-    let mut manifest = organization();
+    let manifest = organization_files(&organization()).text;
+    let label = "public_label = \"open\"";
+    assert!(manifest.contains(label));
 
-    manifest.repository_caption.as_mut().unwrap().public_label = "public\nprivate".into();
-    fixture.tamper_captured_manifest(&toml::to_string_pretty(&manifest).unwrap());
+    fixture
+        .tamper_captured_manifest(&manifest.replace(label, "public_label = \"public\\nprivate\""));
     let before = fixture.published();
 
     // Act
@@ -855,9 +867,8 @@ fn locked_replay_rejects_changed_authored_caption_without_publishing() {
         .unwrap()
         .public_label = "published".into();
     let path = fixture.0.join("config/profile.toml");
-    let authored = toml::to_string_pretty(&config).unwrap();
-
-    fs::write(&path, &authored).unwrap();
+    write_profile(&path, &config, &[]);
+    let authored = fs::read_to_string(&path).unwrap();
     let before = fixture.published();
 
     // Act
@@ -917,10 +928,12 @@ fn locked_replay_rejects_invalid_captured_caption_with_rebound_digests_without_p
     let fixture = Fixture::imported(ProfileVariant::Organization);
 
     success(&fixture.generate());
-    let mut manifest = organization();
+    let manifest = organization_files(&organization()).text;
+    let label = "public_label = \"open\"";
+    assert!(manifest.contains(label));
 
-    manifest.repository_caption.as_mut().unwrap().public_label = "public\nprivate".into();
-    fixture.tamper_captured_manifest(&toml::to_string_pretty(&manifest).unwrap());
+    fixture
+        .tamper_captured_manifest(&manifest.replace(label, "public_label = \"public\\nprivate\""));
     let before = fixture.published();
 
     // Act

@@ -178,7 +178,7 @@ pub struct OrganizationPackage {
     pub summary: String,
 }
 
-/// Parse a strict versioned manifest; composed references are checked during composition.
+/// Parse a manifest of the earlier format; composed references are checked during composition.
 pub fn parse_organization(text: &str) -> Result<OrganizationManifest, crate::ConfigError> {
     let manifest: OrganizationManifest = toml::from_str(text)?;
 
@@ -783,7 +783,7 @@ fn arrange(config: &mut Config) {
 /// Give projects beyond the authored places a free one, or the one that they already had.
 ///
 /// Returns the lowest center among them. Everything else must already have its final position.
-pub(crate) fn place_remaining(
+fn place_remaining(
     config: &mut Config,
     previous: &LayoutAssignments,
 ) -> Result<Option<f32>, ValidationError> {

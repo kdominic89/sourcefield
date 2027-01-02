@@ -10,8 +10,9 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use sourcefield_core::{
-    AuthoredProfile, Config, ConfigError, EffectiveValue, IconDirectory, LayoutAssignments,
-    OrganizationImport, OrganizationSource, compose_organizations, parse_organization_files,
+    AuthoredFiles, AuthoredProfile, Config, ConfigError, EffectiveValue, IconDirectory,
+    LayoutAssignments, OrganizationImport, OrganizationManifest, OrganizationSource,
+    compose_organizations, parse_organization_files,
 };
 
 mod icons;
@@ -315,6 +316,10 @@ fn manifest_error(
     text: &str,
     error: ConfigError,
 ) -> anyhow::Error {
+    if matches!(error, ConfigError::EarlierFormat) {
+        return anyhow::anyhow!("{MESSAGE} for {}: {error}", import.id);
+    }
+
     // A replay of a local import still reads captured bytes, not the file on disk.
     if !mode.is_replay() && matches!(import.source, OrganizationSource::Local { .. }) {
         return match error {
@@ -394,6 +399,61 @@ pub(super) fn validate_capture(capture: &ImportCapture) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Return a captured remote manifest with its icons after the checks that every replay makes.
+pub(crate) fn replay(
+    import: &OrganizationImport,
+    captured: Option<&ImportCapture>,
+) -> Result<AuthoredFiles> {
+    let capture = captured.context("offline remote imports require captured inputs")?;
+
+    validate_capture(capture)?;
+
+    let saved = capture
+        .imports
+        .iter()
+        .find(|saved| saved.id == import.id)
+        .context("organization missing from captured inputs")?;
+
+    verify_saved(import, saved)?;
+
+    Ok(files(saved))
+}
+
+/// Read every captured organization, in the order of the profile.
+pub(crate) fn manifests(capture: &ImportCapture) -> Result<Vec<OrganizationManifest>> {
+    capture.imports.iter().map(content).collect()
+}
+
+/// Read one captured organization. It parsed before, so a failure means a damaged capture.
+pub(crate) fn content(input: &CapturedImport) -> Result<OrganizationManifest> {
+    Ok(parse_organization_files(&input.manifest, &SavedIcons(&input.icons))?.manifest)
+}
+
+/// Return the captured files as they were in the repository of the organization.
+pub(crate) fn files(input: &CapturedImport) -> AuthoredFiles {
+    AuthoredFiles {
+        text: input.manifest.clone(),
+        icons: input
+            .icons
+            .iter()
+            .map(|(name, icon)| (name.clone(), icon.text.clone()))
+            .collect(),
+    }
+}
+
+/// Capture files that were just written beside the profile.
+pub(crate) fn capture_local(import: &OrganizationImport, files: &AuthoredFiles) -> CapturedImport {
+    CapturedImport {
+        id: import.id.clone(),
+        source: import.source.clone(),
+        commit: None,
+        repository: None,
+        digest: digest(&files.text),
+        manifest: files.text.clone(),
+        icons: icons::capture(&files.icons),
+    }
 }
 
 /// Bind replay to both the source declaration and the exact captured bytes.
@@ -771,7 +831,7 @@ mod tests {
     };
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-    const MANIFEST: &str = "schema_version = 1\nid = 'example'\nowner = 'example-labs'\nlabel = 'Example'\nsummary = 'Public tools'\n";
+    const MANIFEST: &str = "schema_version = 3\n[organization]\nid = 'example'\naccount = 'example-labs'\nlabel = 'Example'\nsummary = 'Public tools'\n";
 
     fn config() -> Config {
         serde_json::from_value(serde_json::json!({
@@ -1818,7 +1878,7 @@ mod tests {
         let mut config = config();
         config.imports.push(remote());
         let mut input = saved();
-        input.manifest = MANIFEST.replace("owner = 'example-labs'", "owner = 'other-labs'");
+        input.manifest = MANIFEST.replace("account = 'example-labs'", "account = 'other-labs'");
         input.digest = digest(&input.manifest);
         let capture = ImportCapture {
             schema_version: 1,

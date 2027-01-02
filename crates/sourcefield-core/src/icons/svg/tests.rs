@@ -309,3 +309,70 @@ fn badges_that_would_change_are_rejected() {
         assert!(compose_package_icon(&project, 0, Some(&badge)).is_err());
     }
 }
+
+#[test]
+fn written_icons_read_back_unchanged() {
+    // Arrange
+    let stops = serde_json::json!([
+        {"offset": 0, "color": {"dark": "#ffffff", "light": "#000000"}},
+        {"offset": 1, "color": {"dark": "#112233", "light": "#112233"}, "opacity": 0.5}]);
+    let paints = [
+        "none", "accent", "surface", "recess", "mint", "purple", "amber", "blue",
+    ];
+    let mut elements: Vec<_> = paints
+        .iter()
+        .map(|paint| {
+            serde_json::json!({"geometry": {"shape": "circle", "center": [1, -2.5], "radius": 4},
+                "fill": paint, "stroke": paint})
+        })
+        .collect();
+    elements.push(serde_json::json!({
+        "geometry": {"shape": "path", "commands": [
+            {"command": "move", "to": [0, -2.25]}, {"command": "line", "to": [3, 4]},
+            {"command": "horizontal", "x": -5}, {"command": "vertical", "y": 6},
+            {"command": "quadratic", "control": [1, 2], "to": [3, 4]},
+            {"command": "cubic", "control1": [1, 2], "control2": [3, 4], "to": [5, 6]},
+            {"command": "arc", "radii": [3, 4], "rotation": 30, "large_arc": true, "sweep": false, "to": [1, 1]},
+            {"command": "close"}]},
+        "fill": {"gradient": 0}, "stroke": {"gradient": 1}, "stroke_width": 0.5, "opacity": 0.25,
+        "dash": [1, 3.84], "glow": true, "fill_opacity": 0.1, "stroke_opacity": 0.2,
+        "line_cap": "square", "line_join": "bevel", "motion": {"kind": "signal", "phase": 2}}));
+    elements.push(serde_json::json!({
+        "geometry": {"shape": "rect", "origin": [-4, 0], "size": [8, 10], "corner_radius": 2},
+        "fill": {"dark": "#123456", "light": "#654321"}, "line_cap": "butt", "line_join": "miter"}));
+    elements.push(serde_json::json!({
+        "geometry": {"shape": "ellipse", "center": [0, 0], "radii": [3, 4]}}));
+
+    let gradients = serde_json::json!([
+        {"kind": "linear", "start": [0, 0.5], "end": [0, 1], "stops": stops},
+        {"kind": "radial", "stops": stops}]);
+    let inset = serde_json::json!({
+        "radius": 28, "accent": {"dark": "#4DE7C2", "light": "#087d69"},
+        "gradients": gradients, "elements": elements});
+    let full = serde_json::json!({
+        "radius": 68, "gradients": gradients, "layers": [
+            {"motion": {"kind": "orbit", "seconds": 39, "delay": -2, "reverse": true},
+                "opacity": 0.65, "elements": elements},
+            {"motion": {"kind": "orbit", "seconds": 2.5, "delay": 0, "reverse": true},
+                "elements": elements},
+            {"elements": elements}]});
+
+    for value in [inset, full] {
+        let icon: IconDefinition = serde_json::from_value(value).unwrap();
+
+        // Act
+        let text = write_svg_icon(&icon).unwrap();
+
+        // Assert
+        assert_eq!(read_svg_icon(&text).unwrap(), icon, "{text}");
+        assert!(text.is_ascii());
+    }
+}
+
+#[test]
+fn artwork_outside_the_limits_is_not_written() {
+    let mut icon = icon(r#"<circle r="4" fill="none"/>"#).unwrap();
+    icon.radius = 0.0;
+
+    assert!(write_svg_icon(&icon).is_err());
+}

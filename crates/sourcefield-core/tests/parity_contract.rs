@@ -1,26 +1,20 @@
 //! Regression contracts for consumer-owned affinities, maintainer attribution and project tables.
 
-use std::{
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
-};
-
 use sourcefield_core::{
-    Config, ConfigError, EdgeKind, LayoutAssignments, MaintainerConfig, OrganizationImport,
-    OrganizationManifest, OrganizationSource, ProfileVariant, Snapshot, ValidationError,
-    Visibility, build_state, compose_organizations, load_config, parse_organization,
-    render_project_readme, validate_config, validate_state,
+    Config, ConfigError, EdgeKind, LayoutAssignments, MaintainerConfig, NoIconFiles,
+    OrganizationImport, OrganizationManifest, OrganizationSource, ProfileVariant, Snapshot,
+    ValidationError, Visibility, build_state, compose_organizations, parse_organization,
+    parse_profile, render_project_readme, validate_config, validate_state,
 };
 
 /// Load the shared repository's synthetic profile without importing private consumer content.
 fn config() -> Config {
-    toml::from_str(include_str!("../../../config/profile.toml")).unwrap()
+    toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap()
 }
 
 /// Load one synthetic canonical organization with its approved public maintainer.
 fn organization() -> OrganizationManifest {
-    toml::from_str(include_str!("../../../examples/organization.toml")).unwrap()
+    toml::from_str(include_str!("../fixtures/earlier/organization.toml")).unwrap()
 }
 
 /// Keep only consumer-owned facts and explicitly select a future canonical domain.
@@ -54,48 +48,49 @@ fn maintainer(role: &str) -> MaintainerConfig {
     }
 }
 
-/// Own a real authored TOML input so load_config exercises the filesystem admission boundary.
-struct InputFile {
-    directory: PathBuf,
-    path: PathBuf,
-}
+/// A profile that shares one technology with its import.
+const PROFILE: &str = r#"schema_version = 3
 
-impl InputFile {
-    /// Create a process-unique input without sharing files between concurrently running tests.
-    fn new(config: &Config) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "sourcefield-core-parity-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+[profile]
+variant = "personal"
+username = "sample-user"
+organization = "example-labs"
+headline = "Developer tools."
+pages_url = "https://sample-user.github.io/sample-user/"
+source_url = "https://github.com/sample-user/sample-user"
 
-        fs::create_dir(&directory).unwrap();
-        let path = directory.join("profile.toml");
-        fs::write(&path, toml::to_string(config).unwrap()).unwrap();
+[readme]
+height = 1400
 
-        Self { directory, path }
-    }
-}
+[[imports]]
+path = "organization.toml"
 
-impl Drop for InputFile {
-    fn drop(&mut self) {
-        // Cleanup must not replace the original assertion diagnostic during unwinding.
-        let _ = fs::remove_dir_all(&self.directory);
-    }
+[[owners]]
+id = "personal"
+summary = "Personal projects."
+readme_technologies = ["rust"]
+
+[technologies]
+rust = { owners = ["personal", "example-labs"] }
+
+[[layout.hubs]]
+id = "personal"
+at = [450, 600]
+"#;
+
+fn load(text: &str) -> Result<(Config, Vec<OrganizationManifest>), ConfigError> {
+    let mut organizations = vec![organization()];
+    let (config, _) = parse_profile(text, &NoIconFiles)?.resolve(&mut organizations)?;
+
+    Ok((config, organizations))
 }
 
 #[test]
 fn authored_selected_import_affinity_survives_loading_composition_and_graph() {
-    // Arrange
-    let config = imported_config();
-    let input = InputFile::new(&config);
-    let manifest = organization();
-
     // Act
-    let loaded = load_config(&input.path).expect("selected imported affinity should load");
+    let (loaded, organizations) = load(PROFILE).expect("selected imported affinity should load");
     let (composed, _) =
-        compose_organizations(&loaded, &[manifest], &LayoutAssignments::new()).unwrap();
+        compose_organizations(&loaded, &organizations, &LayoutAssignments::new()).unwrap();
     let state = build_state(&composed, &Snapshot::default(), "same-time").unwrap();
 
     // Assert
@@ -108,28 +103,22 @@ fn authored_selected_import_affinity_survives_loading_composition_and_graph() {
             && edge.to == "technology:rust"
             && edge.kind == EdgeKind::SharedCapability
     }));
-    assert_eq!(
-        fs::read_to_string(&input.path).unwrap(),
-        toml::to_string(&config).unwrap()
-    );
 }
 
 #[test]
 fn authored_unselected_domain_affinity_is_rejected() {
     // Arrange
-    let mut config = imported_config();
-    config.technologies[0].affinities = vec!["personal".into(), "unselected-labs".into()];
-    let input = InputFile::new(&config);
+    let text = PROFILE.replace(
+        "[\"personal\", \"example-labs\"]",
+        "[\"personal\", \"unselected-labs\"]",
+    );
 
     // Act
-    let result = load_config(&input.path);
+    let result = load(&text);
 
     // Assert
-    assert!(matches!(
-        result,
-        Err(ConfigError::Validation(ValidationError::UnknownDomain { domain, .. }))
-            if domain == "unselected-labs"
-    ));
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("unselected-labs"), "{message}");
 }
 
 #[test]
@@ -163,54 +152,37 @@ fn composition_without_the_selected_manifest_rejects_its_affinity() {
 }
 
 #[test]
-fn authored_project_cannot_claim_an_imported_domain() {
-    // Arrange
-    let mut config = imported_config();
-    let mut project = self::config().projects.remove(0);
-    project.domain = "example-labs".into();
-    config.projects.push(project);
-    let input = InputFile::new(&config);
+fn authored_content_cannot_claim_an_imported_domain() {
+    let entries = [
+        "[[projects]]\nid = \"tool\"\nowner = \"example-labs\"\nsummary = \"A tool\"\n",
+        "[[packages]]\nid = \"tool\"\nowner = \"example-labs\"\nname = \"Tool\"\nsummary = \"A tool\"\n",
+    ];
 
-    // Act
-    let result = load_config(&input.path);
+    for entry in entries {
+        // Act
+        let result = load(&format!("{PROFILE}\n{entry}"));
 
-    // Assert
-    assert!(matches!(
-        result,
-        Err(ConfigError::Validation(ValidationError::UnknownDomain { domain, .. }))
-            if domain == "example-labs"
-    ));
-}
-
-#[test]
-fn authored_publication_cannot_claim_an_imported_domain() {
-    // Arrange
-    let mut config = imported_config();
-    let mut publication = self::config().publications.remove(0);
-    publication.domain = "example-labs".into();
-    config.publications.push(publication);
-    let input = InputFile::new(&config);
-
-    // Act
-    let result = load_config(&input.path);
-
-    // Assert
-    assert!(matches!(
-        result,
-        Err(ConfigError::Validation(ValidationError::UnknownDomain { domain, .. }))
-            if domain == "example-labs"
-    ));
+        // Assert
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.contains("unknown owner \"example-labs\""),
+            "{message}"
+        );
+    }
 }
 
 #[test]
 fn profile_maintainer_requires_a_nonempty_role() {
     // Arrange
-    let mut config = config();
-    config.profile.maintainer = Some(maintainer(""));
-    let input = InputFile::new(&config);
+    let text = PROFILE.replacen(
+        "[readme]",
+        "maintainer = { username = \"example-admin\", role = \"\", \
+         url = \"https://github.com/example-admin\" }\n\n[readme]",
+        1,
+    );
 
     // Act
-    let result = load_config(&input.path);
+    let result = load(&text);
 
     // Assert
     assert!(

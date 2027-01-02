@@ -11,10 +11,14 @@ use std::{
 use sha2::Digest;
 use sourcefield_core::{
     Config, OrganizationImport, OrganizationSource, ProfileState, Snapshot, SnapshotMode,
-    build_state,
+    build_state, parse_organization,
 };
 use sourcefield_render::{Theme, render_svg};
 use sourcefield_workspace::{OwnershipManifest, Transaction, file_sha256};
+
+mod support;
+
+use support::{organization_files, read_profile, write, write_profile};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -99,12 +103,20 @@ impl Fixture {
                 path: "organization.toml".into(),
             },
         });
-        fixture.write_config(&config);
-        fs::write(
-            fixture.0.join("config/organization.toml"),
-            include_bytes!("../../../examples/organization.toml"),
-        )
+        let organization = parse_organization(include_str!(
+            "../../sourcefield-core/fixtures/earlier/organization.toml"
+        ))
         .unwrap();
+
+        write(
+            &fixture.0.join("config/organization.toml"),
+            &organization_files(&organization),
+        );
+        write_profile(
+            &fixture.0.join("config/profile.toml"),
+            &config,
+            &[organization],
+        );
         let output = fixture.command(&["generate", "--offline", "--no-history"]);
 
         assert!(
@@ -131,16 +143,12 @@ impl Fixture {
 
     /// Load only the synthetic authored fixture used to arrange a semantic edit.
     fn config(&self) -> Config {
-        toml::from_str(&fs::read_to_string(self.0.join("config/profile.toml")).unwrap()).unwrap()
+        read_profile(&self.0.join("config/profile.toml")).0
     }
 
     /// Persist an authored change without updating the earlier generation record.
     fn write_config(&self, config: &Config) {
-        fs::write(
-            self.0.join("config/profile.toml"),
-            toml::to_string(config).unwrap(),
-        )
-        .unwrap();
+        write_profile(&self.0.join("config/profile.toml"), config, &[]);
     }
 
     /// Read actual owned bytes rather than treating the manifest's claims as proof.

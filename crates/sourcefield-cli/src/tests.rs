@@ -635,9 +635,7 @@ async fn refresh_fixture(directory: &Path, strict: bool, observed: Result<Snapsh
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let config_path = directory.join("profile.toml");
     if !config_path.exists() {
-        let mut config = sourcefield_core::load_config(fixtures.join("config/profile.toml"))?;
-        config.collection.collect_private_repository_count = false;
-        fs::write(&config_path, toml::to_string_pretty(&config)?)?;
+        fs::copy(fixtures.join("config/profile.toml"), &config_path)?;
     }
 
     generate_with_collection(
@@ -808,9 +806,9 @@ async fn access_fixture(
 ) -> (bool, Snapshot) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let config_path = directory.join("profile.toml");
-    let mut config = sourcefield_core::load_config(fixtures.join("config/profile.toml")).unwrap();
-    config.collection.collect_private_repository_count = config_request;
-    fs::write(&config_path, toml::to_string_pretty(&config).unwrap()).unwrap();
+    let text = fs::read_to_string(fixtures.join("config/profile.toml")).unwrap();
+    let request = format!("[collection]\ncollect_private_repository_count = {config_request}\n");
+    fs::write(&config_path, text.replacen("[collection]\n", &request, 1)).unwrap();
     let observed_request = std::cell::Cell::new(false);
     let access = CollectionAccess {
         poll_directory: None,

@@ -403,7 +403,7 @@ mod tests {
 
     fn fixture(layout: PublicationLayout) -> Config {
         let mut config: Config =
-            toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+            toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
 
         config.presentation.publication_layout = layout;
 

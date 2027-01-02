@@ -1044,8 +1044,10 @@ mod tests {
         let root = TestRoot::new();
         let destination = TestRoot::new();
         let assets = root.0.join("assets");
-        let config: sourcefield_core::Config =
-            toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+        let config: sourcefield_core::Config = toml::from_str(include_str!(
+            "../../sourcefield-core/fixtures/earlier/profile.toml"
+        ))
+        .unwrap();
 
         let bytes = serde_json::to_vec_pretty(&config).unwrap();
         let mut state = legacy(ProfileKind::Personal);

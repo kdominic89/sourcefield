@@ -8,7 +8,7 @@ use std::{error::Error, hint::black_box, sync::atomic::Ordering, time::Instant};
 use sourcefield_core::{
     Config, Distribution, DistributionMember, ManifestSource, Observation, Provider,
     PublicationLayout, ReleaseFacts, SectionMode, Snapshot, build_state, distribution_authority,
-    render_project_readme, render_sections_readme, validate_state,
+    load_config, render_project_readme, render_sections_readme, validate_state,
 };
 
 mod support;
@@ -131,7 +131,10 @@ fn release(provider: Provider, selector: &str) -> (&'static str, ReleaseFacts) {
 
 /// All bindings refer to the same curated public project.
 fn fixture(members: usize) -> Result<(Config, Snapshot), Box<dyn Error>> {
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml"))?;
+    let mut config: Config = load_config(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/profile.toml"
+    ))?;
     config.version = 2;
     config.presentation.publication_layout = PublicationLayout::Compact;
     config.publications.clear();

@@ -4,7 +4,7 @@ use std::{fmt::Write, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use sourcefield_core::{Config, Snapshot, build_state};
+use sourcefield_core::{Config, Snapshot, build_state, load_config};
 use sourcefield_render::{PreparedPresentation, Theme};
 
 /// Refresh is explicit; the default command only verifies existing documentation assets.
@@ -20,7 +20,10 @@ const FIXTURE_TIME: &str = "1970-01-01T00:00:00Z";
 
 /// Render the same approved fixture once and reuse its presentation across all output variants.
 fn previews() -> Result<[(String, String); 3]> {
-    let config: Config = toml::from_str(include_str!("../../../config/profile.toml"))?;
+    let config: Config = load_config(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/profile.toml"
+    ))?;
     let snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../config/offline-snapshot.json"))?;
 

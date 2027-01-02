@@ -1,11 +1,13 @@
-//! Render built-in and consumer-authored icons from the documented TOML contract.
+//! Render built-in icons and an icon file in an otherwise unchanged synthetic profile.
 
 use std::{fs, path::PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use serde::Deserialize;
-use sourcefield_core::{Config, IconCatalog, Snapshot, build_state, validate_config};
+use sourcefield_core::{
+    Config, LayoutAssignments, Snapshot, build_state, load_config, read_svg_icon, validate_config,
+    write_configuration,
+};
 use sourcefield_render::{PreparedPresentation, Theme};
 
 /// A new destination keeps example runs from replacing previously reviewed artifacts.
@@ -16,17 +18,14 @@ struct Arguments {
     output: PathBuf,
 }
 
-/// Parse the standalone documentation snippet without introducing another asset loader.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CatalogExample {
-    icons: IconCatalog,
-}
+const ICON: &str = include_str!("../../../examples/icons/orbit.svg");
 
-/// Exercise the documented catalog in an otherwise unchanged synthetic profile.
+/// Select the documented icon in an otherwise unchanged synthetic profile.
 fn example_config() -> Result<Config> {
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml"))?;
-    let catalog: CatalogExample = toml::from_str(include_str!("../../../examples/icons.toml"))?;
+    let mut config: Config = load_config(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/profile.toml"
+    ))?;
     let selections = [
         (
             "builtin:sourcefield",
@@ -45,7 +44,7 @@ fn example_config() -> Result<Config> {
         ("orbit", "Custom icon", "Custom icon", "lab", 44.0),
     ];
 
-    config.icons = catalog.icons;
+    config.icons.insert("orbit".into(), read_svg_icon(ICON)?);
 
     for (project, (icon, label, surface_label, visual, radius)) in
         config.projects.iter_mut().zip(selections)
@@ -78,10 +77,12 @@ fn main() -> Result<()> {
     ];
 
     fs::create_dir(&arguments.output).context("icon preview output must be a new directory")?;
-    fs::write(
-        arguments.output.join("profile.toml"),
-        toml::to_string_pretty(&config)?,
-    )?;
+    let written = write_configuration(config, Vec::new(), &LayoutAssignments::new())?;
+    fs::write(arguments.output.join("profile.toml"), written.profile.text)?;
+    fs::create_dir(arguments.output.join("icons"))?;
+    for (name, text) in written.profile.icons {
+        fs::write(arguments.output.join(format!("icons/{name}.svg")), text)?;
+    }
     fs::write(
         arguments.output.join("profile-state.json"),
         serde_json::to_vec_pretty(&state)?,
@@ -104,7 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn documented_catalog_builds_a_valid_shared_state() {
+    fn documented_icon_builds_a_valid_shared_state() {
         let config = example_config().unwrap();
 
         let state = build_state(&config, &Snapshot::default(), "fixed").unwrap();
@@ -122,15 +123,10 @@ mod tests {
     }
 
     #[test]
-    fn documented_catalog_does_not_allow_arbitrary_svg_attributes() {
-        let source = include_str!("../../../examples/icons.toml").replacen(
-            "stroke = \"accent\"",
-            "onclick = \"alert(1)\"",
-            1,
-        );
+    fn documented_icon_does_not_allow_arbitrary_svg_attributes() {
+        let source = ICON.replacen("<ellipse", "<ellipse onclick=\"alert(1)\"", 1);
 
-        let result = toml::from_str::<CatalogExample>(&source);
-
-        assert!(result.is_err());
+        assert_ne!(source, ICON);
+        assert!(read_svg_icon(&source).is_err());
     }
 }

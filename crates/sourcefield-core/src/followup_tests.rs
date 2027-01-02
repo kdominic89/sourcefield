@@ -1,7 +1,7 @@
 use crate::*;
 
 fn config() -> Config {
-    toml::from_str(include_str!("../../../config/profile.toml")).unwrap()
+    toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap()
 }
 
 fn cache_case() -> (Config, Snapshot, Snapshot) {

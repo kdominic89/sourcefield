@@ -2,7 +2,7 @@
 
 use std::{io::Write, path::Path};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use sourcefield_core::{EffectiveValue, Origin, load_profile};
 
 use crate::{
@@ -29,12 +29,6 @@ pub(crate) async fn show(config: &Path, assets: &Path) -> Result<()> {
         },
     )
     .await?;
-
-    ensure!(
-        !resolved.values.is_empty(),
-        "config show needs a configuration with schema_version = {}",
-        sourcefield_core::AUTHORING_SCHEMA_VERSION
-    );
 
     write(&resolved.values, &mut std::io::stdout().lock()).context("print configuration")
 }

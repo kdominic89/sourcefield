@@ -1,349 +1,143 @@
-schema_version = 1
-
-[collection]
-collect_contributions = false
-collect_private_repository_count = false
-discover_public_repositories = true
-github_organizations = ["sample-labs"]
-include_archived = false
-include_forks = false
-nuget_owner = "sample-labs"
-repository_limit = 100
-visualize_discovered_repositories = false
-
-[[domains]]
-anchor = [
-    900.0,
-    465.0,
-]
-id = "sample-labs"
-kind = "organization"
-label = "sample-labs"
-owner = "sample-labs"
-summary = "Public and private projects."
-
-[presentation]
-main_stack = [
-    "C#",
-    ".NET",
-    "EF Core",
-]
-supporting_stack = [
-    "MySQL",
-    "MariaDB",
-    "PostgreSQL",
-    "SQLite",
-]
+schema_version = 3
 
 [profile]
-display_name = "sample-labs"
-headline = "Libraries and tools for .NET and relational databases."
+variant = "organization"
+username = "sample-labs"
 organization = "sample-labs"
+headline = "Libraries and tools for .NET and relational databases."
 pages_url = "https://sample-labs.github.io/.github/"
 source_url = "https://github.com/sample-labs/.github"
-tagline = "Libraries and tools for .NET and relational databases."
-username = "sample-labs"
-variant = "organization"
+maintainer = { username = "example-maintainer", role = "Administrator & Core Maintainer", url = "https://github.com/example-maintainer" }
 
-[profile.maintainer]
-role = "Administrator & Core Maintainer"
-url = "https://github.com/example-maintainer"
-username = "example-maintainer"
+[collection]
+nuget_owner = "sample-labs"
+collect_contributions = false
 
-[[projects]]
-anchor = [
-    470.0,
-    345.0,
-]
-display_stack = [
-    "C#",
-    ".NET",
-    "EF Core",
-]
-domain = "sample-labs"
-id = "mysql"
-implemented_with = [
-    "csharp",
-    "dotnet",
-]
-label = "Sample.EntityFrameworkCore.MySql"
-label_prefix = "Sample.EntityFrameworkCore."
-radius = 48.0
-repository = "sample-labs/Sample.EntityFrameworkCore.MySql"
-show_in_readme = true
-status = "active"
-summary = "Provider, spatial support & caching"
-surface_label = "MySql"
-visibility = "public"
-visual = "provider"
-weight = 0.8
-
-[[projects]]
-anchor = [
-    1330.0,
-    345.0,
-]
-display_stack = [
-    "C#",
-    ".NET",
-    "EF Core",
-]
-domain = "sample-labs"
-id = "safe-migrations"
-implemented_with = [
-    "csharp",
-    "dotnet",
-]
-label = "Sample.EntityFrameworkCore.SchemaTools"
-label_prefix = "Sample.EntityFrameworkCore."
-radius = 51.0
-repository = "sample-labs/Sample.EntityFrameworkCore.SchemaTools"
-show_in_readme = true
-status = "active"
-summary = "MySQL / MariaDB / PostgreSQL / SQLite"
-surface_label = "SchemaTools"
-visibility = "public"
-visual = "migrations"
-weight = 0.8
-
-[[projects]]
-anchor = [
-    520.0,
-    685.0,
-]
-display_stack = [
-    "C#",
-    ".NET",
-    "JavaScript",
-]
-domain = "sample-labs"
-id = "relational-lab"
-implemented_with = [
-    "csharp",
-    "dotnet",
-    "javascript",
-]
-label = "DatabaseLab"
-radius = 42.0
-show_in_readme = true
-status = "active"
-summary = "A test lab for relational databases"
-surface_label = "DatabaseLab"
-visibility = "private-abstract"
-visual = "lab"
-weight = 0.8
-
-[[projects]]
-anchor = [
-    1280.0,
-    685.0,
-]
-display_stack = [
-    "C#",
-    ".NET",
-    "EF Core",
-]
-domain = "sample-labs"
-id = "nested-set"
-implemented_with = [
-    "csharp",
-    "dotnet",
-]
-label = "Sample.EntityFrameworkCore.TreeModel"
-label_prefix = "Sample.EntityFrameworkCore."
-radius = 48.0
-repository = "sample-labs/Sample.EntityFrameworkCore.TreeModel"
-show_in_readme = true
-status = "active"
-summary = "Ordered hierarchies for EF Core"
-surface_label = "TreeModel"
-visibility = "public"
-visual = "hierarchy"
-weight = 0.8
-
-[[publications]]
-anchor = [
-    76.0,
-    962.0,
-]
-discovery_prefixes = [
-    "Sample.EntityFrameworkCore.MySql",
-    "Sample.Caching.MySql",
-]
-domain = "sample-labs"
-id = "mysql"
-label = "Sample.EntityFrameworkCore.MySql"
-label_prefix = "Sample.EntityFrameworkCore."
-registry = "nuget"
-show_in_readme = true
-summary = "Published NuGet packages."
-surface_label = "Sample.EntityFrameworkCore.MySql"
-technologies = [
-    "csharp",
-    "dotnet",
-]
-
-[[publications.packages]]
-anchor = [
-    92.0,
-    1012.0,
-]
-family = "provider"
-id = "Sample.EntityFrameworkCore.MySql"
-summary = "EF Core provider for MySQL and MariaDB"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.MySql/"
-
-[[publications.packages]]
-anchor = [
-    92.0,
-    1102.0,
-]
-family = "spatial"
-id = "Sample.EntityFrameworkCore.MySql.NetTopologySuite"
-summary = "Spatial support"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.MySql.NetTopologySuite/"
-
-[[publications.packages]]
-anchor = [
-    92.0,
-    1192.0,
-]
-family = "cache"
-id = "Sample.Caching.MySql"
-summary = "Distributed caching with MySQL"
-url = "https://www.nuget.org/packages/Sample.Caching.MySql/"
-
-[[publications]]
-anchor = [
-    650.0,
-    962.0,
-]
-core_label = "Core"
-discovery_prefixes = ["Sample.EntityFrameworkCore.SchemaTools"]
-domain = "sample-labs"
-id = "safe-migrations"
-label = "Sample.EntityFrameworkCore.SchemaTools"
-label_prefix = "Sample.EntityFrameworkCore.SchemaTools."
-registry = "nuget"
-show_in_readme = true
-summary = "Published NuGet packages."
-surface_label = "Sample.EntityFrameworkCore.SchemaTools"
-technologies = [
-    "csharp",
-    "dotnet",
-]
-
-[[publications.packages]]
-anchor = [
-    666.0,
-    1012.0,
-]
-family = "migrations"
-id = "Sample.EntityFrameworkCore.SchemaTools"
-summary = "Core package"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.SchemaTools/"
-
-[[publications.packages]]
-anchor = [
-    666.0,
-    1102.0,
-]
-family = "migrations"
-id = "Sample.EntityFrameworkCore.SchemaTools.MySql"
-summary = "MySQL and MariaDB adapter"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.SchemaTools.MySql/"
-
-[[publications.packages]]
-anchor = [
-    666.0,
-    1192.0,
-]
-family = "migrations"
-id = "Sample.EntityFrameworkCore.SchemaTools.PostgreSql"
-summary = "PostgreSQL adapter"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.SchemaTools.PostgreSql/"
-
-[[publications.packages]]
-anchor = [
-    666.0,
-    1282.0,
-]
-family = "migrations"
-id = "Sample.EntityFrameworkCore.SchemaTools.Sqlite"
-summary = "SQLite adapter"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.SchemaTools.Sqlite/"
-
-[[publications]]
-anchor = [
-    1224.0,
-    962.0,
-]
-discovery_prefixes = [
-    "Sample.TreeModel",
-    "Sample.EntityFrameworkCore.TreeModel",
-]
-domain = "sample-labs"
-id = "nested-set"
-label = "Sample.EntityFrameworkCore.TreeModel"
-label_prefix = "Sample."
-registry = "nuget"
-show_in_readme = true
-summary = "Published NuGet packages."
-surface_label = "Sample.EntityFrameworkCore.TreeModel"
-technologies = [
-    "csharp",
-    "dotnet",
-]
-
-[publications.label_overrides]
-"Sample.TreeModel" = "Sample.TreeModel"
-
-[[publications.packages]]
-anchor = [
-    1240.0,
-    1012.0,
-]
-family = "hierarchy"
-id = "Sample.TreeModel"
-summary = "EF-independent node and bounds contracts"
-url = "https://www.nuget.org/packages/Sample.TreeModel/"
-
-[[publications.packages]]
-anchor = [
-    1240.0,
-    1102.0,
-]
-family = "hierarchy"
-id = "Sample.EntityFrameworkCore.TreeModel"
-summary = "Ordered hierarchies, queries, and mutations"
-url = "https://www.nuget.org/packages/Sample.EntityFrameworkCore.TreeModel/"
-
-[render]
-detail_level = "abstract"
+[readme]
 height = 1462
-motion_seconds = 32
-show_activity_orbit = true
-show_interests_in_readme = false
-show_state_hash = false
-show_technology_labels = true
-width = 1800
 
-[[technologies]]
-affinities = ["sample-labs"]
-category = "language"
-id = "csharp"
-label = "C#"
-show_in_readme = true
+[owner]
+id = "sample-labs"
+summary = "Public and private projects."
+readme_technologies = ["csharp", "dotnet"]
 
-[[technologies]]
-affinities = ["sample-labs"]
-category = "runtime"
-id = "dotnet"
-label = ".NET"
-show_in_readme = true
+[presentation]
+publication_layout = "legacy"
+main_stack = ["C#", ".NET", "EF Core"]
+supporting_stack = ["MySQL", "MariaDB", "PostgreSQL", "SQLite"]
 
-[[technologies]]
-affinities = ["sample-labs"]
-category = "language"
-id = "javascript"
-label = "JavaScript"
+[[projects]]
+id = "mysql"
+name = "MySql"
+prefix = "Sample.EntityFrameworkCore."
+summary = "Provider, spatial support & caching"
+repository = "Sample.EntityFrameworkCore.MySql"
+style = "provider"
+size = 48
+stack = ["C#", ".NET", "EF Core"]
+built = [
+  { with = ["csharp", "dotnet"] },
+]
+
+[projects.packages]
+name = "Sample.EntityFrameworkCore.MySql"
+summary = "Published NuGet packages."
+release_lines = false
+discover = ["Sample.EntityFrameworkCore.MySql", "Sample.Caching.MySql"]
+prefix = "Sample.EntityFrameworkCore."
+known = [
+  { id = "Sample.EntityFrameworkCore.MySql", summary = "EF Core provider for MySQL and MariaDB", family = "provider" },
+  { id = "Sample.EntityFrameworkCore.MySql.NetTopologySuite", summary = "Spatial support", family = "spatial" },
+  { id = "Sample.Caching.MySql", summary = "Distributed caching with MySQL", family = "cache" },
+]
+
+[[projects]]
+id = "safe-migrations"
+name = "SchemaTools"
+prefix = "Sample.EntityFrameworkCore."
+summary = "MySQL / MariaDB / PostgreSQL / SQLite"
+repository = "Sample.EntityFrameworkCore.SchemaTools"
+style = "migrations"
+size = 51
+stack = ["C#", ".NET", "EF Core"]
+built = [
+  { with = ["csharp", "dotnet"] },
+]
+
+[projects.packages]
+name = "Sample.EntityFrameworkCore.SchemaTools"
+summary = "Published NuGet packages."
+release_lines = false
+discover = ["Sample.EntityFrameworkCore.SchemaTools"]
+prefix = "Sample.EntityFrameworkCore.SchemaTools."
+core_name = "Core"
+known = [
+  { id = "Sample.EntityFrameworkCore.SchemaTools", summary = "Core package", family = "migrations" },
+  { id = "Sample.EntityFrameworkCore.SchemaTools.MySql", summary = "MySQL and MariaDB adapter", family = "migrations" },
+  { id = "Sample.EntityFrameworkCore.SchemaTools.PostgreSql", summary = "PostgreSQL adapter", family = "migrations" },
+  { id = "Sample.EntityFrameworkCore.SchemaTools.Sqlite", summary = "SQLite adapter", family = "migrations" },
+]
+
+[[projects]]
+id = "nested-set"
+name = "TreeModel"
+prefix = "Sample.EntityFrameworkCore."
+summary = "Ordered hierarchies for EF Core"
+repository = "Sample.EntityFrameworkCore.TreeModel"
+style = "hierarchy"
+size = 48
+stack = ["C#", ".NET", "EF Core"]
+built = [
+  { with = ["csharp", "dotnet"] },
+]
+
+[projects.packages]
+name = "Sample.EntityFrameworkCore.TreeModel"
+summary = "Published NuGet packages."
+release_lines = false
+discover = ["Sample.TreeModel", "Sample.EntityFrameworkCore.TreeModel"]
+prefix = "Sample."
+known = [
+  { id = "Sample.TreeModel", name = "Sample.TreeModel", summary = "EF-independent node and bounds contracts", family = "hierarchy" },
+  { id = "Sample.EntityFrameworkCore.TreeModel", summary = "Ordered hierarchies, queries, and mutations", family = "hierarchy" },
+]
+
+[[projects]]
+id = "relational-lab"
+name = "DatabaseLab"
+summary = "A test lab for relational databases"
+style = "lab"
+size = 42
+stack = ["C#", ".NET", "JavaScript"]
+built = [
+  { with = ["csharp", "dotnet", "javascript"] },
+]
+
+[order]
+projects = ["mysql", "safe-migrations", "nested-set", "relational-lab"]
+
+[[layout.hubs]]
+id = "sample-labs"
+at = [900, 465]
+slots = [
+  { at = [470, 345] },
+  { at = [1330, 345] },
+  { at = [1280, 685] },
+  { at = [520, 685] },
+]
+
+[layout.groups]
+mysql = [76, 962]
+nested-set = [1224, 962]
+safe-migrations = [650, 962]
+
+[layout.packages]
+"Sample.Caching.MySql" = [92, 1192]
+"Sample.EntityFrameworkCore.MySql" = [92, 1012]
+"Sample.EntityFrameworkCore.MySql.NetTopologySuite" = [92, 1102]
+"Sample.EntityFrameworkCore.SchemaTools" = [666, 1012]
+"Sample.EntityFrameworkCore.SchemaTools.MySql" = [666, 1102]
+"Sample.EntityFrameworkCore.SchemaTools.PostgreSql" = [666, 1192]
+"Sample.EntityFrameworkCore.SchemaTools.Sqlite" = [666, 1282]
+"Sample.EntityFrameworkCore.TreeModel" = [1240, 1102]
+"Sample.TreeModel" = [1240, 1012]

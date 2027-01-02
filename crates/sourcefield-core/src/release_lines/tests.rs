@@ -9,7 +9,7 @@ const ID: &str = "sample.entityframeworkcore.mysql";
 
 fn config() -> Config {
     let mut config: Config =
-        toml::from_str(include_str!("../../../../config/profile.toml")).unwrap();
+        toml::from_str(include_str!("../../fixtures/earlier/profile.toml")).unwrap();
     config.publications[0].family_info = Some(Box::new(PublicationFamily {
         release_policy: true,
         ..Default::default()

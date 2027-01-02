@@ -34,7 +34,7 @@ fn values(states: &[ProfileState]) -> Vec<Value> {
 fn state(at: &str, hash: &str, projects: &[(&str, Option<&str>)], edges: &[&str]) -> ProfileState {
     let config: Config = toml::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../config/profile.toml"
+        "/fixtures/earlier/profile.toml"
     )))
     .unwrap();
     let source = build_state(&config, &Snapshot::default(), at).unwrap();

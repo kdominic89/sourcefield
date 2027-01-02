@@ -6,6 +6,7 @@ import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 # Bootstrap uninstalled tooling so discovery and direct execution share module identities.
 from support import ROOT
@@ -39,7 +40,7 @@ class IconFixtureTests(unittest.TestCase):
             copies = [icon_fixture(source, Path(temporary) / str(index) / source.name)
                       for index, source in enumerate(sources)]
             configurations = [tomllib.loads(copy.read_text()) for copy in copies]
-            manifests = [tomllib.loads((copies[2].parent / item["source"]["path"]).read_text())
+            manifests = [tomllib.loads((copies[2].parent / item["path"]).read_text())
                          for item in configurations[2]["imports"]]
 
             for source, content in originals.items():
@@ -47,15 +48,17 @@ class IconFixtureTests(unittest.TestCase):
 
             for config in configurations[:2] + manifests:
                 self.assertEqual(tuple(project["icon"] for project in config["projects"][:3]), ICON_KEYS)
-                self.assertEqual(config["icons"]["browser-probe"]["radius"], 64)
-                self.assertEqual([element["geometry"]["shape"] for element in
-                                  config["icons"]["browser-probe"]["elements"]],
+
+            for copy in copies:
+                shapes = ElementTree.parse(copy.parent / "icons/browser-probe.svg").getroot()
+                self.assertEqual(shapes.get("data-radius"), "64")
+                self.assertEqual([shape.tag.rpartition("}")[2] for shape in shapes],
                                  ["rect", "circle", "ellipse", "path"])
 
             self.assertEqual(len(manifests), 2)
             self.assertEqual(configurations[2]["imports"], tomllib.loads(originals[sources[2]].decode())["imports"])
-            self.assertEqual([project["radius"] for project in configurations[0]["projects"]],
-                             [project["radius"] for project in
+            self.assertEqual([project["size"] for project in configurations[0]["projects"]],
+                             [project["size"] for project in
                               tomllib.loads(originals[sources[0]].decode())["projects"]])
 
     def test_release_matrix_keeps_legacy_and_requires_both_layouts_for_both_variants(self) -> None:
@@ -81,17 +84,20 @@ class IconFixtureTests(unittest.TestCase):
                         config = tomllib.loads(target.read_text())
 
                         self.assertEqual(config["presentation"]["publication_layout"], layout)
-                        self.assertEqual(config["domains"][0]["icon"], "browser-hub")
-                        self.assertEqual(len(config["icons"]["browser-hub"]["layers"]), 2)
-                        self.assertEqual(len(config["presentation"]["curves"]), 1)
+                        owner = config.get("owner") or config["owners"][0]
+                        self.assertEqual(owner["icon"], "browser-hub")
+                        hub = ElementTree.parse(target.parent / "icons/browser-hub.svg").getroot()
+                        self.assertEqual(len(hub), 2)
+                        slots = [slot for place in config["layout"]["hubs"] for slot in place["slots"]]
+                        self.assertEqual(len([slot for slot in slots if "curve" in slot]), 1)
                         machines = [machine.get("icon") for machine in config["presentation"].get("hardware", [])]
                         self.assertIn(machines, [[], ["server", None, None]])
-                        family = config["publications"][0]
-                        self.assertGreater(len(family["packages"]), 1)
-                        planned = family["family_info"]["planned"][0]["id"]
-                        self.assertNotIn(planned, {item["id"] for item in family["packages"]})
-                        self.assertEqual(len(family["family_info"]["badges"]), 2)
-                        self.assertEqual(family["family_info"]["badges"][1]["package"], planned)
+                        family = self.family(config)
+                        planned = [item["id"] for item in family["known"] if item.get("planned")]
+                        self.assertEqual(len(planned), 1)
+                        self.assertGreater(len(family["known"]), 2)
+                        self.assertEqual(len(family["badges"]), 2)
+                        self.assertEqual(family["badges"][1]["package"], planned[0])
                         self.assertEqual(tuple(project["icon"] for project in config["projects"][:3]), ICON_KEYS)
 
             for source, original in originals.items():
@@ -108,7 +114,7 @@ class IconFixtureTests(unittest.TestCase):
 
             # Assert
             config = tomllib.loads(target.read_text(encoding="utf-8"))
-            badges = config["publications"][0]["family_info"]["badges"]
+            badges = self.family(config)["badges"]
             self.assertEqual(badges[0]["label"], "MySQL 8.0.36 (2024-01-16)")
             self.assertEqual(badges[1]["icon"], "browser-hub")
 
@@ -123,7 +129,7 @@ class IconFixtureTests(unittest.TestCase):
 
             # Assert
             config = tomllib.loads(target.read_text(encoding="utf-8"))
-            badges = config["publications"][0]["family_info"]["badges"]
+            badges = self.family(config)["badges"]
             self.assertEqual(badges[1]["icon"], "builtin:database-safe")
 
     def test_release_snapshots_cover_both_layouts_and_profiles_without_inventing_packages(self) -> None:
@@ -145,8 +151,9 @@ class IconFixtureTests(unittest.TestCase):
                 self.assertEqual(lines[1][0]["frameworks"], [8, 9, 10])
                 observed = {package["id"].lower() for package in data["packages"]}
                 self.assertTrue(all(set(line["versions"]) <= observed for family in lines for line in family))
-                families = tomllib.loads(config.read_text())["publications"]
-                self.assertTrue(all(family["family_info"]["release_policy"] for family in families[:2]))
+                families = [project["packages"] for project in tomllib.loads(config.read_text())["projects"]
+                            if "packages" in project]
+                self.assertEqual([family["release_lines"] for family in families], [True, True, False])
 
     def test_release_snapshot_rejects_an_unverified_package_owner(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -170,6 +177,11 @@ class IconFixtureTests(unittest.TestCase):
                 publication_fixture(ROOT / "config/profile.toml", target, "expanded")
 
             self.assertFalse(target.exists())
+
+    @staticmethod
+    def family(config: dict[str, Any]) -> dict[str, Any]:
+        """Return the first package group, which carries the added cases."""
+        return next(project["packages"] for project in config["projects"] if "packages" in project)
 
     @staticmethod
     def layout_report() -> dict[str, Any]:
@@ -294,7 +306,7 @@ class IconFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "profile.toml"
-            source.write_text('[[imports]]\nid="outside"\n[imports.source]\nkind="local"\npath="../outside.toml"\n')
+            source.write_text('[[imports]]\nid="outside"\npath="../outside.toml"\n')
 
             with self.assertRaisesRegex(ValueError, "must stay beside"):
                 icon_fixture(source, root / "copy/profile.toml")
@@ -305,7 +317,7 @@ class IconFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "profile.toml"
-            source.write_text('[[imports]]\nid="remote"\n[imports.source]\nkind="github"\npath="organization.toml"\n')
+            source.write_text('[[imports]]\nrepository="example-labs/.github"\npath="organization.toml"\n')
 
             with self.assertRaisesRegex(ValueError, "require local"):
                 icon_fixture(source, root / "copy/profile.toml")
@@ -316,7 +328,7 @@ class IconFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "profile.toml"
-            source.write_text("schema_version = 1\n")
+            source.write_text("schema_version = 3\n")
 
             with self.assertRaisesRegex(ValueError, "requires three projects"):
                 icon_fixture(source, root / "copy/profile.toml")

@@ -6,7 +6,7 @@ use crate::{
 
 /// Use the checked-in inventory so legacy identity and publication boundaries stay realistic.
 fn config() -> Config {
-    toml::from_str(include_str!("../../../../config/profile.toml")).unwrap()
+    toml::from_str(include_str!("../../fixtures/earlier/profile.toml")).unwrap()
 }
 
 fn policy(source: RepositoryCaptionSource) -> RepositoryCaptionConfig {
@@ -92,7 +92,7 @@ fn omitted_policy_preserves_legacy_identity_and_serialized_shape() {
 fn omitted_canonical_policy_is_not_serialized() {
     // Arrange
     let manifest =
-        parse_organization(include_str!("../../../../examples/organization.toml")).unwrap();
+        parse_organization(include_str!("../../fixtures/earlier/organization.toml")).unwrap();
 
     // Act
     let serialized = serde_json::to_value(&manifest).unwrap();
@@ -628,7 +628,7 @@ fn canonical_composition_copies_the_policy_to_the_owned_domain() {
     base.publications.clear();
     base.technologies.clear();
     let mut manifest =
-        parse_organization(include_str!("../../../../examples/organization.toml")).unwrap();
+        parse_organization(include_str!("../../fixtures/earlier/organization.toml")).unwrap();
     manifest.repository_caption = Some(RepositoryCaptionConfig {
         public_label: "open".into(),
         private_label: "restricted".into(),
@@ -654,7 +654,7 @@ fn canonical_parser_rejects_invalid_caption_text() {
     // Arrange
     let input = format!(
         "{}\n[repository_caption]\npublic_label = \" leading\"\n",
-        include_str!("../../../../examples/organization.toml")
+        include_str!("../../fixtures/earlier/organization.toml")
     );
 
     // Act
@@ -678,7 +678,7 @@ fn direct_canonical_composition_cannot_bypass_caption_admission() {
     base.publications.clear();
     base.technologies.clear();
     let mut manifest =
-        parse_organization(include_str!("../../../../examples/organization.toml")).unwrap();
+        parse_organization(include_str!("../../fixtures/earlier/organization.toml")).unwrap();
     manifest.repository_caption = Some(RepositoryCaptionConfig {
         suffix: "bad\nline".into(),
         ..RepositoryCaptionConfig::default()
@@ -699,7 +699,7 @@ fn direct_canonical_composition_cannot_bypass_caption_admission() {
 #[test]
 fn authored_validation_rejects_invalid_caption_policy() {
     // Arrange
-    let input = include_str!("../../../../config/profile.toml").replace(
+    let input = include_str!("../../fixtures/earlier/profile.toml").replace(
         "summary = \"Personal projects.\"",
         "summary = \"Personal projects.\"\nrepository_caption = { private_label = \"bad\\nline\" }",
     );

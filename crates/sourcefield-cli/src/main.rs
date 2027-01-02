@@ -11,6 +11,7 @@ mod observations;
 mod polling;
 mod runtime;
 mod settings;
+mod upgrade;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -139,6 +140,14 @@ enum ConfigCommand {
         #[arg(long, default_value = "assets")]
         assets: PathBuf,
     },
+    /// Convert a file of the earlier format, together with the local files that it imports.
+    Upgrade {
+        #[arg(long, default_value = "config/profile.toml")]
+        config: PathBuf,
+        /// Directory with the captured imports and places of the last generation.
+        #[arg(long, default_value = "assets")]
+        assets: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -230,6 +239,10 @@ async fn main() -> Result<()> {
         Command::Config {
             command: ConfigCommand::Show { config, assets },
         } => settings::show(&root.join(config), &root.join(assets)).await,
+
+        Command::Config {
+            command: ConfigCommand::Upgrade { config, assets },
+        } => upgrade::upgrade(&root, &root.join(config), &root.join(assets)),
 
         Command::Validate {
             config,

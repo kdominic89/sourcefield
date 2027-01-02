@@ -27,7 +27,7 @@ provider. The collector does not install a package or run a dependency solver.
 
 ### Follow a tag and pin another release
 
-These two sections can coexist in a schema 2 profile with the `personal` domain.
+These two sections can coexist in a profile with the `personal` domain.
 The npm lookup follows a moving tag. The Maven lookup checks an exact version
 and classifier.
 

@@ -7,7 +7,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use sourcefield_core::{Config, OrganizationImport, OrganizationManifest, OrganizationSource};
+use sourcefield_core::{
+    AuthoredFiles, Config, ImportedContent, OrganizationImport, OrganizationManifest,
+    OrganizationSource, write_configuration,
+};
 use sourcefield_workspace::{Transaction, checked_workspace_root};
 
 /// Resolve selected facts without replacing the consumer's authored import relationships.
@@ -21,10 +24,7 @@ pub(crate) async fn export_from_path(
     let assets = crate::relative_output(root, assets_dir)?;
     validate_asset_prefix(&assets)?;
     let destination = export_destination(destination)?;
-    // This command writes the earlier format and therefore cannot split a current file.
-    let config = sourcefield_core::load_profile(config_path)?
-        .into_complete()
-        .context("extract-organization reads configuration versions 1 and 2 only")?;
+    let profile = sourcefield_core::load_profile(config_path)?;
     let previous = crate::optional_json::<sourcefield_core::LayoutAssignments>(
         &assets_dir.join("layout.json"),
     )?
@@ -36,7 +36,7 @@ pub(crate) async fn export_from_path(
         .parent()
         .context("configuration directory missing")?;
     let resolved = crate::imports::resolve(
-        &config.clone().into(),
+        &profile,
         crate::imports::ResolveOptions {
             root: config_directory,
             previous: &previous,
@@ -46,6 +46,8 @@ pub(crate) async fn export_from_path(
         },
     )
     .await?;
+    let mut organizations = crate::imports::manifests(&resolved.capture)?;
+    let (config, _) = profile.resolve(&mut organizations)?;
     let candidate = prepare_export(&config, &resolved, config_directory, scope, &destination)?;
 
     publish_export(&destination, &assets, candidate)
@@ -53,8 +55,8 @@ pub(crate) async fn export_from_path(
 
 /// Validated authored inputs plus replaceable evidence for the destination's first generation.
 struct ExportCandidate {
-    consumer: Config,
-    manifest: String,
+    consumer: AuthoredFiles,
+    organization: AuthoredFiles,
     capture: crate::imports::ImportCapture,
     layout: sourcefield_core::LayoutAssignments,
 }
@@ -67,19 +69,19 @@ fn prepare_export(
     scope: &str,
     destination: &Path,
 ) -> Result<ExportCandidate> {
-    let (manifest, mut consumer) = if authored.imports.iter().any(|import| import.id == scope) {
-        let selected = resolved
-            .capture
-            .imports
-            .iter()
-            .find(|input| input.id == scope)
-            .context("selected organization is missing from resolved inputs")?;
+    let selected = if authored.imports.iter().any(|import| import.id == scope) {
+        let input = captured_input(resolved, scope)?;
 
-        (selected.manifest.clone(), authored.clone())
+        Some((
+            crate::imports::content(input)?,
+            crate::imports::files(input),
+        ))
     } else {
-        let (manifest, consumer) = split_with_lookup(authored, &resolved.config, scope)?;
-
-        (toml::to_string_pretty(&manifest)?, consumer)
+        None
+    };
+    let (manifest, mut consumer) = match &selected {
+        Some((manifest, _)) => (manifest.clone(), authored.clone()),
+        None => split_with_lookup(authored, &resolved.config, scope)?,
     };
     let source = OrganizationSource::Local {
         path: "organization.toml".into(),
@@ -98,57 +100,88 @@ fn prepare_export(
         });
     }
 
-    let mut capture = crate::imports::ImportCapture {
-        schema_version: resolved.capture.schema_version,
-        imports: Vec::new(),
-    };
-    let mut manifests = Vec::new();
+    let mut contents = Vec::with_capacity(consumer.imports.len());
+    let mut retained = Vec::new();
 
     for import in &mut consumer.imports {
-        let mut input = if import.id == scope {
-            crate::imports::CapturedImport {
-                id: scope.into(),
-                source: import.source.clone(),
-                commit: None,
-                repository: None,
-                digest: sourcefield_io::sha256_bytes(manifest.as_bytes()),
+        if import.id == scope {
+            contents.push(ImportedContent {
                 manifest: manifest.clone(),
-                icons: Default::default(),
-            }
-        } else {
-            resolved
-                .capture
-                .imports
-                .iter()
-                .find(|input| input.id == import.id)
-                .context("retained organization is missing from resolved inputs")?
-                .clone()
-        };
+                rewrite: selected.is_none(),
+            });
+            continue;
+        }
 
-        if import.id != scope
-            && let OrganizationSource::Local { path } = &mut import.source
-        {
+        let mut input = captured_input(resolved, &import.id)?.clone();
+
+        if let OrganizationSource::Local { path } = &mut import.source {
             *path = rebase_local_path(config_directory, destination, path)?;
             input.source = import.source.clone();
         }
 
-        manifests.push(sourcefield_core::parse_organization(&input.manifest)?);
-        capture.imports.push(input);
+        contents.push(ImportedContent {
+            manifest: crate::imports::content(&input)?,
+            rewrite: false,
+        });
+        retained.push(input);
     }
+
+    // All imports take part in the proof, but their facts never become authored copies.
+    let previous = &resolved.layout;
+    let written = write_configuration(consumer.clone(), contents, previous)?;
+    let organization = match selected {
+        Some((_, files)) => files,
+        None => written
+            .organizations
+            .into_iter()
+            .flatten()
+            .next()
+            .context("selected organization was not written")?,
+    };
+    let mut retained = retained.into_iter();
+    let imports = consumer
+        .imports
+        .iter()
+        .filter_map(|import| {
+            if import.id == scope {
+                Some(crate::imports::capture_local(import, &organization))
+            } else {
+                retained.next()
+            }
+        })
+        .collect();
+    let capture = crate::imports::ImportCapture {
+        schema_version: resolved.capture.schema_version,
+        imports,
+    };
 
     // The exported capture must fit the same limits on its next offline replay.
     crate::imports::validate_capture(&capture)?;
 
-    // All retained manifests participate in validation, but their facts never become authored copies.
+    let mut manifests = crate::imports::manifests(&capture)?;
+    let (config, _) = sourcefield_core::parse_profile(&written.profile.text, &written.profile)?
+        .resolve(&mut manifests)?;
     let (_, layout) =
-        sourcefield_core::compose_organizations(&consumer, &manifests, &resolved.layout)?;
+        sourcefield_core::compose_organizations(&config, &manifests, &resolved.layout)?;
 
     Ok(ExportCandidate {
-        consumer,
-        manifest,
+        consumer: written.profile,
+        organization,
         capture,
         layout,
     })
+}
+
+fn captured_input<'a>(
+    resolved: &'a crate::imports::ResolvedImports,
+    id: &str,
+) -> Result<&'a crate::imports::CapturedImport> {
+    resolved
+        .capture
+        .imports
+        .iter()
+        .find(|input| input.id == id)
+        .with_context(|| format!("organization {id} is missing from resolved inputs"))
 }
 
 /// Rebase the path expression, preserving symlinks and parent traversals in the authored suffix.
@@ -209,7 +242,7 @@ fn validate_asset_prefix(assets: &Path) -> Result<()> {
         })
         .context("assets directory requires a normalized relative path")?;
     ensure!(
-        !["profile.toml", "organization.toml"]
+        !["profile.toml", "organization.toml", "icons"]
             .iter()
             .any(|name| first.eq_ignore_ascii_case(name)),
         "assets directory conflicts with an authored export artifact"
@@ -241,7 +274,6 @@ fn export_destination(destination: &Path) -> Result<PathBuf> {
 
 /// Publish authored sources and generated evidence only after complete composition succeeds.
 fn publish_export(destination: &Path, assets: &Path, candidate: ExportCandidate) -> Result<()> {
-    let config_text = toml::to_string_pretty(&candidate.consumer)?;
     let capture = serde_json::to_vec_pretty(&candidate.capture)?;
     let layout = serde_json::to_vec_pretty(&candidate.layout)?;
     let directory = NewExportDirectory::create(destination)?;
@@ -249,8 +281,17 @@ fn publish_export(destination: &Path, assets: &Path, candidate: ExportCandidate)
     let mut transaction = Transaction::begin(&root)?;
 
     // Authored sources survive omission; captures and layout must be replaceable on the next generation.
-    transaction.stage_authored("profile.toml", config_text.as_bytes(), None)?;
-    transaction.stage_authored("organization.toml", candidate.manifest.as_bytes(), None)?;
+    transaction.stage_authored("profile.toml", candidate.consumer.text.as_bytes(), None)?;
+    transaction.stage_authored(
+        "organization.toml",
+        candidate.organization.text.as_bytes(),
+        None,
+    )?;
+
+    for (name, text) in shared_icons(candidate.consumer.icons, candidate.organization.icons)? {
+        transaction.stage_authored(format!("icons/{name}.svg"), text.as_bytes(), None)?;
+    }
+
     transaction.stage(assets.join("import-capture.json"), &capture)?;
     transaction.stage(assets.join("layout.json"), &layout)?;
     transaction.validate()?;
@@ -258,6 +299,25 @@ fn publish_export(destination: &Path, assets: &Path, candidate: ExportCandidate)
     directory.keep();
 
     Ok(())
+}
+
+/// Both exported files use the same icon directory, so equal names must mean equal artwork.
+fn shared_icons(
+    mut icons: BTreeMap<String, String>,
+    others: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    for (name, text) in others {
+        if let Some(other) = icons.get(&name) {
+            ensure!(
+                *other == text,
+                "the profile and the organization both use the icon name {name} for different artwork"
+            );
+        }
+
+        icons.insert(name, text);
+    }
+
+    Ok(icons)
 }
 
 /// Exercise inline export without filesystem import resolution in local unit tests.
@@ -532,6 +592,8 @@ fn split_with_lookup(
         technology.affinities.retain(|affinity| affinity != scope);
     }
 
+    qualify_order(config, &mut consumer, scope);
+
     let technologies = config
         .technologies
         .iter()
@@ -617,6 +679,50 @@ fn split_with_lookup(
     };
 
     Ok((manifest, consumer))
+}
+
+/// Content that moved to the organization keeps its place under its new name.
+fn qualify_order(config: &Config, consumer: &mut Config, scope: &str) {
+    let moved: BTreeSet<_> = config
+        .projects
+        .iter()
+        .filter(|item| item.domain == scope)
+        .map(|item| format!("project:{}", item.id))
+        .chain(
+            config
+                .publications
+                .iter()
+                .filter(|item| item.domain == scope)
+                .map(|item| format!("publication:{}", item.id)),
+        )
+        .chain(
+            config
+                .distributions
+                .iter()
+                .filter(|item| item.domain == scope)
+                .map(|item| format!("section:{}", item.id)),
+        )
+        .chain(
+            config
+                .technologies
+                .iter()
+                .filter(|item| !consumer.technologies.iter().any(|own| own.id == item.id))
+                .map(|item| format!("technology:{}", item.id)),
+        )
+        .collect();
+    let order = &mut consumer.presentation.order;
+
+    for id in order
+        .projects
+        .iter_mut()
+        .chain(&mut order.release_lines)
+        .chain(&mut order.technologies)
+        .filter(|id| moved.contains(*id))
+    {
+        if let Some((kind, name)) = id.split_once(':') {
+            *id = format!("{kind}:{scope}/{}", local_id(scope, name));
+        }
+    }
 }
 
 /// Keep one namespace boundary when exporting either authored or already composed content.
@@ -1040,7 +1146,10 @@ mod tests {
     }
 
     fn config() -> Config {
-        toml::from_str(include_str!("../../../config/profile.toml")).unwrap()
+        toml::from_str(include_str!(
+            "../../sourcefield-core/fixtures/earlier/profile.toml"
+        ))
+        .unwrap()
     }
 
     fn normalized_endpoint(value: &str) -> String {

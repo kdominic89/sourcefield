@@ -18,7 +18,7 @@ mod tests;
 pub use builtins::builtin_icon;
 pub use layers::*;
 pub use packages::compose_package_icon;
-pub use svg::{MAX_SVG_ICON_BYTES, read_svg_icon};
+pub use svg::{MAX_SVG_ICON_BYTES, read_svg_icon, write_svg_icon};
 pub(crate) use validation::validate_icon_id;
 pub use validation::{
     validate_icon_catalog, validate_icon_reference, validate_icon_usage, validate_local_icon_id,

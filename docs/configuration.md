@@ -1,8 +1,8 @@
 # Configuration and content lifecycle
 
-`config/profile.toml` is consumer-owned TOML. Use `schema_version = 2` for a profile or
-organization manifest that declares distributions. Version 1 remains readable for files
-without distributions. The Rust `Config` and `OrganizationManifest` types document every
+`config/profile.toml` is consumer-owned TOML with `schema_version = 3`. Run
+[`sourcefield config upgrade`](operations.md#convert-earlier-configuration-files) once for a file
+with version 1 or 2, because generation reads only the current format. The Rust `Config` and `OrganizationManifest` types document every
 supported field. Unknown fields, unsupported versions,
 duplicate identities, invalid references and stale explicit layout overrides are errors.
 `examples/organization.toml` is synthetic canonical organization content.
@@ -65,9 +65,8 @@ its description or access to private implementation details.
 
 ## Add a distribution section
 
-For a first preview, use a copy of the [sample profile](../config/profile.toml). Change its
-first line to `schema_version = 2`, then append this section. The sample already has a
-`personal` domain. Replace the illustrative names with public packages you intend to list.
+For a first preview, use a copy of the [sample profile](../config/profile.toml) and append this
+section. The sample already has a `personal` domain. Replace the illustrative names with public packages you intend to list.
 
 ```toml
 [[distributions]]
@@ -99,8 +98,7 @@ live qualification command.
   existing public project ID in that domain. A shared family name alone does not establish
   a repository relationship.
 - In an organization manifest, omit `domain` or use the manifest's own ID. Keep `id`,
-  `family` and `project` local. Composition qualifies all three and sets the resolved
-  configuration version to 2. Package names and selectors keep their provider spelling.
+  `family` and `project` local. Composition qualifies all three. Package names and selectors keep their provider spelling.
   See [one project with two sections](families.md#one-project-with-two-sections).
 - The only supported `source` is `"public"`, also the default. Choose a provider and
   native `name` instead of supplying a registry URL. A canonical name may occur once per

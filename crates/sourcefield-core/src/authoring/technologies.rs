@@ -175,7 +175,13 @@ impl Settings {
             result.push(TechnologyConfig {
                 affinities: owners,
                 cross_domain: shared,
-                show_in_readme: readme.contains(&mention.id),
+                // Nobody else can decide about a technology that only the imports name.
+                show_in_readme: readme.contains(&mention.id)
+                    || (mention.line == 0
+                        && organizations
+                            .iter()
+                            .flat_map(|item| &item.technologies)
+                            .any(|item| item.id == mention.id && item.show_in_readme)),
                 id: mention.id,
                 label: definition.label,
                 category: definition.category,

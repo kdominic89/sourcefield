@@ -18,55 +18,48 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from fixture_support import write_readme
 
-PROFILE = """schema_version = 2
+PROFILE = """schema_version = 3
+
 [profile]
 variant = "personal"
 username = "owner"
-display_name = "Example"
 organization = "example"
 headline = "Public tools"
-tagline = "Synthetic inventory"
 pages_url = "https://owner.github.io/demo/"
 source_url = "https://github.com/owner/demo"
-[collection]
-github_user = "owner"
-[render]
+
+[readme]
 width = 1800
 height = 1680
 """
-DOMAIN = """
-[[domains]]
+OWNER = """
+[owner]
 id = "owner"
-owner = "owner"
-kind = "account"
-label = "Example"
-anchor = [460.0, 520.0]
 summary = "Synthetic profile"
 """
 IMPORT = """
 [[imports]]
-id = "example"
-[imports.source]
-kind = "local"
 path = "organization.toml"
 """
-MANIFEST = """schema_version = 2
+MANIFEST = """schema_version = 3
+
+[organization]
 id = "example"
-owner = "example"
-label = "Example"
 summary = "Synthetic profile"
 """
 PROJECT = """
 [[projects]]
 id = "demo"
-label = "Example CLI"
-surface_label = "CLI"
-visibility = "public"
-status = "active"
-visual = "project"
+name = "CLI"
+full_name = "Example CLI"
 summary = "Synthetic project"
-repository = "example/demo"
-show_in_readme = true
+repository = "demo"
+"""
+LAYOUT = """
+[[layout.hubs]]
+id = "owner"
+at = [460, 520]
+slots = [{ at = [780, 520] }]
 """
 REPORT = """
 [distributions.members.report]
@@ -237,11 +230,10 @@ def exercise(root: Path, binary: Path, runtime: Path | None, cases: dict, import
     inventory = "".join(binding(provider, rows, modes[index % 4], imported)
                         for index, (provider, rows) in enumerate(cases.items()))
     if imported:
-        path.write_text(PROFILE.replace("schema_version = 2", "schema_version = 1") + IMPORT)
+        path.write_text(PROFILE + IMPORT)
         (directory / "organization.toml").write_text(MANIFEST + PROJECT + inventory)
     else:
-        position = 'domain = "owner"\nanchor = [780.0, 520.0]\n'
-        path.write_text(PROFILE + DOMAIN + PROJECT + position + inventory)
+        path.write_text(PROFILE + OWNER + PROJECT + inventory + LAYOUT)
 
     snapshot.write_text('{"schema_version":1}')
     write_readme(root / "README.md", path)

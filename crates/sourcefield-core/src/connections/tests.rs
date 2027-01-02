@@ -7,7 +7,7 @@ const DATE: &str = "2026-10-01T00:00:00Z";
 /// One project with a package group, one plain reference and two spare technologies.
 fn fixture() -> OrganizationManifest {
     let mut manifest: OrganizationManifest =
-        toml::from_str(include_str!("../../../../examples/organization.toml")).unwrap();
+        toml::from_str(include_str!("../../fixtures/earlier/organization.toml")).unwrap();
 
     for id in ["postgresql", "sqlite"] {
         let mut technology = manifest.technologies[0].clone();
@@ -29,7 +29,7 @@ fn connection(technology: &str, role: ConnectionRole, purpose: &str) -> Connecti
 }
 
 fn compose(manifest: &OrganizationManifest) -> Result<Config, ValidationError> {
-    let base = toml::from_str(include_str!("../../../../config/profile.toml")).unwrap();
+    let base = toml::from_str(include_str!("../../fixtures/earlier/profile.toml")).unwrap();
 
     compose_organizations(
         &base,
@@ -163,7 +163,8 @@ fn shared_technology_binding_moves_the_connection() {
         ConnectionRole::ImplementedWith,
         "Query engine",
     )];
-    let mut base: Config = toml::from_str(include_str!("../../../../config/profile.toml")).unwrap();
+    let mut base: Config =
+        toml::from_str(include_str!("../../fixtures/earlier/profile.toml")).unwrap();
     base.shared_technologies
         .insert("example-labs/rust".into(), "rust".into());
 

@@ -6,7 +6,7 @@
 use std::{error::Error, hint::black_box, sync::atomic::Ordering, time::Instant};
 
 use sourcefield_core::{
-    Config, PackageSnapshot, Snapshot, build_prepared_state, prepare_profile,
+    Config, PackageSnapshot, Snapshot, build_prepared_state, load_config, prepare_profile,
     render_package_readme_prepared, render_project_readme,
 };
 
@@ -23,7 +23,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("iteration count must be positive".into());
     }
 
-    let config: Config = toml::from_str(include_str!("../../../config/profile.toml"))?;
+    let config: Config = load_config(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/profile.toml"
+    ))?;
     let snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../config/offline-snapshot.json"))?;
 

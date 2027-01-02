@@ -3,7 +3,7 @@ use crate::{Config, PackageSnapshot, ReleaseLine, Snapshot, SnapshotMode, build_
 
 const CONFIG: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../config/profile.toml"
+    "/fixtures/earlier/profile.toml"
 ));
 
 /// A state with two synthetic NuGet packages and no other package or project.

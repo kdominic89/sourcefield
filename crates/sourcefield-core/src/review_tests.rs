@@ -1,7 +1,7 @@
 use crate::*;
 
 fn config() -> Config {
-    toml::from_str(include_str!("../../../config/profile.toml")).unwrap()
+    toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap()
 }
 
 fn snapshot() -> Snapshot {
@@ -91,7 +91,7 @@ fn empty_organizations_reserve_distinct_regions() {
     value.technologies.clear();
     value.collection.github_organizations.clear();
     let mut first: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+        toml::from_str(include_str!("../fixtures/earlier/organization.toml")).unwrap();
     first.projects.clear();
     first.publications.clear();
     first.technologies.clear();
@@ -140,7 +140,7 @@ fn imported_invalid_package_is_rejected_during_composition() {
     value.technologies.clear();
     value.collection.github_organizations.clear();
     let mut manifest: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+        toml::from_str(include_str!("../fixtures/earlier/organization.toml")).unwrap();
     manifest.publications[0].packages[0].id = "<!-- sourcefield:packages:end -->".into();
 
     // Act

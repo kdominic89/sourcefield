@@ -6,7 +6,7 @@ use crate::{Config, Snapshot, build_state, validate_config, validate_state};
 const DATE: &str = "2026-10-01T00:00:00Z";
 
 fn fixture() -> (Config, Snapshot) {
-    let source = include_str!("../../../../config/profile.toml").replacen(
+    let source = include_str!("../../fixtures/earlier/profile.toml").replacen(
         "schema_version = 1",
         "schema_version = 2",
         1,
@@ -252,7 +252,7 @@ fn documentation_binds_the_two_sections_to_one_organization_project() {
         .split_once("```")
         .unwrap()
         .0;
-    let base = include_str!("../../../../examples/organization.toml").replacen(
+    let base = include_str!("../../fixtures/earlier/organization.toml").replacen(
         "schema_version = 1",
         "schema_version = 2",
         1,

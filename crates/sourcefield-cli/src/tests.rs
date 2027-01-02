@@ -265,149 +265,6 @@ fn legacy_state_requires_explicit_migration() {
     assert!(result.is_err());
 }
 
-/// Install history through the production candidate and ownership transaction.
-fn publish_history(
-    root: &Path,
-    current: &ProfileState,
-    limit: usize,
-) -> Result<sourcefield_workspace::CommitReport> {
-    let mut transaction = Transaction::begin(root)?;
-
-    stage_history(
-        &mut transaction,
-        root,
-        Path::new("docs"),
-        (current, &document_bytes(current, false).unwrap()),
-        HistoryRetention {
-            limit,
-            daily_days: None,
-        },
-        true,
-        false,
-    )?;
-    transaction.validate()?;
-
-    transaction.commit()
-}
-
-#[test]
-fn repeated_history_preserves_original_archive_and_index_bytes() {
-    let directory = TemporaryDirectory::new();
-    let mut current = state();
-    publish_history(&directory.0, &current, 2).unwrap();
-    let index_path = directory.0.join("docs/history/index.json");
-    let archive_path = directory.0.join("docs/history").join(format!(
-        "{}.json",
-        current.semantic_hash.to_ascii_lowercase()
-    ));
-
-    let original_index = fs::read(&index_path).unwrap();
-    let original_archive = fs::read(&archive_path).unwrap();
-    current.generated_at = "2026-09-06T12:00:00Z".into();
-
-    publish_history(&directory.0, &current, 2).unwrap();
-
-    assert_eq!(fs::read(index_path).unwrap(), original_index);
-    assert_eq!(fs::read(archive_path).unwrap(), original_archive);
-}
-
-#[test]
-fn corrupted_index_does_not_change_archives() {
-    let directory = TemporaryDirectory::new();
-    let history = directory.0.join("docs/history");
-    fs::create_dir_all(&history).unwrap();
-    fs::write(history.join("index.json"), "{broken").unwrap();
-    fs::write(history.join("unrelated.json"), "preserve").unwrap();
-
-    let result = publish_history(&directory.0, &state(), 1);
-
-    assert!(result.is_err());
-    assert_eq!(
-        fs::read_to_string(history.join("index.json")).unwrap(),
-        "{broken"
-    );
-    assert_eq!(
-        fs::read_to_string(history.join("unrelated.json")).unwrap(),
-        "preserve"
-    );
-    assert!(!directory.0.join(".sourcefield-owned.json").exists());
-}
-
-#[test]
-fn retention_removes_only_expired_owned_archives() {
-    let directory = TemporaryDirectory::new();
-    let mut oldest = state();
-    oldest.semantic_hash = "1111111111111111".into();
-    oldest.generated_at = "2026-09-01T12:00:00Z".into();
-    publish_history(&directory.0, &oldest, 2).unwrap();
-    let mut retained = oldest.clone();
-    retained.semantic_hash = "2222222222222222".into();
-    retained.generated_at = "2026-09-02T12:00:00Z".into();
-    publish_history(&directory.0, &retained, 2).unwrap();
-    let history = directory.0.join("docs/history");
-    fs::write(history.join("unindexed.json"), "authored recovery evidence").unwrap();
-    let mut newest = retained.clone();
-    newest.semantic_hash = "3333333333333333".into();
-    newest.generated_at = "2026-09-03T12:00:00Z".into();
-
-    let report = publish_history(&directory.0, &newest, 2).unwrap();
-
-    let index = load_history(&history).unwrap();
-    assert_eq!(report.removed, 1);
-    assert_eq!(
-        index
-            .states
-            .iter()
-            .map(|entry| entry.hash.as_str())
-            .collect::<Vec<_>>(),
-        vec!["3333333333333333", "2222222222222222"]
-    );
-    assert!(!history.join("1111111111111111.json").exists());
-    assert!(history.join("2222222222222222.json").exists());
-    assert!(history.join("3333333333333333.json").exists());
-    assert_eq!(
-        fs::read_to_string(history.join("unindexed.json")).unwrap(),
-        "authored recovery evidence"
-    );
-}
-
-#[test]
-fn corrupt_retained_archive_prevents_new_history_publication() {
-    let directory = TemporaryDirectory::new();
-    let mut current = state();
-    publish_history(&directory.0, &current, 2).unwrap();
-    let history = directory.0.join("docs/history");
-    let index_before = fs::read(history.join("index.json")).unwrap();
-    let manifest_before = fs::read(directory.0.join(".sourcefield-owned.json")).unwrap();
-    let archive = history.join(format!(
-        "{}.json",
-        current.semantic_hash.to_ascii_lowercase()
-    ));
-
-    fs::write(&archive, b"{invalid archive").unwrap();
-    current.semantic_hash = "4444444444444444".into();
-
-    let result = publish_history(&directory.0, &current, 2);
-
-    assert!(result.is_err());
-    assert_eq!(fs::read(archive).unwrap(), b"{invalid archive");
-    assert_eq!(fs::read(history.join("index.json")).unwrap(), index_before);
-    assert_eq!(
-        fs::read(directory.0.join(".sourcefield-owned.json")).unwrap(),
-        manifest_before
-    );
-    assert!(!history.join("4444444444444444.json").exists());
-}
-
-#[test]
-fn history_traversal_is_rejected() {
-    let name = "../0123456789abcdef.json";
-
-    let result = validate_history_name("0123456789ABCDEF", name);
-
-    assert!(result.is_err());
-}
-
 #[test]
 fn canonical_svg_is_accepted() {
     let current = state();
@@ -747,45 +604,29 @@ fn generated_live_history_round_trips_producer_metadata() {
     let current = build_state(&config, &snapshot, "2026-10-03T12:00:00Z").unwrap();
 
     let mut transaction = Transaction::begin(&directory.0).unwrap();
-    stage_history(
+    history::stage(
         &mut transaction,
         &directory.0,
         Path::new("docs"),
-        (&current, &document_bytes(&current, false).unwrap()),
-        HistoryRetention {
-            limit: 256,
-            daily_days: Some(90),
-        },
-        true,
+        Some(&current),
         false,
     )
     .unwrap();
     transaction.commit().unwrap();
-    let index = load_history(&directory.0.join("docs/history")).unwrap();
+    let history = directory.0.join("docs/history");
+    let mut states = Vec::new();
+    history::load(&history, |state| states.push(state)).unwrap();
 
     // An explicit test-only export lets the browser consume the exact production writer output.
     if let Some(output) = env::var_os("SOURCEFIELD_TEST_HISTORY_OUTPUT") {
         let output = PathBuf::from(output);
         fs::create_dir_all(&output).unwrap();
-        for file in ["index.json", "timeline.json", &index.states[0].file] {
-            fs::copy(
-                directory.0.join("docs/history").join(file),
-                output.join(file),
-            )
-            .unwrap();
-        }
+        fs::copy(history.join("history.jsonl"), output.join("history.jsonl")).unwrap();
     }
-    assert_eq!(index.states.len(), 1);
-    assert_eq!(index.states[0].hash, current.semantic_hash);
-    assert!(
-        current
-            .semantic_hash
-            .chars()
-            .any(|value| matches!(value, 'A'..='F'))
-    );
+    assert_eq!(states.len(), 1);
     assert_eq!(
-        index.states[0].file,
-        format!("{}.json", current.semantic_hash.to_ascii_lowercase())
+        serde_json::to_vec(&states[0]).unwrap(),
+        serde_json::to_vec(&current).unwrap()
     );
 }
 
@@ -955,75 +796,6 @@ async fn strict_warning_preserves_every_owned_file() {
 
     assert!(result.is_err());
     assert_eq!(actual_owned_digests(&directory.0), before);
-}
-
-/// Write a history directory that only the reader sees.
-fn write_history(directory: &Path, entries: usize) {
-    let mut index = HistoryIndex::default();
-    let mut current = state();
-    let first = OffsetDateTime::parse("2026-09-01T00:00:00Z", &Rfc3339).unwrap();
-
-    fs::create_dir_all(directory).unwrap();
-
-    for ordinal in 0..entries {
-        current.semantic_hash = format!("{ordinal:016X}");
-        current.generated_at = (first + time::Duration::seconds(ordinal as i64))
-            .format(&Rfc3339)
-            .unwrap();
-
-        let file = format!("{}.json", current.semantic_hash.to_ascii_lowercase());
-        fs::write(directory.join(&file), serde_json::to_vec(&current).unwrap()).unwrap();
-        index.states.push(HistoryEntry {
-            state_schema: None,
-            hash: current.semantic_hash.clone(),
-            generated_at: current.generated_at.clone(),
-            file,
-            node_count: current.nodes.len(),
-            edge_count: current.edges.len(),
-        });
-    }
-
-    fs::write(
-        directory.join("index.json"),
-        serde_json::to_vec(&index).unwrap(),
-    )
-    .unwrap();
-}
-
-#[test]
-fn the_reader_accepts_exactly_the_configurable_maximum() {
-    let directory = TemporaryDirectory::new();
-    let maximum = sourcefield_core::MAX_HISTORY_ENTRIES;
-    let full = directory.0.join("full");
-    let excess = directory.0.join("excess");
-
-    write_history(&full, maximum);
-    write_history(&excess, maximum + 1);
-
-    assert_eq!(load_history(&full).unwrap().states.len(), 1_024);
-    assert!(load_history(&excess).is_err());
-}
-
-#[test]
-fn a_full_history_replaces_its_oldest_owned_archive() {
-    let directory = TemporaryDirectory::new();
-    let mut current = state();
-
-    for ordinal in 0..8 {
-        current.semantic_hash = format!("{ordinal:016X}");
-        current.generated_at = format!("2026-09-0{}T00:00:00Z", ordinal + 1);
-        publish_history(&directory.0, &current, 8).unwrap();
-    }
-
-    current.semantic_hash = "FFFFFFFFFFFFFFFF".into();
-    current.generated_at = "2026-10-01T00:00:00Z".into();
-    let report = publish_history(&directory.0, &current, 8).unwrap();
-
-    let history = directory.0.join("docs/history");
-    assert_eq!(load_history(&history).unwrap().states.len(), 8);
-    assert_eq!(report.removed, 1);
-    assert!(!history.join("0000000000000000.json").exists());
-    assert!(history.join("ffffffffffffffff.json").exists());
 }
 
 /// Exercise opt-in precedence and disclosure through the real generation transaction.
@@ -1975,45 +1747,4 @@ fn fixture_access() -> CollectionAccess {
         refresh_at: Some(OffsetDateTime::parse("2026-10-02T00:00:00Z", &Rfc3339).unwrap()),
         ..Default::default()
     }
-}
-
-#[test]
-fn adding_a_distribution_indexes_both_schemas_without_rewriting_archives() {
-    // Arrange
-    let directory = TemporaryDirectory::new();
-    let original = state();
-    publish_history(&directory.0, &original, 3).unwrap();
-    let history = directory.0.join("docs/history");
-    let archive = history.join(format!(
-        "{}.json",
-        original.semantic_hash.to_ascii_lowercase()
-    ));
-    let before = fs::read(&archive).unwrap();
-    let mut config = fixture_config();
-    config.version = 2;
-    config.distributions.push(
-        toml::from_str(
-            r#"
-        id = "toolkit"
-        domain = "personal"
-        provider = "npm"
-        family = "ui"
-        label = "Public modules"
-        members = [{ name = "toolkit", planned = true }]
-    "#,
-        )
-        .unwrap(),
-    );
-    let current = build_state(&config, &Snapshot::default(), "2026-09-06T12:00:00Z").unwrap();
-
-    // Act
-    publish_history(&directory.0, &current, 3).unwrap();
-
-    // Assert
-    let index = load_history(&history).unwrap();
-    assert_eq!(index.schema_version, 4);
-    assert_eq!(index.states.len(), 2);
-    assert_eq!(index.states[0].state_schema, Some(4));
-    assert_eq!(index.states[1].state_schema, Some(3));
-    assert_eq!(fs::read(archive).unwrap(), before);
 }

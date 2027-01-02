@@ -11,11 +11,10 @@ from pathlib import Path
 from sourcefield_tools.artifacts import digest_file, load_json, require
 from sourcefield_tools.authoring import organization_view
 from sourcefield_tools.distributions import validate_distributions, validate_package_totals, validate_sections
-from sourcefield_tools.observations import timestamp, validate_projection_inputs, validate_snapshot
+from sourcefield_tools.history import read_history
+from sourcefield_tools.observations import validate_projection_inputs, validate_snapshot
 from sourcefield_tools.timeline import validate_timeline
 
-# Same bound as MAX_HISTORY_ENTRIES in the Rust core and the browser runtime.
-MAX_HISTORY_ENTRIES = 1_024
 ROLES = {
     "resolved-config.json", "source-snapshot.json", "render-snapshot.json",
     "import-capture.json", "layout.json", "profile-state.json",
@@ -33,58 +32,36 @@ def safe_link(node: dict) -> bool:
             and not {"", ".", ".."}.intersection(url.removesuffix("/").split("/")[3:]))
 
 
-def _archive(index: int, entry: dict, directory: Path, seen: set[str]) -> None:
-    """Resolve only a canonical archive basename derived from the semantic identity."""
-    fields = {"hash", "generated_at", "file", "node_count", "edge_count"}
-    if index == 4:
-        fields.add("state_schema")
-
-    schema = entry.get("state_schema", 3)
-    require(set(entry) == fields and type(schema) is int and schema in (3, 4), "invalid archive metadata")
-    identity = entry["hash"]
-    require(re.fullmatch("[0-9A-F]{16}", identity) and identity not in seen
-            and entry["file"] == identity.lower() + ".json", "invalid or duplicate archive identity")
-    seen.add(identity)
-    timestamp(entry["generated_at"])
-    state = load_json(directory / entry["file"])
-    require(state["schema_version"] == schema and state["semantic_hash"] == identity
-            and state["generated_at"] == entry["generated_at"], "archive identity mismatch")
-    for field, key, limit in (("node_count", "nodes", 512), ("edge_count", "edges", 8192)):
-        require(type(entry[field]) is int and isinstance(state[key], list)
-                and len(state[key]) == entry[field] <= limit, "archive graph count mismatch")
+def _recorded(state: dict) -> None:
+    """Check an earlier state on its own, because it may belong to a different layout."""
+    require(type(state["schema_version"]) is int and state["schema_version"] in (3, 4)
+            and re.fullmatch("[0-9A-F]{16}", state["semantic_hash"]), "invalid history state")
+    require(len(state["nodes"]) <= 512 and len(state["edges"]) <= 8192, "history graph is too large")
 
     ids = {node["id"] for node in state["nodes"]}
-    require(len(ids) == entry["node_count"] and all(edge["from"] in ids and edge["to"] in ids
-                                                   for edge in state["edges"]), "invalid archive graph")
+    require(len(ids) == len(state["nodes"]) and all(edge["from"] in ids and edge["to"] in ids
+                                                    for edge in state["edges"]), "invalid history graph")
     for node in state["nodes"]:
         require(all(math.isfinite(node[key]) for key in ("x", "y", "radius")) and node["radius"] > 0,
-                "invalid archive geometry")
+                "invalid history geometry")
         if node.get("url") is not None:
-            require(node.get("visibility") != "private-abstract" and safe_link(node), "unsafe archive link")
+            require(node.get("visibility") != "private-abstract" and safe_link(node), "unsafe history link")
 
     validate_sections(state)
     validate_package_totals(state)
 
 
 def validate_history(directory: Path) -> None:
-    """Retained history is immutable and may refer to a different generation's layout."""
+    """Restore and check every earlier state and the daily numbers."""
     require(not directory.is_symlink(), "history cannot be a symbolic link")
-    path = directory / "index.json"
     if not directory.exists():
         return
 
-    index = load_json(path)
-    schema = index["schema_version"]
-    fields = {"schema_version", "states"} | ({"timeline"} if "timeline" in index else set())
-    require(set(index) == fields and type(schema) is int and schema in (3, 4)
-            and isinstance(index["states"], list) and len(index["states"]) <= MAX_HISTORY_ENTRIES, "unsupported history index")
-    seen = set()
-    for entry in index["states"]:
-        _archive(schema, entry, directory, seen)
+    *states, timeline = read_history(directory / "history.jsonl")
+    for state in states:
+        _recorded(state)
 
-    if "timeline" in index:
-        require(index["timeline"] == "timeline.json", "unsupported history timeline name")
-        validate_timeline(load_json(directory / "timeline.json"))
+    validate_timeline(timeline)
 
 
 def _resolved_distribution(authored: dict, scope: str = "") -> dict:

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import math
 import re
 import tomllib
 import unittest
@@ -12,9 +13,10 @@ from pathlib import Path
 from support import ROOT, temporary_workspace
 
 import validate_artifact as validator
-from sourcefield_tools import captures
+from sourcefield_tools import captures, history
 from sourcefield_tools.distributions import validate_destination, validate_section_readme
 from sourcefield_tools.observations import release_rank, validate_projection_inputs, validate_snapshot
+from sourcefield_tools.timeline import validate_timeline
 
 
 def section() -> dict:
@@ -41,23 +43,27 @@ def state_fixture() -> dict:
     }
 
 
-def save_history(directory: Path, state: dict) -> dict:
-    """Index a legacy and a new archive side by side."""
-    previous = dict(state, schema_version=3, semantic_hash="B" * 16)
+def history_line(state: dict, **fields) -> dict:
+    """Write a state in full, so that a test can also publish one that the generator would refuse."""
+    collections = {"nodes", "edges", "packages", "activity", "sections"}
+    entries = {name: value for name, value in state.items() if name not in collections | {"generated_at"}}
+    for name in collections:
+        entries |= {f"{name}/{index}": value for index, value in enumerate(state.get(name, []))}
+
+    return {"at": state["generated_at"], "set": entries, "day": {}} | fields
+
+
+def save_history(directory: Path, state: dict) -> None:
+    """Record a legacy state and a new one in the same file."""
+    previous = dict(state, schema_version=3, semantic_hash="B" * 16, generated_at="2025-12-31T00:00:00Z")
     previous["stats"] = {"package_count": 0}
     del previous["sections"]
-    index = {"schema_version": 4, "states": []}
-    for item in (previous, state):
-        name = f'{item["semantic_hash"].lower()}.json'
-        (directory / name).write_text(json.dumps(item))
-        index["states"].append({
-            "hash": item["semantic_hash"], "generated_at": item["generated_at"], "file": name,
-            "node_count": 1, "edge_count": 1, "state_schema": item["schema_version"],
-        })
+    write_lines(directory, [history_line(previous, version=1), history_line(state)])
 
-    (directory / "index.json").write_text(json.dumps(index))
 
-    return index
+def write_lines(directory: Path, lines: list[dict]) -> None:
+    """Publish the lines of a history file."""
+    (directory / "history.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
 
 
 class DistributionChecks(unittest.TestCase):
@@ -429,91 +435,83 @@ class DistributionChecks(unittest.TestCase):
 
 
 class HistoryChecks(unittest.TestCase):
-    """Archive selection is derived from the index's explicit path and schema contract."""
+    """Every recorded state is restored and checked on its own."""
 
     def test_mixed_history(self):
-        """Keep both immutable archive versions."""
-        # Arrange
+        """Read both state schemas from one file."""
         with temporary_workspace() as directory:
             save_history(directory, state_fixture())
 
-            # Act
             validator.validate_history(directory)
 
-            # Assert
-            self.assertEqual(len(list(directory.glob("*.json"))), 3)
+            *states, _ = history.read_history(directory / "history.jsonl")
+            self.assertEqual([state["schema_version"] for state in states], [3, 4])
+
+    def test_shared_file(self):
+        """Restore the same states and numbers as the generator and the browser."""
+        shared = json.loads((ROOT / "tests/fixtures/history.json").read_text())
+
+        def without_nulls(value):
+            return ({key: item for key, item in value.items() if item is not None}
+                    if isinstance(value, dict) else value)
+
+        expected = [{key: [without_nulls(item) for item in value] if isinstance(value, list) else without_nulls(value)
+                     for key, value in state.items() if value is not None} for state in shared["states"]]
+        with temporary_workspace() as directory:
+            path = directory / "history.jsonl"
+            path.write_text(shared["text"])
+            *states, timeline = history.read_history(path)
+            self.assertEqual(states, expected)
+            self.assertEqual(timeline, shared["timeline"])
+
+            repeated = shared["text"].replace('"set":{', '"set":{"mode":"live",', 1)
+            for case in [*shared["rejected"], {"name": "repeated entry", "text": repeated}]:
+                with self.subTest(case["name"]):
+                    path.write_text(case["text"])
+                    with self.assertRaises((AssertionError, KeyError, ValueError)):
+                        validator.validate_history(directory)
 
     def test_timeline(self):
         """Agree with the generator and the browser on every shared case."""
-        cases = json.loads((ROOT / "tests/fixtures/timelines.json").read_text())
-        with temporary_workspace() as directory:
-            index = save_history(directory, state_fixture()) | {"timeline": "timeline.json"}
-            (directory / "index.json").write_text(json.dumps(index))
+        for case in json.loads((ROOT / "tests/fixtures/timelines.json").read_text()):
+            with self.subTest(case["name"]):
+                if case["valid"]:
+                    validate_timeline(case["timeline"])
+                else:
+                    with self.assertRaises((AssertionError, KeyError, ValueError)):
+                        validate_timeline(case["timeline"])
 
-            for case in cases:
-                with self.subTest(case["name"]):
-                    (directory / "timeline.json").write_text(json.dumps(case["timeline"]))
-                    if case["valid"]:
-                        validator.validate_history(directory)
-                    else:
-                        with self.assertRaises((AssertionError, KeyError, ValueError)):
-                            validator.validate_history(directory)
-
-            (directory / "index.json").write_text(json.dumps(index | {"timeline": "../other.json"}))
-            with self.assertRaises(AssertionError):
-                validator.validate_history(directory)
-
-    def test_history_maximum(self):
-        """Read the same number of archives as the generator writes."""
+    def test_maximum_size(self):
+        """Read files as large as the generator writes."""
         source = (ROOT / "crates/sourcefield-core/src/constants.rs").read_text()
-        maximum = re.search(r"MAX_HISTORY_ENTRIES: usize = ([\d_]+);", source).group(1)
+        factors = re.search(r"MAX_HISTORY_BYTES: u64 = ([\d *]+);", source).group(1).split("*")
 
-        self.assertEqual(captures.MAX_HISTORY_ENTRIES, int(maximum))
+        self.assertEqual(history.MAX_HISTORY_BYTES, math.prod(int(factor) for factor in factors))
 
-    def test_archive_mismatch(self):
-        """Do not borrow a schema from the active view."""
-        # Arrange
+    def test_day_without_numbers(self):
+        """A state needs the record of its day, or the slider cannot offer it."""
         with temporary_workspace() as directory:
-            index = save_history(directory, state_fixture())
-            index["states"][0]["state_schema"] = 4
-            (directory / "index.json").write_text(json.dumps(index))
+            line = history_line(state_fixture(), version=1)
+            del line["day"]
+            write_lines(directory, [line])
 
-            # Act
-            with self.assertRaises(AssertionError) as caught:
+            with self.assertRaisesRegex(AssertionError, "no numbers for its day"):
                 validator.validate_history(directory)
 
-            # Assert
-            self.assertIn("archive", str(caught.exception))
+    def test_missing_file(self):
+        """A history directory without its file is incomplete."""
+        with temporary_workspace() as directory, self.assertRaises(AssertionError):
+            validator.validate_history(directory)
 
-    def test_archive_path(self):
-        """A relative traversal is never a historical state filename."""
-        # Arrange
-        with temporary_workspace() as directory:
-            index = save_history(directory, state_fixture())
-            index["states"][0]["file"] = "../state.json"
-            (directory / "index.json").write_text(json.dumps(index))
-
-            # Act
-            with self.assertRaises(AssertionError) as caught:
-                validator.validate_history(directory)
-
-            # Assert
-            self.assertIn("archive identity", str(caught.exception))
-
-    def test_archive_destination(self):
-        """Reject a forged link even if entry metadata is intact."""
-        # Arrange
+    def test_destination(self):
+        """Reject a forged link in an earlier state."""
         with temporary_workspace() as directory:
             state = state_fixture()
             state["sections"][0]["rows"][0]["url"] = "https://example.org"
             save_history(directory, state)
 
-            # Act
-            with self.assertRaises(AssertionError) as caught:
+            with self.assertRaisesRegex(AssertionError, "destination"):
                 validator.validate_history(directory)
-
-            # Assert
-            self.assertIn("destination", str(caught.exception))
 
 
 def snapshot_fixture(authority: str = "f" * 64) -> dict:

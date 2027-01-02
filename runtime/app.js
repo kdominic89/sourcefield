@@ -7,18 +7,25 @@
 import { Activity } from './activity.js';
 import { destination, detailContent, kindLabel, summary } from './details.js';
 import { breakable, formatDate, glyph, h, plural, roll } from './dom.js';
-import { downloadCurve, validatedHistoryEntries, validatedTimeline } from './history.js';
+import { downloadCurve, RecordedHistory } from './history.js';
 import { drawIcon } from './icons.js';
 import { LAYERS, buildModel } from './model.js';
 import { Packages } from './packages.js';
 import { Playback, playbackChoices } from './playback.js';
 import { Projects, ownerTag } from './projects.js';
 import { PROVIDER_LABELS } from './providers.js';
+import { ReplayCard, describeStep } from './replay.js';
 import { Scene } from './scene.js';
 import { Palette, closeOnBackdrop, searchEntries } from './search.js';
 import { Setup } from './setup.js';
 import { safePublicUrl, validateState } from './state.js';
 
+/** Milliseconds that a day of the replay stays: with one line, for every further one, and at the end. */
+const STEP = 850;
+const LINE = 450;
+const LAST_STEP = 2600;
+/** Rest after the last entry has arrived. */
+const SETTLE = 700;
 const mediaReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const mediaLight = window.matchMedia('(prefers-color-scheme: light)');
 const REFRESH_INTERVAL = 10 * 60 * 1000;
@@ -39,6 +46,7 @@ const app = {
     state: null,
     archive: '',
     day: null,
+    history: null,
     timeline: null,
     historyRequest: 0,
     historyPending: false,
@@ -89,11 +97,15 @@ async function boot() {
 }
 
 /** Read one JSON file of this site. */
-async function fetchJson(path, options = {}) {
+async function fetchFile(path, options = {}) {
     const response = await fetch(path, { redirect: 'error', ...options });
     if (!response.ok) throw new Error(`${path} ${response.status}`);
 
-    return response.json();
+    return response;
+}
+
+async function fetchJson(path, options = {}) {
+    return (await fetchFile(path, options)).json();
 }
 
 /** Read the published state without a cache, so that a new publication becomes visible. */
@@ -293,6 +305,7 @@ function withPresentArtwork(state) {
  * Replace every view of the shown state together.
  * @param {object} source Validated state.
  * @param {object|null} choice Choice of the history, or null for the published state.
+ * @returns {number} Seconds until all entries have arrived during a replay.
  */
 function showState(source, choice = null) {
     const state = choice ? withPresentArtwork(source) : source;
@@ -303,7 +316,7 @@ function showState(source, choice = null) {
     app.archive = choice?.value ?? '';
     app.day = choice?.date ?? null;
     app.scene.hold = Boolean(choice);
-    app.scene.setModel(model, state.icons);
+    const flight = app.scene.setModel(model, state.icons);
     if (!model.domains.some(domain => domain.domain === app.domain)) app.domain = null;
 
     renderIdentity();
@@ -314,11 +327,31 @@ function showState(source, choice = null) {
     renderStatus();
     showArtwork();
 
-    if (!app.detailsOpen) return;
+    if (!app.detailsOpen) return flight;
 
     // An entry that both states contain stays open, with the facts of the shown one.
     if (model.byId.has(app.trail.at(-1))) renderDetails();
     else closeDetails();
+
+    return flight;
+}
+
+/** Show one day of the replay and return how many milliseconds it stays. */
+function playStep(step, choice, state) {
+    const { scene, card } = app;
+    const before = step.first ? null : scene.model;
+    document.body.classList.add('replaying');
+    card.root.hidden = false;
+    card.setDay(choice.date, step.last);
+    scene.staged = step;
+    const flight = showState(state ?? app.published, state ? choice : null);
+    const { lines, marks } = describeStep(step, scene.model, before);
+    card.setLines(lines);
+    scene.mark(marks);
+
+    const reading = step.last ? LAST_STEP : STEP + LINE * Math.max(0, lines.length - 1);
+
+    return Math.max(reading, flight * 1000 + SETTLE);
 }
 
 /** Say that the page shows an earlier state, and from which day its field comes. */
@@ -656,9 +689,20 @@ function bindSections() {
     app.packages = new Packages(section('#packages'));
     app.activity = new Activity(section('#activity'));
     app.setup = new Setup(section('#setup'));
+    app.card = new ReplayCard(section('#replay-card'));
     app.playback = new Playback(section('#time'), {
-        load: loadArchive, show: (choice, state) => showState(state ?? app.published, state ? choice : null),
+        load: loadRecorded, show: (choice, state) => showState(state ?? app.published, state ? choice : null),
         fail: () => toast('This earlier state could not be loaded'),
+        play: playStep,
+        pass: (choice, latest) => {
+            app.card.setDay(choice.date, latest);
+            app.card.setLines([]);
+        },
+        rest: () => {
+            app.scene.staged = null;
+            app.card.root.hidden = true;
+            document.body.classList.remove('replaying');
+        },
     });
     section('#archive-close').addEventListener('click', () => app.playback.latest());
 
@@ -960,34 +1004,25 @@ function formatHash(value) {
     return value.match(/.{1,4}/g)?.join('\u00b7') ?? value;
 }
 
-/** Read an archived state and check that it is the one that the index names. */
-async function loadArchive(entry) {
-    const state = validateState(await fetchJson(`./history/${entry.file}`));
-
-    if (state.schema_version !== (entry.state_schema ?? 3) || state.semantic_hash !== entry.hash) {
-        throw new Error('Snapshot identity mismatch');
-    }
-
-    return state;
+/** Restore an earlier state and check that it is complete. */
+function loadRecorded(entry) {
+    return validateState(app.history.state(entry));
 }
 
-/** Load only validated local snapshot names; history never redirects fetches. */
+/** Load the history of this page only, which is one file with every published state. */
 async function loadHistory() {
     // The optional startup read can overlap the first manual check.
     const request = ++app.historyRequest;
+    let history;
     let choices;
-    let timeline;
 
     try {
-        const index = await fetchJson('./history/index.json', { cache: 'no-cache' });
-        const entries = validatedHistoryEntries(index);
-        timeline = index.timeline ?
-            validatedTimeline(await fetchJson(`./history/${index.timeline}`, { cache: 'no-cache' })) : null;
-        choices = playbackChoices(entries, timeline, app.published);
+        history = new RecordedHistory(await (await fetchFile('./history/history.jsonl', { cache: 'no-cache' })).text());
+        choices = playbackChoices(history.entries, history.timeline, app.published);
     } catch {
         if (request !== app.historyRequest) return;
 
-        // Keep the last complete pair of index and timeline. Only the live endpoint has changed.
+        // Keep the last complete history. Only the live endpoint has changed.
         app.historyPending = true;
         app.playback.updatePublished(app.published);
         renderStatus();
@@ -998,8 +1033,10 @@ async function loadHistory() {
     if (request !== app.historyRequest) return;
 
     app.historyPending = false;
-    app.timeline = timeline;
-    app.playback.setChoices(choices, timeline);
+    app.history = history;
+    app.timeline = history.timeline;
+    app.card.setTimeline(history.timeline);
+    app.playback.setChoices(choices, history.timeline);
 
     renderStatus();
     updateSections();

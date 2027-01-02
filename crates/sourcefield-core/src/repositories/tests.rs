@@ -120,7 +120,7 @@ fn other_profiles_keep_their_captures_and_hashes() {
     );
     assert!(!serde_json::to_string(&state).unwrap().contains("\"image\""));
     // Recorded before repositories existed.
-    assert_eq!(state.semantic_hash, "DE35B24D6BF360AE");
+    assert_eq!(state.semantic_hash, "D22C3D07D8406DAF");
 }
 
 #[test]

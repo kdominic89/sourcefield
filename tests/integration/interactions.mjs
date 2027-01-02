@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { RecordedHistory } from '../../runtime/history.js';
+import { historyText } from '../support/history.mjs';
 import { moveHistory, openEntry, readState, watchContext } from './artwork.mjs';
 
 /**
@@ -125,17 +127,9 @@ export async function runInteractionChecks({ browser, base, output, results = []
             if (node.kind === 'project') Object.assign(node, { label: 'Archived project', surface_label: null });
         }
 
-        const hash = 'ABCDEF0123456789';
-        const filename = `${hash.toLowerCase()}.json`;
-        const generatedAt = '2026-09-01T00:00:00Z';
-        await history.route('**/history/index.json', route => route.fulfill({
-            json: { schema_version: 4, states: [
-                { hash, generated_at: generatedAt, file: filename, state_schema: archived.schema_version },
-            ] },
-        }));
-        await history.route(`**/history/${filename}`, route => route.fulfill({
-            json: { ...archived, semantic_hash: hash, generated_at: generatedAt },
-        }));
+        const day = { semantic_hash: 'ABCDEF0123456789', generated_at: '2026-09-01T00:00:00Z' };
+        let recorded = historyText([{ ...archived, ...day }]);
+        await history.route('**/history/history.jsonl', route => route.fulfill({ body: recorded }));
 
         await history.goto(base);
         await history.waitForFunction(() => document.querySelector('#history-range').max === '1');
@@ -162,12 +156,8 @@ export async function runInteractionChecks({ browser, base, output, results = []
 
         results.push({ check: 'theme change in history restores current labels and details', filtered });
 
-        await history.unroute(`**/history/${filename}`);
-        await history.route(`**/history/${filename}`, route => route.fulfill({
-            json: { ...current, canvas: { width: -1, height: 1680 } },
-        }));
+        recorded = historyText([{ ...current, ...day, canvas: { width: -1, height: 1680 } }]);
 
-        // The page keeps states that it has read, so only a new visit asks for the damaged file.
         await history.reload();
         await history.waitForFunction(() => document.querySelector('#history-range').max === '1');
         const cards = await history.locator('.card').allTextContents();
@@ -184,26 +174,14 @@ export async function runInteractionChecks({ browser, base, output, results = []
         const producerDirectory = process.env.SOURCEFIELD_TEST_HISTORY_OUTPUT;
 
         if (producerDirectory) {
-            // Consume bytes emitted by the Rust producer, rather than recreating its naming rules.
-            const indexBytes = await readFile(join(producerDirectory, 'index.json'));
-            const index = JSON.parse(indexBytes);
-            const entry = index.states.find(item => /[A-F]/.test(item.hash));
-            assert.ok(entry, 'The producer fixture must exercise uppercase alphabetic hash digits.');
-            assert.equal(entry.file, `${entry.hash.toLowerCase()}.json`);
-            const archiveBytes = await readFile(join(producerDirectory, entry.file));
-            const timelineBytes = await readFile(join(producerDirectory, index.timeline));
+            // Consume bytes emitted by the Rust producer, rather than recreating its format.
+            const body = await readFile(join(producerDirectory, 'history.jsonl'));
+            const producer = new RecordedHistory(body.toString());
+            const [entry] = producer.entries;
             const day = entry.generated_at.slice(0, 10);
             const generated = await context.newPage();
             await generated.emulateMedia({ reducedMotion: 'reduce' });
-            await generated.route('**/history/index.json', route => route.fulfill({
-                body: indexBytes, contentType: 'application/json',
-            }));
-            await generated.route(`**/history/${index.timeline}`, route => route.fulfill({
-                body: timelineBytes, contentType: 'application/json',
-            }));
-            await generated.route(`**/history/${entry.file}`, route => route.fulfill({
-                body: archiveBytes, contentType: 'application/json',
-            }));
+            await generated.route('**/history/history.jsonl', route => route.fulfill({ body }));
 
             await generated.goto(base);
             await generated.waitForFunction(() => Number(document.querySelector('#history-range').max) > 0);
@@ -223,9 +201,9 @@ export async function runInteractionChecks({ browser, base, output, results = []
 
             assert.ok((await generated.locator('#history-range').getAttribute('aria-valuetext')).startsWith(day));
             assert.equal(await generated.locator('.card').count(),
-                JSON.parse(archiveBytes).nodes.filter(node => node.kind === 'project').length);
+                producer.state(entry).nodes.filter(node => node.kind === 'project').length);
             await generated.close();
-            results.push({ check: 'real Rust producer history archive selected', hash: entry.hash });
+            results.push({ check: 'real Rust producer history selected', hash: entry.hash });
         }
 
         assert.deepEqual(errors, []);
@@ -251,13 +229,13 @@ async function checkMobileStartup(context, base, state) {
 
     try {
         await page.setViewportSize({ width: 390, height: 600 });
-        await page.route('**/history/index.json', async route => {
+        await page.route('**/history/history.jsonl', async route => {
             await history.promise;
-            await route.fulfill({ json: { schema_version: 3, states: [] } });
+            await route.fulfill({ body: '' });
         });
 
         // Act
-        await Promise.all([page.waitForRequest('**/history/index.json'), page.goto(base)]);
+        await Promise.all([page.waitForRequest('**/history/history.jsonl'), page.goto(base)]);
         await page.waitForSelector('.dock:not([inert])');
         const motion = page.locator('#motion-button');
         await motion.click();

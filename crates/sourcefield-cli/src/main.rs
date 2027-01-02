@@ -1,6 +1,7 @@
 //! Collect, validate, and publish reproducible profile artifacts.
 #![forbid(unsafe_code)]
 
+mod archives;
 mod diagnostics;
 mod extract;
 mod history;
@@ -25,15 +26,12 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use sourcefield_collector::Collector;
 use sourcefield_core::{
-    HistoryLimitReached, HistoryRetention, ProfileState, Snapshot, SnapshotMode,
-    build_prepared_state, build_state, expanded_config, load_profile, prepare_profile,
-    render_project_readme, render_sections_readme, restore_package_cache, validate_config,
-    validate_state,
+    ProfileState, Snapshot, SnapshotMode, build_prepared_state, build_state, expanded_config,
+    load_profile, prepare_profile, render_project_readme, render_sections_readme,
+    restore_package_cache, validate_config, validate_state,
 };
 use sourcefield_render::{PreparedPresentation, Theme, render_svg};
-use sourcefield_workspace::{
-    HistoryEntry, HistoryIndex, Transaction, file_sha256, validate_readme_sections,
-};
+use sourcefield_workspace::{Transaction, file_sha256, validate_readme_sections};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Debug, Parser)]
@@ -565,27 +563,18 @@ where
 
     preserve_generation_time(&mut state, &assets_dir.join("profile-state.json"))?;
 
-    // Serialize once for both public copies and the optional new history entry.
+    // Serialize once for both public copies.
     let state_bytes = document_bytes(&state, layered)?;
 
-    // Validate the originals once here. The final check reads the independently staged bytes.
-    let limit_reached = stage_history(
+    let observed = !no_history && !mode.is_offline() && state.mode == SnapshotMode::Live;
+
+    history::stage(
         &mut transaction,
         root,
         &docs_relative,
-        (&state, &state_bytes),
-        HistoryRetention::from_config(&config.collection)?,
-        !no_history && !mode.is_offline() && state.mode == SnapshotMode::Live,
+        observed.then_some(&state),
         adopt_existing,
     )?;
-
-    // The profile must keep updating, so this is neither an error nor a state warning.
-    if let Some(reached) = limit_reached {
-        eprintln!(
-            "Warning: {}",
-            history::limit_message(reached, config.collection.history_limit)
-        );
-    }
 
     let package_readme = render_sections_readme(config, &state.sections);
     let prepared_readmes = readme_paths
@@ -745,7 +734,7 @@ where
         &candidate.join(&assets_relative),
     )
     .await?;
-    load_history(&candidate.join(&docs_relative).join("history"))?;
+    history::load(&candidate.join(&docs_relative).join("history"), |_| ())?;
 
     // Commit checks all staged and original digests immediately before preparing backups.
     let report = transaction.commit()?;
@@ -947,80 +936,6 @@ fn preserve_generation_time(state: &mut ProfileState, path: &Path) -> Result<()>
     candidate.generated_at.clone_from(&previous.generated_at);
     if serde_json::to_value(&candidate)? == serde_json::to_value(&previous)? {
         state.generated_at = previous.generated_at;
-    }
-
-    Ok(())
-}
-
-/// Reject traversal, links, duplicate entries and inconsistent immutable archive metadata.
-fn load_history(directory: &Path) -> Result<HistoryIndex> {
-    if directory.is_symlink() {
-        bail!("history directory must not be a symlink");
-    }
-
-    let path = directory.join("index.json");
-    if path.is_symlink() {
-        bail!("history index must not be a symlink");
-    }
-
-    if !path.try_exists()? {
-        return Ok(HistoryIndex::default());
-    }
-
-    let index: HistoryIndex = read_json(&path)?;
-    if !matches!(index.schema_version, 3 | 4)
-        || index.states.len() > sourcefield_core::MAX_HISTORY_ENTRIES
-    {
-        bail!("unsupported history schema or excessive history entries");
-    }
-
-    let mut files = BTreeSet::new();
-
-    for entry in &index.states {
-        ensure!(
-            matches!(
-                (index.schema_version, entry.state_schema),
-                (3, None) | (4, Some(3 | 4))
-            ),
-            "history entry schema mismatch"
-        );
-        validate_history_name(&entry.hash, &entry.file)?;
-
-        // File names are canonical even when two hashes differ only in letter case.
-        if !files.insert(&entry.file) {
-            bail!("history contains duplicate hashes");
-        }
-
-        let archive = directory.join(&entry.file);
-        if archive.is_symlink() {
-            bail!("history archive must not be a symlink");
-        }
-
-        let state: ProfileState = read_json(&archive)?;
-        validate_state(&state).context("validate archived semantic state")?;
-
-        if !entry.matches(&state) {
-            bail!("history metadata does not match archived state");
-        }
-
-        OffsetDateTime::parse(&entry.generated_at, &Rfc3339)
-            .context("invalid archive timestamp")?;
-    }
-
-    history::load_timeline(directory, &index)?;
-
-    Ok(index)
-}
-
-/// Identify a semantic hash in either the index or a previously owned archive name.
-fn is_history_hash(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// Require the immutable archive filename to match its semantic hash.
-fn validate_history_name(hash: &str, file: &str) -> Result<()> {
-    if !is_history_hash(hash) || file != format!("{}.json", hash.to_ascii_lowercase()) {
-        bail!("invalid history hash or filename");
     }
 
     Ok(())
@@ -1245,53 +1160,6 @@ fn read_observation_capture(path: &Path, retain_bytes: bool) -> Result<Option<Ob
     Ok(Some(ObservationCapture { bytes, snapshot }))
 }
 
-/// Reject gaps in the original inventory before a live retention policy can remove anything.
-fn verify_history_coverage(
-    transaction: &Transaction,
-    root: &Path,
-    directory: &Path,
-    index: &HistoryIndex,
-) -> Result<()> {
-    let indexed: BTreeSet<_> = index
-        .states
-        .iter()
-        .map(|entry| entry.file.as_str())
-        .collect();
-
-    // Ownership cleanup also removes files under a previous --docs location. Checking only
-    // the current directory would misclassify that path change as an empty first run.
-    for path in transaction.owned_files() {
-        let Some(parent) = path.parent().filter(|dir| dir.ends_with("history")) else {
-            continue;
-        };
-
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-
-        let archive = name.strip_suffix(".json").is_some_and(is_history_hash);
-
-        let unlisted = if name == history::TIMELINE_FILE {
-            // Deleting the file and its index field together is a deliberate withdrawal.
-            index.timeline.is_none()
-                && (root.join(path).try_exists()?
-                    || !root.join(directory).join("index.json").try_exists()?)
-        } else {
-            archive && !indexed.contains(name)
-        };
-        let retained = archive || name == history::TIMELINE_FILE;
-
-        if unlisted || retained && parent != directory {
-            bail!(
-                "owned archive {} is unlisted; restore the history index and original --docs path",
-                path.display()
-            );
-        }
-    }
-
-    Ok(())
-}
-
 /// Keep vector-heavy public JSON compact without changing its semantic contents.
 fn document_bytes(value: &impl Serialize, compact: bool) -> serde_json::Result<Vec<u8>> {
     if compact {
@@ -1299,128 +1167,6 @@ fn document_bytes(value: &impl Serialize, compact: bool) -> serde_json::Result<V
     } else {
         serde_json::to_vec_pretty(value)
     }
-}
-
-/// Stage the entire retained history set so ownership cleanup cannot discard live archives.
-///
-/// Returns the shortfall when the daily policy could not archive the new state.
-fn stage_history(
-    transaction: &mut Transaction,
-    root: &Path,
-    docs: &Path,
-    (state, state_bytes): (&ProfileState, &[u8]),
-    retention: HistoryRetention,
-    append: bool,
-    adopt: bool,
-) -> Result<Option<HistoryLimitReached>> {
-    let history = docs.join("history");
-    let directory = root.join(&history);
-    let mut index = load_history(&directory)?;
-
-    verify_history_coverage(transaction, root, &history, &index)?;
-
-    let mut timeline = history::load_timeline(&directory, &index)?;
-
-    // WHY: Migrate the index on append, preserving every historical archive byte.
-    if append && state.schema == 4 && index.schema_version == 3 {
-        index.schema_version = 4;
-        for entry in &mut index.states {
-            entry.state_schema = Some(3);
-        }
-    }
-
-    if append && retention.daily_days.is_some() {
-        let recorded = match timeline {
-            Some(timeline) => timeline,
-            None => history::seed(&directory, &index)?,
-        };
-
-        timeline = Some(recorded.record([state])?);
-        index.timeline = Some(history::TIMELINE_FILE.into());
-    }
-
-    let retained = index.states.clone();
-    let mut limit_reached = None;
-    let mut new_archive = None;
-
-    if append
-        && !index
-            .states
-            .iter()
-            .any(|entry| entry.hash.eq_ignore_ascii_case(&state.semantic_hash))
-    {
-        let file = format!("{}.json", state.semantic_hash.to_ascii_lowercase());
-
-        validate_history_name(&state.semantic_hash, &file)?;
-
-        if directory.join(&file).try_exists()? {
-            bail!("unindexed archive exists; preserve it for explicit recovery");
-        }
-
-        index.states.push(HistoryEntry {
-            state_schema: (index.schema_version == 4).then_some(state.schema),
-            hash: state.semantic_hash.clone(),
-            generated_at: state.generated_at.clone(),
-            file: file.clone(),
-            node_count: state.nodes.len(),
-            edge_count: state.edges.len(),
-        });
-        new_archive = Some(file);
-    }
-
-    if append {
-        index.states.sort_by(|left, right| {
-            OffsetDateTime::parse(&right.generated_at, &Rfc3339)
-                .ok()
-                .cmp(&OffsetDateTime::parse(&left.generated_at, &Rfc3339).ok())
-                .then_with(|| left.hash.cmp(&right.hash))
-        });
-
-        if let (Some(days), Some(timeline)) = (retention.daily_days, &timeline) {
-            match history::thin(&index.states, timeline, days, retention.limit)? {
-                Ok(states) => index.states = states,
-                Err(reached) => {
-                    limit_reached = Some(reached);
-                    index.states = retained;
-                    new_archive = None;
-                }
-            }
-        } else {
-            index.states.truncate(retention.limit.max(1));
-        }
-    }
-
-    if let Some(timeline) = &timeline {
-        history::stage_timeline(transaction, root, &history, timeline, adopt)?;
-    }
-
-    // Ownership cleanup treats unstaged files as deletions, so disabled history must
-    // restage every retained byte.
-    let index_bytes = if !append && directory.join("index.json").try_exists()? {
-        read_bounded(&directory.join("index.json"))?
-    } else {
-        serde_json::to_vec_pretty(&index)?
-    };
-
-    for entry in &index.states {
-        let bytes = if new_archive.as_deref() == Some(&entry.file) {
-            std::borrow::Cow::Borrowed(state_bytes)
-        } else {
-            std::borrow::Cow::Owned(read_bounded(&directory.join(&entry.file))?)
-        };
-
-        stage_generated(transaction, root, &history.join(&entry.file), &bytes, adopt)?;
-    }
-
-    stage_generated(
-        transaction,
-        root,
-        &history.join("index.json"),
-        &index_bytes,
-        adopt,
-    )?;
-
-    Ok(limit_reached)
 }
 
 /// Bound serialized inputs before parsing to keep malformed files from exhausting memory.

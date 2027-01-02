@@ -24,6 +24,13 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ### Changed
 
+- Store the history in one file, `docs/history/history.jsonl`. It starts with a complete state, and
+  each run adds only what changed. The first run converts the earlier files after restoring and
+  comparing every state. Remove `history_limit` and `history_daily_days`, because every state stays.
+  The semantic hash of a profile changes once.
+- Play the history from event to event. New projects and packages fly to their place, new connections
+  grow, and a new version is named beside its project. Quiet days pass with the date and the
+  downloads. The slider still reaches every day.
 - Arrange Systems in the configured order from top to bottom and name the visibility of every
   project.
 

@@ -379,14 +379,15 @@ class MixedPackageCountTests(unittest.TestCase):
         for node in state["nodes"]:
             node.update(x=10, y=15, radius=5)
 
-        entry = {
-            "hash": state["semantic_hash"], "generated_at": state["generated_at"], "file": "a" * 16 + ".json",
-            "node_count": len(state["nodes"]), "edge_count": 0, "state_schema": 4,
-        }
+        collections = {"nodes", "sections", "edges", "generated_at"}
+        entries = {name: value for name, value in state.items() if name not in collections}
+        for name in ("nodes", "sections"):
+            entries |= {f"{name}/{index}": value for index, value in enumerate(state[name])}
+
+        line = {"version": 1, "at": state["generated_at"], "set": entries, "day": {}}
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)
-            (path / entry["file"]).write_text(json.dumps(state))
-            (path / "index.json").write_text(json.dumps({"schema_version": 4, "states": [entry]}))
+            (path / "history.jsonl").write_text(json.dumps(line) + "\n")
 
             with self.assertRaisesRegex(AssertionError, "duplicate provider identity"):
                 validator.validate_history(path)

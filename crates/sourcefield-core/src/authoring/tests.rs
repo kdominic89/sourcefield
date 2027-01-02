@@ -423,7 +423,7 @@ fn every_value_names_its_origin() {
     assert_eq!(origin("technologies.rust.label"), Origin::Derived);
     assert_eq!(origin("technologies.example-driver.label"), Origin::Derived);
     assert_eq!(origin("technologies.rust.owners"), Origin::Derived);
-    assert_eq!(origin("collection.history_limit"), Origin::Default);
+    assert_eq!(origin("collection.repository_limit"), Origin::Default);
     assert_eq!(origin("layout.agent-tools.at"), Origin::Derived);
 }
 
@@ -1049,4 +1049,26 @@ fn mistakes_in_repositories_are_explained() {
         let text = message(result);
         assert!(text.contains(expected), "{text}");
     }
+}
+
+#[test]
+fn the_earlier_format_may_still_name_the_removed_history_settings() {
+    let earlier = include_str!("../../../../config/profile.toml");
+    let current = "schema_version = 3\n[profile]\nname = \"Example\"\n[collection]\n";
+    let settings = "history_limit = 24\nhistory_daily_days = 90\n";
+    let with_settings = earlier.replacen("[collection]\n", &format!("[collection]\n{settings}"), 1);
+
+    let expected = parse_profile(earlier, &NoIconFiles).unwrap();
+    let parsed = parse_profile(&with_settings, &NoIconFiles).unwrap();
+    let rejected = parse_profile(&format!("{current}{settings}"), &NoIconFiles)
+        .err()
+        .unwrap()
+        .to_string();
+
+    assert_ne!(with_settings, earlier);
+    assert_eq!(
+        serde_json::to_value(parsed.settings()).unwrap(),
+        serde_json::to_value(expected.settings()).unwrap()
+    );
+    assert!(rejected.contains("history_daily_days"), "{rejected}");
 }

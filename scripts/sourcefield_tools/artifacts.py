@@ -61,10 +61,16 @@ def load_json(path: Path) -> dict:
         raw = handle.read(limit + 1)
 
     require(len(raw) <= limit, "artifact exceeds 16 MiB")
+
+    return parse_json(raw, path)
+
+
+def parse_json(raw: bytes, name: object) -> dict:
+    """Parse one uniquely keyed JSON object."""
     try:
         document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs, parse_constant=_invalid_number)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
-        raise AssertionError(f"invalid JSON {path}") from error
+        raise AssertionError(f"invalid JSON {name}") from error
 
     require(isinstance(document, dict), "artifact must be a JSON object")
 

@@ -271,8 +271,6 @@ fn validate_configuration(
         ));
     }
 
-    crate::HistoryRetention::from_config(&config.collection)?;
-
     if let Some(maintainer) = &config.profile.maintainer {
         validate_maintainer(maintainer)?;
     }

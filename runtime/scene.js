@@ -59,6 +59,43 @@ function headingText(owner, providers) {
     return shown < owner.members.length ? `${parts} (${shown} shown)` : parts;
 }
 
+/** Seconds until a new entry has reached its place, and the kinds that fly there. */
+const ARRIVAL = 1.5;
+const ARRIVING = ['project', 'publication', 'package', 'component', 'repository'];
+const TRAIL = 26;
+/** Milliseconds of the matching animations in the style sheet. */
+const LEAVING = 800;
+const NOTE = 2200;
+const linkKey = link => `${link.from}>${link.to}`;
+
+/** Cut a curve, so a connection can grow from its start. */
+export function cutCurve(curve, share) {
+    if (share >= 1) return curve;
+
+    const mix = (from, to) => from.map((value, axis) => value + (to[axis] - value) * share);
+    const { start, first, second, end } = curve;
+    const [a, b, c] = [mix(start, first), mix(first, second), mix(second, end)];
+    const [d, e] = [mix(a, b), mix(b, c)];
+
+    return { start, first: a, second: d, end: mix(d, e) };
+}
+
+/**
+ * Follow a narrowing spiral around a hub to a goal.
+ * @param {number[]} goal Place at the end.
+ * @param {number[]} hub Center of the spiral.
+ * @param {number} share Part of the way that is done, from 0 to 1.
+ * @returns {number[]} Place on the way.
+ */
+export function arrivalPoint(goal, hub, share) {
+    const rest = (1 - share) ** 2.4;
+    const [x, z] = [goal[0] - hub[0], goal[2] - hub[2]];
+    const angle = Math.atan2(z, x) - rest * 1.2;
+    const radius = Math.hypot(x, z) * (1 + rest * .7) + rest * 4.5;
+
+    return [hub[0] + Math.cos(angle) * radius, goal[1] + rest * 4.5, hub[2] + Math.sin(angle) * radius];
+}
+
 export class Scene {
     /**
      * @param {object} options Stage elements, provider labels and callbacks.
@@ -101,6 +138,9 @@ export class Scene {
         this.visible = true;
         this.dirty = true;
         this.frames = 0;
+        // During a replay, new entries arrive and new connections grow instead of being there at once.
+        this.staged = null;
+        this.growth = new Map();
 
         if (this.renderer) this.renderer.onRestore = () => { this.dirty = true; };
 
@@ -140,7 +180,10 @@ export class Scene {
         return OWNERS[1 + organizations.findIndex(item => item.domain === domain) % (OWNERS.length - 1)];
     }
 
-    /** Replace the content and keep entries that exist in both models at their place. */
+    /**
+     * Replace the content and keep entries that exist in both models at their place.
+     * @returns {number} Seconds until all entries have arrived during a replay, otherwise 0.
+     */
     setModel(model, catalog) {
         this.model = model;
         this.catalog = catalog;
@@ -157,22 +200,79 @@ export class Scene {
         const drawn = [...model.domains, ...model.owners, ...model.owners.flatMap(owner => owner.satellites),
             ...model.repositories, ...model.unnamed, ...model.technologies, ...headings];
         const previous = this.entries;
+        const linked = new Set(this.links.map(linkKey));
+        const order = new Map();
         this.entries = new Map();
 
         for (const item of drawn) {
-            const entry = previous.get(item.id) ?? this.createEntry(item);
+            const known = previous.get(item.id);
+            const entry = known ?? this.createEntry(item);
+            entry.arrival = null;
+            if (this.staged && (!known || this.staged.first) && ARRIVING.includes(item.kind)) {
+                this.stageArrival(entry, item, order);
+            }
+
             previous.delete(item.id);
             entry.item = item;
             this.entries.set(item.id, entry);
             this.paintEntry(entry);
         }
 
-        for (const entry of previous.values()) entry.element.remove();
+        for (const entry of previous.values()) {
+            if (this.staged && entry.shown) {
+                entry.element.classList.add('leaving');
+                setTimeout(() => entry.element.remove(), LEAVING);
+            } else entry.element.remove();
+        }
 
         this.clusters = new Map(model.domains.map((domain, index) => [domain.domain, this.clusters.get(domain.domain) ??
             { age: 0, nova: -1, due: FIRST_BURST * (index + 1) }]));
         this.measure();
         this.layout();
+
+        if (!this.staged) {
+            this.growth.clear();
+            return 0;
+        }
+
+        for (const link of this.links) {
+            if (!linked.has(linkKey(link)) || this.staged.first) this.growth.set(linkKey(link), 0);
+        }
+
+        return Math.max(0, ...[...this.entries.values()].map(({ arrival }) => arrival ? ARRIVAL - arrival.age : 0));
+    }
+
+    /** Let an entry start after the ones before it. Packages wait until their project has its place. */
+    stageArrival(entry, item, order) {
+        const { parent } = item;
+        const turn = parent?.satellites.findIndex(({ id }) => id === item.id) ?? 0;
+        const start = order.has(parent?.id) ? order.get(parent.id) + .5 : 0;
+        const delay = parent ? start + turn * .12 : order.size * .17;
+        if (!parent) order.set(item.id, delay);
+
+        entry.arrival = { age: -delay, trail: [] };
+        entry.alpha = 0;
+    }
+
+    /** Light up entries and name their new version beside them. */
+    mark(marks) {
+        for (const [id, text] of marks) {
+            const entry = this.entries.get(id);
+            if (!entry) continue;
+
+            entry.flash = 0;
+            // Rows of packages leave no room for a label, so their project carries it.
+            if (entry.item.kind === 'package' && this.view.form !== 'field') continue;
+
+            const note = document.createElement('em');
+            note.className = 'news';
+            note.textContent = text;
+            entry.element.querySelector('.news')?.remove();
+            entry.element.append(note);
+            setTimeout(() => note.remove(), NOTE);
+        }
+
+        this.dirty = true;
     }
 
     setTheme(light) {
@@ -760,6 +860,14 @@ export class Scene {
         // Orbits follow their center, which therefore has to move first.
         const entries = [...this.entries].sort(([, left], [, right]) => Boolean(left.orbit) - Boolean(right.orbit));
 
+        for (const [key, value] of this.growth) {
+            const ends = key.split('>').map(id => this.entries.get(id)?.arrival);
+            if (ends.some(Boolean)) continue;
+            if (value >= 1 || this.reduced) this.growth.delete(key);
+            else this.growth.set(key, value + delta / .7);
+            moving = 1;
+        }
+
         for (const [id, entry] of entries) {
             const unrelated = active && !view.focus && id !== active && !near.has(id) && view.form !== 'systems';
             const fade = (field && level < 2) || entry.item.kind === 'heading' ? .5 : .2;
@@ -768,11 +876,38 @@ export class Scene {
             entry.position = orbit ? discPoint(this.entries.get(orbit.disc.around).position,
                 discPlane(orbit.disc.tilt, orbit.disc.turn), orbit.angle, orbit.radius * this.far) :
                 travel(entry.position, entry.goal, 4.6 * pace);
-            entry.alpha = move(entry.alpha, entry.dim * (unrelated ? fade : 1), 7);
+            if (entry.arrival) this.arrive(entry, delta);
+            if (entry.flash >= 0) entry.flash = entry.flash < 1 ? entry.flash + delta / 1.5 : undefined;
+            entry.alpha = move(entry.alpha, entry.arrival?.age < 0 ? 0 : entry.dim * (unrelated ? fade : 1), 7);
+            if (entry.arrival || entry.flash >= 0) moving = 1;
             this.placeEntry(entry, id, move, pace);
         }
 
         return moving;
+    }
+
+    /** Fly in on a narrowing spiral. A package that is a moon of its closed project ends there. */
+    arrive(entry, delta) {
+        const { arrival } = entry;
+        const parent = entry.item.parent && this.entries.get(entry.item.parent.id);
+        // Orbits are already at their place of this frame, everything else has a fixed goal.
+        const goal = !entry.active && parent ? parent.position : entry.orbit ? entry.position : entry.goal;
+        const hub = this.hubs.find(item => item.domain === entry.item.domain)?.center ?? [0, 0, 0];
+        arrival.age += delta;
+
+        if (arrival.age >= ARRIVAL || this.reduced) {
+            entry.arrival = null;
+            entry.flash = 0;
+            if (!entry.active && parent) parent.flash = 0;
+            return;
+        }
+
+        if (arrival.age < 0) return;
+
+        const point = arrivalPoint(goal, hub, arrival.age / ARRIVAL);
+        arrival.trail.unshift(point);
+        arrival.trail.length = Math.min(arrival.trail.length, TRAIL);
+        if (entry.active) entry.position = point;
     }
 
     /** Ease hubs, discs and nebulae, and forget those that have faded out. */
@@ -984,6 +1119,7 @@ export class Scene {
         const start = link.offset ? shift(from, link.offset[0], link.offset[1]) : from.position;
         const end = link.offset ? shift(to, link.offset[2], link.offset[3]) : to.position;
         const [first, second] = this.controls(link, start, end, (from.half + to.half) * .37 % 1);
+        const grown = this.growth.get(linkKey(link)) ?? 1;
         const touched = link.from === active || link.to === active;
         const everything = this.view.role === 'all' || this.view.form === 'field';
         const phase = (from.half + to.half) * .37 % 1;
@@ -1008,7 +1144,8 @@ export class Scene {
         const straight = link.offset ? span * from.scale * 1.06 : link.arc ? pulses * 5 * from.scale : 1;
 
         return {
-            start, first, second, end, alpha: Math.min(alpha, 1.6),
+            ...cutCurve({ start, first, second, end }, 1 - (1 - Math.min(1, grown)) ** 2),
+            alpha: Math.min(alpha * (grown < 1 ? 1.5 : 1), 1.6) * (grown > 0 ? 1 : 0),
             startColor: color ?? from.color, endColor: color ?? to.color,
             width: touched && link.role ? link.width * 1.35 : link.width, phase, pulses,
             style: STYLES[link.role] ?? 0, length: straight, lit: !link.role || touched ? 1 : 0,
@@ -1055,6 +1192,15 @@ export class Scene {
         const { light, view } = this;
         const add = (point, size, color, alpha) => result.push([...point, size, ...color, alpha]);
 
+        for (const { arrival, flash, position, pixels, color, active: placed } of this.entries.values()) {
+            const bright = color?.map(value => value * .5 + (light ? 0 : .5));
+            arrival?.trail.forEach((point, index) => {
+                const rest = 1 - index / TRAIL;
+                add(point, (index ? 15 : 34) * rest + 3, bright, rest * rest * (index ? .8 : 1.1));
+            });
+            if (flash >= 0 && placed) add(position, (pixels ?? 40) * (2 + flash * 3.4), bright, (1 - flash) ** 2 * .95);
+        }
+
         for (const [id, { item, position, alpha, pixels, color, tint, mode }] of this.entries) {
             if (alpha <= .02 || item.kind === 'heading') continue;
 
@@ -1089,7 +1235,7 @@ export class Scene {
         const { right, up } = this.axes;
 
         for (const owner of this.model.owners) {
-            const { satellites } = owner;
+            const satellites = owner.satellites.filter(item => !this.entries.get(item.id).arrival);
             const entry = this.entries.get(owner.id);
             if (entry.alpha < .3 || !satellites.length || this.entries.get(satellites[0].id).active ||
                 (this.far > .5 && this.wide < .5)) continue;

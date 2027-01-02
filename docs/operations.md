@@ -52,11 +52,11 @@ label or prefix. If the grid has no free slot, check the occupied positions and 
    emitting schema 2. Profiles on 0.2.0 can upgrade directly or via 0.2.1 using compatible inputs.
    Refresh online for missing prerelease evidence. Existing schema 1 configuration remains valid.
 3. Add [sections](providers.md) with schema 2. A capture with distribution observations uses
-   snapshot 2. A projected state with sections uses schema 4. On live append the index records
-   the schema of every entry and preserves the bytes of older archives. Verify the current view,
-   navigate both kinds of archive and run validation and locked replay before publishing.
+   snapshot 2. A projected state with sections uses schema 4. The history keeps
+   the schema of every recorded state. Verify the current view,
+   navigate both kinds of state and run validation and locked replay before publishing.
 4. On rollback restore the complete previous revision and its import bindings. A 0.2.x generator
-   cannot replay a schema 2 distribution configuration or open a mixed history index.
+   cannot replay a schema 2 distribution configuration or open a history with both kinds.
 
 Permissive online recovery requires a matching observation younger than 36 hours at the time
 of refresh. HTTP `max-age` governs response freshness. A shorter provider deadline or an
@@ -105,62 +105,54 @@ The six input roles do not change. A different generator identity requires regen
 the matching CLI and runtime. Direct-authored assets created before capture support remain valid
 only when they contain no imports, resolved configuration, generation record or capture/layout metadata.
 
-Offline previews, locked replay and `--no-history` retain the existing history index and every indexed
-archive byte-for-byte, including their order and timestamps. A lower `history_limit` does not prune
-history in those modes. An allowed live history update applies sorting and retention even when its
-semantic hash is already archived; the original matching archive bytes and timestamp remain unchanged.
-Expired owned archives are removed only by that allowed live retention operation. Unindexed files
-outside Sourcefield ownership remain outside the retention inventory and are never swept.
+Offline previews, locked replay and `--no-history` keep `docs/history/history.jsonl` byte for byte. A
+live update adds the new state. Before publishing, the generator reads the finished file back, checks
+every state and compares the newest one. If a step fails, the previous file stays as it was.
 
-With `history_daily_days`, the same modes also keep `history/timeline.json` byte-for-byte. A live
-update records its day even when no new archive fits into `history_limit`.
+Any run converts the separate files of version 0.3.0. It compares every restored state with its
+archive before the archives are removed. Files outside Sourcefield ownership stay.
 
-If an owned archive is absent from the index, generation stops before publishing any changes.
-Restore the index and matching archives from the same revision and use the original `--docs` path.
-An empty index is safe only when no owned archives remain. Do not remove ownership entries to
-force a refresh. Recovery copies each backup into transaction storage before replacing the
-destination, so an interrupted copy can be retried without exposing partial backup bytes.
+If the recorded history is missing or damaged, generation stops before publishing any changes.
+Restore the file from the last good commit and use the original `--docs` path. Do not remove
+ownership entries to force a refresh. Recovery copies each backup into transaction storage before
+replacing the destination, so an interrupted copy can be retried without exposing partial backup
+bytes.
 
 ### Import earlier history
 
-A profile can add the days that its repository published before the daily history was enabled:
+A profile can add the days that its repository published before they were recorded:
 
 1. Clone the repository completely, not as a shallow clone. No generation is necessary. An offline
    preview would replace the published live state.
-2. Set `history_daily_days` and a sufficient `history_limit`.
-3. Run `sourcefield import-history --config config/profile.toml --docs docs`.
-4. Review and commit the configuration and history. The next live refresh with the same generator
-   version updates everything else. Until then, validation reports the changed configuration.
+2. Run `sourcefield import-history --config config/profile.toml --docs docs`.
+3. Review and commit the history.
 
 The command reads every committed `profile-state.json` with local Git and never changes Git itself.
 It takes the last live state of each missing day and ignores samples and previews. States in the
 unversioned format from before 0.1.0 are converted. Their project IDs gain the organization prefix used today, and
 an ambiguous match stops the import. Built-in icons are added. An authored icon is left out because
-its drawing is not part of the older state. The import fails without changes when the snapshots do
-not fit into `history_limit`. Running it again adds nothing.
+its drawing is not part of the older state. Running the import again adds nothing.
 
-An imported archive keeps its original semantic hash as its identity, although converted names
+An imported state keeps its original semantic hash as its identity, although converted names
 differ from the committed file.
 
 ### Remove data from the history
 
-The daily record is permanent. It contains the names of all projects, including approved private
-ones, and it protects snapshots from the days on which they appeared. Removing a project from the
-configuration adds a dated removal but keeps earlier entries. To withdraw them:
+The history is permanent. It contains the names of all projects, including approved private ones.
+Removing a project from the configuration records its removal but keeps the earlier states. To
+withdraw them, start a new history:
 
-1. Remove `history_daily_days`, set `history_limit = 1` and run a live generation without the
-   project. Only the newest snapshot remains.
-2. Delete `docs/history/timeline.json` and the `timeline` field in `docs/history/index.json`.
-3. Run a live generation with `--adopt-existing`, then restore the settings.
+1. Empty `docs/history/history.jsonl`, but keep the file.
+2. Run a live generation without the project and with `--adopt-existing`.
 
-This removes the earlier daily numbers of all packages too. Git history still contains the
-previous files, and a later import would add them again.
+This removes all earlier states and daily numbers. Git history still contains the previous file, and a
+later import would add earlier states again.
 
 History admission validates maintainer roles as well as current state. A supplied empty or whitespace-only
-role in an archive produced by an older generator now rejects generation. Inspect historical data before
+role in a state produced by an older generator now rejects generation. Inspect historical data before
 upgrading; omitted optional maintainer attribution remains valid. Supplied attribution requires a
-nonblank role. Sourcefield does not silently rewrite or discard invalid archives. Validate all
-retained archives with the intended generator before upgrading and preserve the original history
+nonblank role. Sourcefield does not silently rewrite or discard invalid states. Validate all
+recorded states with the intended generator before upgrading and preserve the original history
 for recovery.
 
 Identical successful live refreshes keep the published capture and selector timestamps. A new
@@ -281,7 +273,7 @@ consumer installation or pin.
 For a rollback to `v0.1.1`, restore a complete compatible profile revision: authored configuration,
 captured imports, generated output, history and matching CLI/runtime and workflow pins. The older
 parser rejects `Node.repository_caption` in states and history too. Generation loads existing history
-before publishing, even with `--no-history`, so it cannot rewrite newer archives in place. Repinning
+before publishing, even with `--no-history`, so it cannot rewrite a newer history in place. Repinning
 only the CLI/runtime or removing only authored caption fields is insufficient. Before a live refresh,
 replace any remote import tracking an incompatible `main` manifest with a compatible revision.
 

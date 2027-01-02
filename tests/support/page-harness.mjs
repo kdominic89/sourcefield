@@ -20,7 +20,8 @@ class SceneProbe {
     depthIsFree() { return this.depths > 0 && !this.view.focus; }
     setDepth(depth) { this.view.depth = Math.max(0, Math.min(this.depths, depth)); }
 
-    setModel(model) { this.model = model; }
+    setModel(model) { this.model = model; return 0; }
+    mark(marks) { this.marks = marks; }
     setTheme(light) { this.themes.push(light); }
     set(change) { Object.assign(this.view, change); }
     setMotion({ running = this.running, reduced = this.reduced }) {

@@ -109,7 +109,6 @@ fn every_day_keeps_its_numbers_and_only_real_changes() {
             "Version Example.One latest 1.0.0>1.1.0"
         ]
     );
-    assert_eq!(timeline.inventory_days().len(), 3);
     assert!(timeline.since.is_empty());
 }
 
@@ -246,15 +245,15 @@ fn every_reader_agrees_on_the_shared_cases() {
     }
 }
 
-/// Follow every day to the end of 2027 and thin after each one, as the generator does.
+/// Record every day to the end of 2027 and read the file back.
 #[test]
-fn a_simulated_history_keeps_all_numbers_changes_and_inventory_days() {
+fn a_simulated_history_keeps_all_states_numbers_and_changes() {
     let first = parse_date("2026-09-05").unwrap();
     let last = parse_date("2027-12-31").unwrap();
     let added = parse_date("2027-03-03").unwrap();
     let removed = parse_date("2027-05-20").unwrap();
-    let mut timeline = Timeline::new();
-    let mut kept: Vec<OffsetDateTime> = Vec::new();
+    let mut history = crate::History::default();
+    let mut states = Vec::new();
     let total = (last - first).whole_days();
 
     for offset in 0..=total {
@@ -263,16 +262,21 @@ fn a_simulated_history_keeps_all_numbers_changes_and_inventory_days() {
         let extra = (added..removed).contains(&date).then_some(("0.1.0", 5));
         let state = state(&date.to_string(), Some((&version, offset as u64)), extra);
 
-        timeline = timeline.record([&state]).unwrap();
-        kept.push(OffsetDateTime::parse(&state.generated_at, &Rfc3339).unwrap());
-        kept = crate::thin_history(&kept, &timeline.inventory_days(), 90, 1_024)
-            .unwrap()
-            .into_iter()
-            .map(|index| kept[index])
-            .collect();
+        history.record(&state).unwrap();
+        states.push(serde_json::to_value(&state).unwrap());
     }
 
-    timeline.validate().unwrap();
+    let mut restored = Vec::new();
+    let read = crate::History::read(&history.to_text().unwrap(), |state| {
+        restored.push(serde_json::to_value(&state).unwrap());
+
+        Ok::<_, ValidationError>(())
+    })
+    .unwrap();
+    let timeline = read.timeline();
+
+    assert!(restored == states, "every state must return");
+    assert_eq!(timeline, history.timeline());
     assert_eq!(timeline.dates.len() as i64, total + 1);
     assert!(timeline.series[0].values.iter().all(Option::is_some));
     let releases = timeline
@@ -280,8 +284,4 @@ fn a_simulated_history_keeps_all_numbers_changes_and_inventory_days() {
         .iter()
         .filter(|change| change.kind == TimelineChangeKind::Version);
     assert_eq!(releases.count() as i64, total / 30);
-    let days = kept.iter().map(|moment| moment.date()).collect::<Vec<_>>();
-    assert_eq!(days[0], first);
-    assert!(days.contains(&added) && days.contains(&removed));
-    assert_eq!(days.len(), 149);
 }

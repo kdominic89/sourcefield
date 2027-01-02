@@ -5,7 +5,6 @@ collect_contributions = false
 collect_private_repository_count = false
 discover_public_repositories = true
 github_organizations = ["sample-labs"]
-history_limit = 24
 include_archived = false
 include_forks = false
 nuget_owner = "sample-labs"

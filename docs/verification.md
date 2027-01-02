@@ -49,7 +49,9 @@ On personal pages, use Home, End and the arrow keys on the Daily contributions s
 Check dates and counts including zero days. The organization page hides this control.
 Verify that mobile All includes every capability role. Scroll to the last technology and
 exit immersive mode with the visible button. During replay, check that Recent changes
-uses the latest publication artwork even when the displayed archive predates an icon.
+uses the latest publication artwork even when the displayed state predates an icon.
+The browser check plays a profile that gains a version, a project and a package. It requires the
+description of each day, the version beside its project and a new project that moves to its place.
 Exercise a failed history request followed by a successful retry with the same published state.
 
 For performance work, record toolchain, OS/CPU, input sizes, warmup, sample count and measurement
@@ -201,7 +203,7 @@ advisory tool requires a separately reviewed tool/version and update policy.
 The primary `release_browser_fixtures.py` gate always runs
 `cargo test --locked -p sourcefield-cli generated_live_history_round_trips_producer_metadata` with
 `SOURCEFIELD_TEST_HISTORY_OUTPUT` set to a fresh fixture directory. It forwards that path to each
-browser run and requires the `real Rust producer history archive selected` result in every report.
+browser run and requires the `real Rust producer history selected` result in every report.
 Missing producer output or missing browser evidence fails the gate; it cannot silently skip this check.
 For an individual browser investigation, export the same variable when generating the Rust fixture
 and when invoking `scripts/verify-browser.mjs`.

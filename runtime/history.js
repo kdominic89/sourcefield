@@ -6,39 +6,156 @@
 
 import { PROVIDER_LABELS } from './providers.js';
 
-/** Same bound as the generator and the artifact validator. */
-export const MAX_HISTORY_ENTRIES = 1024;
+/** Parts of a state whose members change on their own, as in the generator. */
+const COLLECTIONS = ['nodes', 'edges', 'packages', 'activity', 'sections', 'icons'];
 
-/** Validate the complete producer protocol before publishing any selectable history entries. */
-export function validatedHistoryEntries(index) {
-    if (![3, 4].includes(index?.schema_version) || !Array.isArray(index.states) ||
-        index.states.length > MAX_HISTORY_ENTRIES ||
-        (index.timeline !== undefined && index.timeline !== 'timeline.json')) {
-        throw new Error('Unsupported history format or capacity; run the explicit migration tool');
+/** Change the named fields of an object and replace everything else. Earlier states keep their own objects. */
+function merged(old, change) {
+    const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!plain(old) || !plain(change)) return change;
+
+    return Object.fromEntries(Object.entries({ ...old, ...change }).filter(([, value]) => value !== null));
+}
+
+/** A state as separate entries, which the lines of the history file change one after another. */
+class StateParts {
+    constructor() {
+        this.fields = new Map();
+        this.members = new Map(COLLECTIONS.map(name => [name, new Map()]));
     }
 
-    const identities = new Set();
+    /** Find the map that holds an entry and its name there. */
+    place(key) {
+        const end = key.indexOf('/');
+        const members = this.members.get(key.slice(0, Math.max(end, 0)));
 
-    for (const entry of index.states) {
-        if (typeof entry?.hash !== 'string' || !/^[a-f0-9]{16,64}$/i.test(entry.hash)) {
-            throw new Error('Invalid history hash');
-        }
-
-        if (index.schema_version === 4 ? ![3, 4].includes(entry.state_schema) : entry.state_schema !== undefined) {
-            throw new Error('Invalid history entry schema');
-        }
-
-        // Native semantic identifiers are uppercase; archive filenames are canonical lowercase.
-        const identity = entry.hash.toLowerCase();
-
-        if (entry.file !== `${identity}.json` || identities.has(identity)) {
-            throw new Error('Invalid history filename or duplicate identity');
-        }
-
-        identities.add(identity);
+        return members ? [members, key.slice(end + 1)] : [this.fields, key];
     }
 
-    return index.states;
+    apply({ set, gone = [], order = {} }) {
+        for (const key of gone) {
+            const [map, name] = this.place(key);
+            if (!map.delete(name)) throw new Error('Invalid history: unknown entry removed');
+        }
+
+        for (const [key, change] of Object.entries(set)) {
+            const [map, name] = this.place(key);
+            map.set(name, merged(map.get(name), change));
+        }
+
+        for (const [collection, names] of Object.entries(order)) {
+            const members = this.members.get(collection);
+
+            if (new Set(names).size !== members?.size || !names.every(name => members.has(name))) {
+                throw new Error('Invalid history: incomplete order');
+            }
+
+            this.members.set(collection, new Map(names.map(name => [name, members.get(name)])));
+        }
+    }
+
+    state(generatedAt) {
+        const state = { ...Object.fromEntries(this.fields), generated_at: generatedAt };
+
+        for (const [name, members] of this.members) {
+            // States without provider sections or own icons leave these out.
+            if (!members.size && ['sections', 'icons'].includes(name)) continue;
+
+            state[name] = name === 'icons' ? Object.fromEntries(members) : [...members.values()];
+        }
+
+        return state;
+    }
+}
+
+/** Join the daily numbers again. A counter without a new number keeps the one from the day before. */
+function joinedDays(days) {
+    const dates = days.map(([date]) => date);
+    const series = new Map();
+    const changes = [];
+    const since = {};
+
+    for (const [index, [date, day]] of days.entries()) {
+        for (const { values } of series.values()) values.push(values.at(-1) ?? null);
+
+        for (const [provider, kinds] of Object.entries(day.counters ?? {})) {
+            for (const [kind, periods] of Object.entries(kinds)) {
+                for (const [period, packages] of Object.entries(periods)) {
+                    for (const [id, value] of Object.entries(packages)) {
+                        const key = JSON.stringify([provider, id, kind, period]);
+
+                        if (!series.has(key)) {
+                            series.set(key, { provider, id, kind, period, values: Array(index + 1).fill(null) });
+                        }
+
+                        series.get(key).values[index] = value;
+                    }
+                }
+            }
+        }
+
+        changes.push(...(day.changes ?? []).map(change => ({ ...change, date })));
+
+        for (const [provider, start] of Object.entries(day.since ?? {})) {
+            since[provider] = { ...since[provider], [date]: start };
+        }
+    }
+
+    return { schema_version: 1, dates, since, series: [...series.values()], changes };
+}
+
+/** Every published state in time order, restored from the changes when it is needed. */
+export class RecordedHistory {
+    #lines = [];
+    #parts = new StateParts();
+    #applied = 0;
+
+    /** @param {string} text Complete history file. */
+    constructor(text) {
+        const lines = text.split('\n');
+        if (lines.pop() !== '') throw new Error('Invalid history: incomplete line');
+
+        const days = [];
+        let hash = null;
+
+        this.entries = [];
+
+        for (const [index, line] of lines.map(line => JSON.parse(line)).entries()) {
+            if (line.version !== (index === 0 ? 1 : undefined)) throw new Error('Unsupported history version');
+
+            if (!line.set) {
+                if (!line.day) throw new Error('Invalid history: neither a state nor a day');
+
+                days.push([line.at, line.day]);
+                continue;
+            }
+
+            const time = Date.parse(line.at);
+
+            if (!(time > Date.parse(this.entries.at(-1)?.generated_at ?? '0000-01-01'))) {
+                throw new Error('Invalid history: states are not in time order');
+            }
+
+            hash = line.set.semantic_hash ?? hash;
+            this.entries.push({ position: this.#lines.length, hash, generated_at: line.at });
+            this.#lines.push(line);
+            if (line.day) days.push([new Date(time).toISOString().slice(0, 10), line.day]);
+        }
+
+        this.timeline = validatedTimeline(joinedDays(days));
+    }
+
+    /** Restore one state. Moving forward continues from the last one. */
+    state({ position, generated_at: generatedAt }) {
+        if (position < this.#applied - 1) {
+            this.#parts = new StateParts();
+            this.#applied = 0;
+        }
+
+        while (this.#applied <= position) this.#parts.apply(this.#lines[this.#applied++]);
+
+        return this.#parts.state(generatedAt);
+    }
 }
 
 /** Accept a real ISO calendar day only. */
@@ -157,16 +274,6 @@ export function dayCaption(timeline, date) {
 
 /** Offer every recorded day, newest first, with the full state that lies closest to it. */
 export function historyChoices(entries, timeline) {
-    if (!timeline) {
-        return entries.map(entry => {
-            const hash = entry.hash.toLowerCase();
-
-            const day = entry.generated_at?.slice(0, 10) ?? null;
-
-            return { value: hash, date: day, day, entry, caption: () => `${day ?? 'State'} / ${hash.slice(0, 8)}` };
-        });
-    }
-
     const states = entries
         .map(entry => ({ entry, day: new Date(entry.generated_at).toISOString().slice(0, 10) }))
         .map(state => ({ ...state, time: Date.parse(state.day) }))

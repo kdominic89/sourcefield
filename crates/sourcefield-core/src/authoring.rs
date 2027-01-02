@@ -48,7 +48,10 @@ pub fn parse_profile(text: &str, files: &dyn IconFiles) -> Result<AuthoredProfil
         return profile::read(text, files);
     }
 
-    let config: Config = toml::from_str(text)?;
+    let config: Config = match without_retired_settings(text)? {
+        Some(table) => table.try_into()?,
+        None => toml::from_str(text)?,
+    };
     crate::validate::validate_authored_config(&config)?;
 
     Ok(config.into())
@@ -67,6 +70,20 @@ pub fn parse_organization_files(
         manifest: crate::parse_organization(text)?,
         values: Vec::new(),
     })
+}
+
+/// Drop settings of the earlier format that no longer have an effect, if the file has any.
+fn without_retired_settings(text: &str) -> Result<Option<toml::Table>, ConfigError> {
+    let mut table: toml::Table = toml::from_str(text)?;
+    let Some(collection) = table
+        .get_mut("collection")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return Ok(None);
+    };
+    let retired = ["history_limit", "history_daily_days"].map(|key| collection.remove(key));
+
+    Ok(retired.iter().any(Option::is_some).then_some(table))
 }
 
 /// Look only at the version, so a file of another format is not judged by the wrong rules.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { RecordedHistory } from '../runtime/history.js';
 import * as field from './integration/field.mjs';
 import { browserHarness } from './support/page-harness.mjs';
 
@@ -103,18 +104,36 @@ test('organization state permits approved high-level private organization projec
     assert.equal(count,2);
 });
 
-for (const [name, entry] of [
-    ['traversal',{hash:'ABCDEF0123456789',file:'../abcdef0123456789.json'}],
-    ['mismatched identity',{hash:'ABCDEF0123456789',file:'0000000000000000.json'}],
-    ['malformed hash',{hash:'not-a-hash',file:'not-a-hash.json'}],
-]) {
-    test(`history rejects ${name} before adding any options`, async () => {
-        const harness = await browserHarness();
-        harness.context.index={schema_version:3,states:[entry]};
+const recorded = JSON.parse(await readFile(new URL('./fixtures/history.json', import.meta.url), 'utf8'));
 
-        const parse = () => harness.evaluate('validatedHistoryEntries(index)');
+/** Entries of a state file without its null fields, which the history file leaves out. */
+function withoutNulls(state) {
+    const strip = value => value && typeof value === 'object' && !Array.isArray(value) ?
+        Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null)) : value;
 
-        assert.throws(parse,/Invalid history/);
+    return Object.fromEntries(Object.entries(state).filter(([, value]) => value !== null)
+        .map(([name, value]) => [name, Array.isArray(value) ? value.map(strip) : strip(value)]));
+}
+
+test('every state and number returns from the file of the generator, in any order', () => {
+    const history = new RecordedHistory(recorded.text);
+
+    assert.equal(history.entries.length, recorded.states.length);
+
+    for (const position of [0, 1, 2, 3, 1, 3, 0]) {
+        assert.deepEqual(history.state(history.entries[position]), withoutNulls(recorded.states[position]));
+    }
+
+    assert.deepEqual(history.timeline, recorded.timeline);
+    assert.deepEqual(history.entries.map(entry => entry.hash), recorded.states.map(state => state.semantic_hash));
+});
+
+for (const { name, text } of recorded.rejected) {
+    test(`the history reader rejects: ${name}`, () => {
+        assert.throws(() => {
+            const history = new RecordedHistory(text);
+            history.entries.forEach(entry => history.state(entry));
+        });
     });
 }
 
@@ -172,26 +191,6 @@ test('daily history finds the closest state on both sides and the last one of a 
         ['2026-09-08', '2026-09-08T20:00:00Z'], ['2026-09-07', '2026-09-08T20:00:00Z'],
         ['2026-09-03', '2026-09-02T00:00:00Z'], ['2026-09-01', '2026-09-02T00:00:00Z'],
     ]);
-});
-
-test('the browser reads as many archives as the generator writes', async () => {
-    const harness = await browserHarness();
-    const source = await readFile(new URL('../crates/sourcefield-core/src/constants.rs', import.meta.url), 'utf8');
-    const maximum = Number(source.match(/MAX_HISTORY_ENTRIES: usize = ([\d_]+);/)[1].replaceAll('_', ''));
-
-    assert.equal(harness.evaluate('MAX_HISTORY_ENTRIES'), maximum);
-});
-
-test('history rejects duplicate hashes differing only in case', async () => {
-    const harness=await browserHarness();
-    harness.context.index={schema_version:3,states:[
-        {hash:'ABCDEF0123456789',file:'abcdef0123456789.json'},
-        {hash:'abcdef0123456789',file:'abcdef0123456789.json'},
-    ]};
-
-    const parse=() => harness.evaluate('validatedHistoryEntries(index)');
-
-    assert.throws(parse,/duplicate identity/);
 });
 
 test('shortcuts change the formation only when no control has the focus', async () => {

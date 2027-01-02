@@ -1,7 +1,10 @@
-//! Preserve history policy through production publication and ownership cleanup.
+//! Keep the recorded history complete through publication, conversion and ownership cleanup.
 
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use sourcefield_core::{History, Timeline};
+use sourcefield_workspace::{HistoryEntry, HistoryIndex};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -22,22 +25,82 @@ impl Fixture {
         Self(root)
     }
 
-    /// Stage through the production helper so ownership removal is part of the assertion.
-    fn publish(&self, state: &ProfileState, limit: usize, append: bool) -> Result<()> {
+    /// A consumer that an earlier version published, with owned archives of these states.
+    fn archived(states: &[ProfileState], timeline: Option<&Timeline>) -> Self {
+        let fixture = Self::new();
+        let history = fixture.0.join("docs/history");
+
+        write_archives(&history, states, timeline);
+
+        let files = fs::read_dir(&history)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap();
+
+                (format!("docs/history/{name}"), file_sha256(&path).unwrap())
+            })
+            .collect::<BTreeMap<_, _>>();
+        let manifest = serde_json::json!({"schema_version": 1, "files": files});
+
+        fs::write(
+            fixture.0.join(".sourcefield-owned.json"),
+            manifest.to_string(),
+        )
+        .unwrap();
+
+        fixture
+    }
+
+    /// Publish through the production helper so ownership removal is part of the assertion.
+    fn publish(&self, state: Option<&ProfileState>) -> Result<()> {
+        self.publish_to("docs", state)
+    }
+
+    fn publish_to(&self, docs: &str, state: Option<&ProfileState>) -> Result<()> {
         let mut transaction = Transaction::begin(&self.0)?;
 
-        stage_history(
-            &mut transaction,
-            &self.0,
-            Path::new("docs"),
-            (state, &document_bytes(state, false).unwrap()),
-            limited(limit),
-            append,
-            false,
-        )?;
+        history::stage(&mut transaction, &self.0, Path::new(docs), state, false)?;
         transaction.commit()?;
 
         Ok(())
+    }
+
+    fn directory(&self) -> PathBuf {
+        self.0.join("docs/history")
+    }
+
+    fn file(&self) -> PathBuf {
+        self.directory().join("history.jsonl")
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(self.file()).unwrap()
+    }
+
+    /// Read the published file back.
+    fn recorded(&self) -> (History, Vec<ProfileState>) {
+        let mut states = Vec::new();
+        let history = history::load(&self.directory(), |state| states.push(state)).unwrap();
+
+        (history, states)
+    }
+
+    fn days(&self) -> Vec<String> {
+        self.recorded()
+            .1
+            .iter()
+            .map(|state| state.generated_at[..10].to_string())
+            .collect()
+    }
+
+    /// Require a refused publication that leaves every file as it was.
+    fn refuses(&self, state: Option<&ProfileState>, reason: &str) {
+        let before = every_file(&self.0);
+        let error = format!("{:#}", self.publish(state).unwrap_err());
+
+        assert!(error.contains(reason), "{error}");
+        assert!(every_file(&self.0) == before, "every file must remain");
     }
 }
 
@@ -48,81 +111,197 @@ impl Drop for Fixture {
     }
 }
 
-/// Retention without a daily policy.
-fn limited(limit: usize) -> HistoryRetention {
-    HistoryRetention {
-        limit,
-        daily_days: None,
+fn every_file(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut directories = vec![root.to_path_buf()];
+
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                files.insert(path, bytes);
+            }
+        }
     }
+
+    files
 }
 
-/// Synthetic live state exercises history policy without opening an HTTP transport.
-fn live_state(hash: &str, day: u8) -> ProfileState {
+/// Write the separate files of earlier versions, newest state first.
+fn write_archives(directory: &Path, states: &[ProfileState], timeline: Option<&Timeline>) {
+    let mut index = HistoryIndex {
+        timeline: timeline.map(|_| "timeline.json".into()),
+        ..HistoryIndex::default()
+    };
+
+    fs::create_dir_all(directory).unwrap();
+
+    for state in states.iter().rev() {
+        let file = format!("{}.json", state.semantic_hash.to_ascii_lowercase());
+
+        fs::write(directory.join(&file), serde_json::to_vec(state).unwrap()).unwrap();
+        index.states.push(HistoryEntry {
+            state_schema: None,
+            hash: state.semantic_hash.clone(),
+            generated_at: state.generated_at.clone(),
+            file,
+            node_count: state.nodes.len(),
+            edge_count: state.edges.len(),
+        });
+    }
+
+    if let Some(timeline) = timeline {
+        fs::write(
+            directory.join("timeline.json"),
+            serde_json::to_vec(timeline).unwrap(),
+        )
+        .unwrap();
+    }
+
+    write_index(directory, &index);
+}
+
+fn read_index(directory: &Path) -> HistoryIndex {
+    read_json(&directory.join("index.json")).unwrap()
+}
+
+fn write_index(directory: &Path, index: &HistoryIndex) {
+    fs::write(
+        directory.join("index.json"),
+        serde_json::to_vec(index).unwrap(),
+    )
+    .unwrap();
+}
+
+/// A synthetic live state on a day relative to 1 September 2026.
+fn numbered_state(offset: i64) -> ProfileState {
     let config = toml::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../config/profile.toml"
     )))
     .unwrap();
     let mut state = build_state(&config, &Snapshot::default(), "1970-01-01T00:00:00Z").unwrap();
+    let first = OffsetDateTime::parse("2026-09-01T12:00:00Z", &Rfc3339).unwrap();
 
     state.mode = SnapshotMode::Live;
-    state.semantic_hash = hash.into();
-    state.generated_at = format!("2026-09-{day:02}T12:00:00Z");
+    state.semantic_hash = format!("{:016X}", offset + 1);
+    state.generated_at = (first + time::Duration::days(offset))
+        .format(&Rfc3339)
+        .unwrap();
 
     state
 }
 
+fn values(states: &[ProfileState]) -> Vec<serde_json::Value> {
+    states
+        .iter()
+        .map(|state| serde_json::to_value(state).unwrap())
+        .collect()
+}
+
 #[test]
-fn disabled_history_keeps_the_index_bytes_order_and_all_owned_archives() {
-    // Arrange
-    let fixture = Fixture::new();
-    let oldest = live_state("1111111111111111", 1);
-    let newest = live_state("2222222222222222", 2);
+fn archives_become_one_file_with_every_state_and_number() {
+    let states = [0, 2, 3].map(numbered_state);
+    // The second day has numbers, but its archive was removed by the earlier retention.
+    let timeline = Timeline::new()
+        .record(&[0, 1, 2, 3].map(numbered_state))
+        .unwrap();
+    let fixture = Fixture::archived(&states, Some(&timeline));
 
-    fixture.publish(&oldest, 24, true).unwrap();
-    fixture.publish(&newest, 24, true).unwrap();
-    let history = fixture.0.join("docs/history");
-    let index_before = fs::read(history.join("index.json")).unwrap();
-    let oldest_before = fs::read(history.join("1111111111111111.json")).unwrap();
-    let newest_before = fs::read(history.join("2222222222222222.json")).unwrap();
+    fixture.publish(None).unwrap();
 
-    // Act
-    let result = fixture.publish(&newest, 1, false);
+    let (history, restored) = fixture.recorded();
+    assert_eq!(values(&restored), values(&states));
+    assert_eq!(history.timeline(), &timeline);
+    assert_eq!(fs::read_dir(fixture.directory()).unwrap().count(), 1);
 
-    // Assert
-    assert!(result.is_ok(), "disabled history staging must succeed");
+    let before = every_file(&fixture.0);
+    fixture.publish(None).unwrap();
     assert!(
-        fs::read(history.join("index.json")).unwrap() == index_before,
-        "disabled history must preserve index bytes"
-    );
-    assert!(
-        fs::read(history.join("1111111111111111.json")).unwrap() == oldest_before,
-        "old archive bytes must be preserved"
-    );
-    assert!(
-        fs::read(history.join("2222222222222222.json")).unwrap() == newest_before,
-        "new archive bytes must be preserved"
+        every_file(&fixture.0) == before,
+        "a second run changes nothing"
     );
 }
 
+#[test]
+fn archives_without_numbers_supply_those_of_their_days() {
+    let fixture = Fixture::archived(&[0, 2].map(numbered_state), None);
+
+    fixture.publish(Some(&numbered_state(3))).unwrap();
+
+    let (history, _) = fixture.recorded();
+    assert_eq!(
+        history.timeline().dates,
+        ["2026-09-01", "2026-09-03", "2026-09-04"]
+    );
+    assert_eq!(history.len(), 3);
+}
+
+#[test]
+fn both_state_schemas_share_one_file() {
+    let fixture = Fixture::archived(&[numbered_state(0)], None);
+    let mut config = fixture_config();
+    config.version = 2;
+    config.distributions.push(
+        toml::from_str(
+            r#"
+        id = "toolkit"
+        domain = "personal"
+        provider = "npm"
+        family = "ui"
+        label = "Public modules"
+        members = [{ name = "toolkit", planned = true }]
+    "#,
+        )
+        .unwrap(),
+    );
+    let current = build_state(&config, &Snapshot::default(), "2026-09-06T12:00:00Z").unwrap();
+
+    fixture.publish(Some(&current)).unwrap();
+
+    let schemas = fixture
+        .recorded()
+        .1
+        .iter()
+        .map(|state| state.schema)
+        .collect::<Vec<_>>();
+    assert_eq!(schemas, [3, 4]);
+}
+
+#[test]
+fn a_live_state_adds_one_line_and_changes_no_other() {
+    let fixture = Fixture::new();
+
+    fixture.publish(Some(&numbered_state(0))).unwrap();
+    let first = fixture.text();
+    fixture.publish(Some(&numbered_state(1))).unwrap();
+    let second = fixture.text();
+
+    assert!(second.starts_with(&first));
+    assert_eq!(second.lines().count(), 2);
+    assert!(second.len() < first.len() * 2);
+
+    // A repeated run of the same day records the numbers only.
+    let mut again = numbered_state(1);
+    again.generated_at = "2026-09-02T18:00:00Z".into();
+    fixture.publish(Some(&again)).unwrap();
+    assert_eq!(fixture.text(), second);
+
+    fixture.publish(None).unwrap();
+    assert_eq!(fixture.text(), second);
+}
+
 #[tokio::test]
-async fn live_no_history_generation_does_not_apply_retention_or_append_an_archive() {
+async fn live_generation_without_history_adds_nothing() {
     // Arrange
     let fixture = Fixture::new();
-    let oldest = live_state("1111111111111111", 1);
-    let newest = live_state("2222222222222222", 2);
 
-    fixture.publish(&oldest, 24, true).unwrap();
-    fixture.publish(&newest, 24, true).unwrap();
-    let history = fixture.0.join("docs/history");
-    let index_before = fs::read(history.join("index.json")).unwrap();
-    let mut config: sourcefield_core::Config = toml::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../config/profile.toml"
-    )))
-    .unwrap();
-
-    config.collection.history_limit = 1;
+    fixture.publish(Some(&numbered_state(0))).unwrap();
+    let before = fixture.text();
     let config_path = fixture.0.join("profile.toml");
     let snapshot_path = fixture.0.join("offline-snapshot.json");
     let snapshot = Snapshot {
@@ -131,7 +310,14 @@ async fn live_no_history_generation_does_not_apply_retention_or_append_an_archiv
         ..Snapshot::default()
     };
 
-    fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
+    fs::write(
+        &config_path,
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/profile.toml"
+        )),
+    )
+    .unwrap();
     fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let options = GenerateOptions {
         root: &fixture.0,
@@ -150,482 +336,227 @@ async fn live_no_history_generation_does_not_apply_retention_or_append_an_archiv
     };
 
     // Act
-    let result = generate_with_collection(
+    generate_with_collection(
         options,
         CollectionAccess::default(),
         async |_, _, _, _, _| Ok(snapshot),
     )
-    .await;
+    .await
+    .unwrap();
 
     // Assert
-    assert!(
-        result.is_ok(),
-        "live generation with disabled history must succeed"
-    );
-    assert!(
-        fs::read(history.join("index.json")).unwrap() == index_before,
-        "disabled live history must preserve the original index"
-    );
-    assert_eq!(fs::read_dir(&history).unwrap().count(), 3);
-    assert!(history.join("1111111111111111.json").exists());
-    assert!(history.join("2222222222222222.json").exists());
+    assert_eq!(fixture.text(), before);
 }
 
 #[test]
-fn allowed_live_history_applies_reduced_retention_to_an_already_known_hash() {
-    // Arrange
+fn a_damaged_file_stops_the_run_and_stays_as_it_is() {
     let fixture = Fixture::new();
-    let oldest = live_state("1111111111111111", 1);
-    let newest = live_state("2222222222222222", 2);
 
-    fixture.publish(&oldest, 24, true).unwrap();
-    fixture.publish(&newest, 24, true).unwrap();
-    let history = fixture.0.join("docs/history");
-    let newest_before = fs::read(history.join("2222222222222222.json")).unwrap();
+    fixture.publish(Some(&numbered_state(0))).unwrap();
+    fixture.publish(Some(&numbered_state(1))).unwrap();
+    let text = fixture.text();
 
-    // Act
-    let result = fixture.publish(&newest, 1, true);
-
-    // Assert
-    assert!(result.is_ok(), "allowed live retention must succeed");
-    let index = load_history(&history).unwrap();
-
-    assert_eq!(index.states.len(), 1);
-    assert_eq!(index.states[0].hash, newest.semantic_hash);
-    assert!(!history.join("1111111111111111.json").exists());
-    assert!(
-        fs::read(history.join("2222222222222222.json")).unwrap() == newest_before,
-        "new archive bytes must be preserved"
-    );
-}
-
-/// Retain a replayable consumer with two owned archives before simulating index loss.
-async fn archived_consumer() -> Fixture {
-    let fixture = Fixture::new();
-    let oldest = live_state("1111111111111111", 1);
-    let newest = live_state("2222222222222222", 2);
-
-    fixture.publish(&oldest, 24, true).unwrap();
-    fixture.publish(&newest, 24, true).unwrap();
-    preview(&fixture.0, false, &[]).await.unwrap();
-
-    fixture
-}
-
-/// Exercise the real generator after losing only its index, including ownership cleanup.
-async fn assert_missing_index_preserves_archives(locked: bool, no_history: bool) {
-    // Arrange
-    let fixture = archived_consumer().await;
-    let history = fixture.0.join("docs/history");
-    let index = history.join("index.json");
-    let before = actual_owned_digests(&fixture.0);
-
-    fs::remove_file(&index).unwrap();
-
-    // Act
-    let result = preview_with_policy(&fixture.0, locked, no_history, &[]).await;
-
-    // Assert
-    let error = result.unwrap_err().to_string();
-
-    assert!(error.contains("restore the history index"), "{error}");
-    assert!(!index.exists());
-    assert_eq!(fs::read_dir(&history).unwrap().count(), 2);
-
-    for (path, expected) in before {
-        if path != "docs/history/index.json" {
-            assert_eq!(
-                file_sha256(fixture.0.join(&path)).unwrap(),
-                expected,
-                "{path}"
-            );
-        }
+    for damaged in [
+        text[..text.len() - 20].to_string(),
+        text.replacen("\"version\":1", "\"version\":2", 1),
+        text.lines()
+            .skip(1)
+            .map(|line| format!("{line}\n"))
+            .collect(),
+        format!("{text}{{broken\n"),
+    ] {
+        fs::write(fixture.file(), damaged).unwrap();
+        fixture.refuses(Some(&numbered_state(2)), "restore the last published file");
+        fixture.refuses(None, "restore the last published file");
     }
 }
 
-#[tokio::test]
-async fn offline_generation_preserves_owned_archives_when_the_index_is_missing() {
-    assert_missing_index_preserves_archives(false, false).await;
+#[test]
+fn a_recorded_state_must_be_valid() {
+    let fixture = Fixture::new();
+    let mut state = numbered_state(0);
+
+    state.nodes[0].radius = -1.0;
+
+    assert!(fixture.publish(Some(&state)).is_err());
+    assert!(!fixture.directory().exists());
 }
 
-#[tokio::test]
-async fn locked_replay_preserves_owned_archives_when_the_index_is_missing() {
-    assert_missing_index_preserves_archives(true, false).await;
+#[test]
+fn a_missing_file_is_not_taken_for_a_first_run() {
+    let fixture = Fixture::new();
+
+    fixture.publish(Some(&numbered_state(0))).unwrap();
+    fs::remove_file(fixture.file()).unwrap();
+
+    fixture.refuses(Some(&numbered_state(1)), "history.jsonl is missing");
+    fixture.refuses(None, "history.jsonl is missing");
 }
 
-#[tokio::test]
-async fn disabled_history_preserves_owned_archives_when_the_index_is_missing() {
-    assert_missing_index_preserves_archives(false, true).await;
+#[test]
+fn a_run_that_stops_after_the_conversion_keeps_the_archives() {
+    let fixture = Fixture::archived(&[numbered_state(0), numbered_state(1)], None);
+    let before = every_file(&fixture.0);
+
+    {
+        let mut transaction = Transaction::begin(&fixture.0).unwrap();
+        history::stage(
+            &mut transaction,
+            &fixture.0,
+            Path::new("docs"),
+            Some(&numbered_state(2)),
+            false,
+        )
+        .unwrap();
+    }
+
+    assert!(every_file(&fixture.0) == before, "every file must remain");
 }
 
-#[tokio::test]
-async fn live_retention_rejects_an_index_omitting_an_owned_archive_even_during_adoption() {
-    // Arrange
-    let fixture = archived_consumer().await;
-    let index_path = fixture.0.join("docs/history/index.json");
-    let mut index: HistoryIndex = read_json(&index_path).unwrap();
+#[test]
+fn archives_beside_a_converted_file_are_not_removed() {
+    let fixture = Fixture::archived(&[numbered_state(0)], None);
 
-    index.states.pop().unwrap();
-    fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
-    let before = actual_owned_digests(&fixture.0);
+    fs::write(fixture.file(), "").unwrap();
+
+    fixture.refuses(Some(&numbered_state(1)), "not part of the current one");
+}
+
+#[test]
+fn an_emptied_file_starts_a_new_history() {
+    let fixture = Fixture::new();
+
+    fixture.publish(Some(&numbered_state(0))).unwrap();
+    fs::write(fixture.file(), "").unwrap();
+    fixture.refuses(Some(&numbered_state(1)), "modified");
+
     let mut transaction = Transaction::begin(&fixture.0).unwrap();
-    let state = live_state("3333333333333333", 3);
-
-    // Act
-    let result = stage_history(
+    history::stage(
         &mut transaction,
         &fixture.0,
         Path::new("docs"),
-        (&state, &document_bytes(&state, false).unwrap()),
-        limited(1),
+        Some(&numbered_state(1)),
         true,
-        true,
-    );
+    )
+    .unwrap();
+    transaction.commit().unwrap();
 
-    // Assert
-    let error = result.unwrap_err().to_string();
-
-    assert!(error.contains("restore the history index"), "{error}");
-    assert_eq!(actual_owned_digests(&fixture.0), before);
+    assert_eq!(fixture.days(), ["2026-09-02"]);
 }
 
 #[test]
-fn changing_the_docs_path_cannot_silently_discard_previous_archives() {
-    // Arrange
-    let fixture = Fixture::new();
-    let state = live_state("1111111111111111", 1);
+fn another_docs_path_cannot_leave_the_history_behind() {
+    let current = Fixture::new();
+    current.publish(Some(&numbered_state(0))).unwrap();
+    let archived = Fixture::archived(&[numbered_state(0)], None);
 
-    fixture.publish(&state, 24, true).unwrap();
-    let before = actual_owned_digests(&fixture.0);
-    let mut transaction = Transaction::begin(&fixture.0).unwrap();
+    for (fixture, name) in [
+        (current, "history.jsonl"),
+        (archived, "0000000000000001.json"),
+    ] {
+        let before = every_file(&fixture.0);
+        let error = fixture.publish_to("site", None).unwrap_err().to_string();
 
-    // Act
-    let result = stage_history(
-        &mut transaction,
-        &fixture.0,
-        Path::new("site"),
-        (&state, &document_bytes(&state, false).unwrap()),
-        limited(24),
-        false,
-        false,
-    );
+        assert!(error.contains(&format!("docs/history/{name}")), "{error}");
+        assert!(every_file(&fixture.0) == before, "every file must remain");
+    }
+}
 
-    // Assert
-    let error = result.unwrap_err().to_string();
+type Damage = fn(&Path);
 
-    assert!(
-        error.contains("docs/history/1111111111111111.json"),
-        "{error}"
-    );
-    assert_eq!(actual_owned_digests(&fixture.0), before);
+#[test]
+fn incomplete_archives_are_not_converted() {
+    let states = [0, 1].map(numbered_state);
+    let timeline = Timeline::new().record(&states).unwrap();
+    let cases: [(&str, Damage); 9] = [
+        ("is missing", |history| {
+            fs::remove_file(history.join("index.json")).unwrap();
+        }),
+        ("is missing", |history| {
+            let mut index = read_index(history);
+            index.states.pop();
+            write_index(history, &index);
+        }),
+        ("timeline.json is missing", |history| {
+            let mut index = read_index(history);
+            index.timeline = None;
+            write_index(history, &index);
+        }),
+        ("parse JSON file", |history| {
+            fs::write(history.join("index.json"), "{broken").unwrap();
+        }),
+        ("parse JSON file", |history| {
+            fs::write(history.join("0000000000000001.json"), "{broken").unwrap();
+        }),
+        ("does not match archived state", |history| {
+            let mut index = read_index(history);
+            index.states[0].node_count += 1;
+            write_index(history, &index);
+        }),
+        ("entry schema mismatch", |history| {
+            let mut index = read_index(history);
+            index.states[0].state_schema = Some(4);
+            write_index(history, &index);
+        }),
+        ("duplicate hashes", |history| {
+            let mut index = read_index(history);
+            index.states.push(index.states[0].clone());
+            write_index(history, &index);
+        }),
+        ("invalid history hash or filename", |history| {
+            let mut index = read_index(history);
+            index.states.push(HistoryEntry {
+                file: "../0123456789abcdef.json".into(),
+                ..index.states[0].clone()
+            });
+            write_index(history, &index);
+        }),
+    ];
+
+    for (reason, damage) in cases {
+        let fixture = Fixture::archived(&states, Some(&timeline));
+
+        damage(&fixture.directory());
+        fixture.refuses(Some(&numbered_state(2)), reason);
+    }
 }
 
 #[test]
-fn live_retention_compares_instants_across_rfc3339_offsets() {
-    // Arrange
-    let fixture = Fixture::new();
-    let mut latest = live_state("2222222222222222", 1);
+fn archives_are_ordered_by_instant_across_time_zones() {
+    let mut later = numbered_state(0);
+    let mut earlier = numbered_state(1);
 
-    latest.generated_at = "2026-09-01T22:00:00.001-03:00".into();
-    fixture.publish(&latest, 1, true).unwrap();
-    let mut earlier = live_state("1111111111111111", 2);
-
+    later.generated_at = "2026-09-01T22:00:00.001-03:00".into();
     earlier.generated_at = "2026-09-02T03:00:00+02:00".into();
+    let fixture = Fixture::archived(&[later.clone(), earlier.clone()], None);
 
-    // Act
-    let result = fixture.publish(&earlier, 1, true);
+    fixture.publish(None).unwrap();
 
-    // Assert
-    result.unwrap();
-    let index = load_history(&fixture.0.join("docs/history")).unwrap();
-
-    assert_eq!(index.states.len(), 1);
-    assert_eq!(index.states[0].hash, latest.semantic_hash);
-    assert_eq!(index.states[0].generated_at, latest.generated_at);
+    assert_eq!(values(&fixture.recorded().1), values(&[earlier, later]));
 }
 
 #[test]
-fn live_retention_rejects_an_invalid_archive_timestamp_before_deleting_anything() {
-    // Arrange
-    let fixture = Fixture::new();
-    let mut invalid = live_state("1111111111111111", 1);
-
-    invalid.generated_at = "2026-02-29T12:00:00Z".into();
-    let mut valid = invalid.clone();
-
-    valid.generated_at = "2026-02-28T12:00:00Z".into();
-    fixture.publish(&valid, 1, true).unwrap();
-    let history = fixture.0.join("docs/history");
-    let index_path = history.join("index.json");
-    let mut index: HistoryIndex = read_json(&index_path).unwrap();
-
-    index.states[0]
-        .generated_at
-        .clone_from(&invalid.generated_at);
-    let archive_path = history.join(&index.states[0].file);
-
-    fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
-    fs::write(&archive_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
-    let before = actual_owned_digests(&fixture.0);
-    let latest = live_state("2222222222222222", 2);
-
-    // Act
-    let result = fixture.publish(&latest, 1, true);
-
-    // Assert
-    assert_eq!(result.unwrap_err().to_string(), "invalid archive timestamp");
-    assert_eq!(actual_owned_digests(&fixture.0), before);
-}
-
-#[test]
-fn live_retention_reuses_lowercase_archive_identity() {
-    let fixture = Fixture::new();
-    let original = live_state("abcdef0123456789", 1);
-    let current = live_state("ABCDEF0123456789", 2);
-    fixture.publish(&original, 24, true).unwrap();
-    let before = actual_owned_digests(&fixture.0);
-
-    let result = fixture.publish(&current, 24, true);
-
-    assert!(
-        result.is_ok(),
-        "case-only hash change must reuse the archive"
-    );
-    assert_eq!(actual_owned_digests(&fixture.0), before);
-}
-
-/// Publish one live day under the daily policy.
-fn publish_daily(
-    fixture: &Fixture,
-    state: &ProfileState,
-    limit: usize,
-    append: bool,
-) -> Option<sourcefield_core::HistoryLimitReached> {
-    let mut transaction = Transaction::begin(&fixture.0).unwrap();
-    let reached = stage_history(
-        &mut transaction,
-        &fixture.0,
-        Path::new("docs"),
-        (state, &document_bytes(state, false).unwrap()),
-        HistoryRetention {
-            limit,
-            daily_days: Some(3),
-        },
-        append,
-        false,
-    )
-    .unwrap();
-    transaction.commit().unwrap();
-
-    reached
-}
-
-/// A live state on a day relative to 1 September 2026.
-fn numbered_state(offset: i64) -> ProfileState {
-    let mut state = live_state(&format!("{:016X}", offset + 1), 1);
-    let moment = OffsetDateTime::parse(&state.generated_at, &Rfc3339).unwrap();
-
-    state.generated_at = (moment + time::Duration::days(offset))
-        .format(&Rfc3339)
-        .unwrap();
-
-    state
-}
-
-fn archived_days(history: &Path) -> Vec<String> {
-    let mut days = load_history(history)
-        .unwrap()
-        .states
-        .iter()
-        .map(|entry| entry.generated_at[..10].to_string())
-        .collect::<Vec<_>>();
-
-    days.sort();
-
-    days
-}
-
-fn recorded(history: &Path) -> sourcefield_core::Timeline {
-    let index = load_history(history).unwrap();
-
-    history::load_timeline(history, &index).unwrap().unwrap()
-}
-
-#[test]
-fn the_daily_policy_starts_from_archives_and_survives_every_other_run() {
-    // Arrange
-    let fixture = Fixture::new();
-    let history = fixture.0.join("docs/history");
-
-    fixture.publish(&numbered_state(0), 24, true).unwrap();
-    fixture.publish(&numbered_state(1), 24, true).unwrap();
-    assert!(!history.join("timeline.json").exists());
-
-    // Act
-    for offset in 2..12 {
-        publish_daily(&fixture, &numbered_state(offset), 24, true);
-    }
-
-    // Assert
-    assert_eq!(recorded(&history).dates.len(), 12);
-    assert_eq!(
-        archived_days(&history),
-        [
-            "2026-09-01",
-            "2026-09-07",
-            "2026-09-10",
-            "2026-09-11",
-            "2026-09-12"
-        ]
-    );
-    let before = actual_owned_digests(&fixture.0);
-
-    // Previews, disabled history and a removed setting keep the record.
-    publish_daily(&fixture, &numbered_state(20), 24, false);
-    fixture.publish(&numbered_state(20), 24, false).unwrap();
-    assert_eq!(actual_owned_digests(&fixture.0), before);
-    fixture.publish(&numbered_state(20), 24, true).unwrap();
-    assert_eq!(recorded(&history).dates.len(), 12);
-}
-
-#[test]
-fn the_limit_turns_weeks_into_months_and_then_reports_without_removing() {
-    let fixture = Fixture::new();
-    let history = fixture.0.join("docs/history");
-
-    for offset in 0..40 {
-        publish_daily(&fixture, &numbered_state(offset), 24, true);
-    }
-
-    // Two of nine states have to go: the oldest weeks after the first state.
-    assert_eq!(publish_daily(&fixture, &numbered_state(40), 7, true), None);
-    let before = archived_days(&history);
-    assert_eq!(
-        before,
-        [
-            "2026-09-01",
-            "2026-09-21",
-            "2026-09-28",
-            "2026-10-05",
-            "2026-10-09",
-            "2026-10-10",
-            "2026-10-11"
-        ]
-    );
-    let archives = actual_owned_digests(&fixture.0);
-
-    // Three daily states and two monthly ones do not fit into four.
-    let reached = publish_daily(&fixture, &numbered_state(41), 4, true).unwrap();
-
-    assert_eq!(reached.required, 5);
-    let message = history::limit_message(reached, 4);
-    assert!(
-        message.contains("history_limit is too small: 5"),
-        "{message}"
-    );
-    assert_eq!(archived_days(&history), before);
-    assert_eq!(recorded(&history).dates.len(), 42);
-    let after = actual_owned_digests(&fixture.0);
-    let changed = archives
-        .iter()
-        .filter(|(path, digest)| after.get(*path) != Some(*digest))
-        .filter(|(path, _)| *path != ".sourcefield-owned.json")
-        .map(|(path, _)| path.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(changed, ["docs/history/timeline.json"]);
-
-    assert_eq!(publish_daily(&fixture, &numbered_state(42), 24, true), None);
-    assert!(archived_days(&history).contains(&"2026-10-13".to_string()));
-}
-
-#[test]
-fn a_timeline_outside_the_index_stops_the_run() {
-    let fixture = Fixture::new();
-    let index_path = fixture.0.join("docs/history/index.json");
-
-    publish_daily(&fixture, &numbered_state(0), 24, true);
-    let mut index: HistoryIndex = read_json(&index_path).unwrap();
-    index.timeline = None;
-    fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
-
-    let error = fixture
-        .publish(&numbered_state(1), 24, true)
-        .unwrap_err()
-        .to_string();
-
-    assert!(error.contains("timeline.json is unlisted"), "{error}");
-}
-
-#[test]
-fn a_withdrawn_timeline_starts_again_from_the_retained_archives() {
-    let fixture = Fixture::new();
-    let history = fixture.0.join("docs/history");
-
-    for offset in 0..6 {
-        publish_daily(&fixture, &numbered_state(offset), 24, true);
-    }
-
-    // The documented withdrawal: one archive left, then the record and its index field removed.
-    fixture.publish(&numbered_state(6), 1, true).unwrap();
-    let mut index: HistoryIndex = read_json(&history.join("index.json")).unwrap();
-    index.timeline = None;
-    fs::remove_file(history.join("timeline.json")).unwrap();
-    fs::write(
-        history.join("index.json"),
-        serde_json::to_vec(&index).unwrap(),
-    )
-    .unwrap();
-    let mut transaction = Transaction::begin(&fixture.0).unwrap();
-    let state = numbered_state(7);
-    stage_history(
-        &mut transaction,
-        &fixture.0,
-        Path::new("docs"),
-        (&state, &document_bytes(&state, false).unwrap()),
-        limited(1),
-        true,
-        true,
-    )
-    .unwrap();
-    transaction.commit().unwrap();
-    assert!(!history.join("timeline.json").exists());
-
-    publish_daily(&fixture, &numbered_state(8), 24, true);
-
-    assert_eq!(recorded(&history).dates, ["2026-09-08", "2026-09-09"]);
-}
-
-/// Fill the writer to its maximum without paying for a second durable transaction.
-#[test]
-fn the_writer_reaches_the_configurable_maximum() {
-    let fixture = Fixture::new();
-    let history = fixture.0.join("docs/history");
-    let maximum = sourcefield_core::MAX_HISTORY_ENTRIES;
-
-    write_history(&history, maximum);
-    let files = fs::read_dir(&history)
-        .unwrap()
-        .map(|entry| {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_str().unwrap();
-
-            (format!("docs/history/{name}"), file_sha256(&path).unwrap())
+fn the_largest_earlier_history_is_converted() {
+    let directory = Fixture::new();
+    let state = numbered_state(0);
+    let states = (0..1_025)
+        .map(|second| ProfileState {
+            semantic_hash: format!("{second:016X}"),
+            generated_at: (OffsetDateTime::parse(&state.generated_at, &Rfc3339).unwrap()
+                + time::Duration::seconds(second))
+            .format(&Rfc3339)
+            .unwrap(),
+            ..state.clone()
         })
-        .collect::<BTreeMap<_, _>>();
-    let manifest = serde_json::json!({"schema_version": 1, "files": files});
-    fs::write(
-        fixture.0.join(".sourcefield-owned.json"),
-        manifest.to_string(),
-    )
-    .unwrap();
+        .collect::<Vec<_>>();
+    let full = directory.0.join("full");
+    let excess = directory.0.join("excess");
 
-    fixture
-        .publish(&live_state("FFFFFFFFFFFFFFFF", 30), maximum, true)
-        .unwrap();
+    write_archives(&full, &states[1..], None);
+    write_archives(&excess, &states, None);
 
-    assert_eq!(load_history(&history).unwrap().states.len(), maximum);
-    assert!(history.join("ffffffffffffffff.json").exists());
-    assert!(!history.join("0000000000000000.json").exists());
+    assert_eq!(history::load(&full, |_| ()).unwrap().len(), 1_024);
+    assert!(history::load(&excess, |_| ()).is_err());
 }
 
 /// Run Git without the developer's identity, hooks or signing settings.
@@ -697,11 +628,7 @@ fn committed_consumer() -> (Fixture, PathBuf, String) {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../config/profile.toml"
-        ))
-        .replace(
-            "history_limit = 24",
-            "history_limit = 24\nhistory_daily_days = 20",
-        ),
+        )),
     )
     .unwrap();
     git(&fixture.0, &["init", "--quiet"]);
@@ -729,13 +656,11 @@ fn committed_consumer() -> (Fixture, PathBuf, String) {
     transaction
         .stage_checked("docs/profile-state.json", &bytes, None)
         .unwrap();
-    stage_history(
+    history::stage(
         &mut transaction,
         &fixture.0,
         Path::new("docs"),
-        (&current, &bytes),
-        limited(24),
-        true,
+        Some(&current),
         false,
     )
     .unwrap();
@@ -755,19 +680,21 @@ fn import(fixture: &Fixture, config: &Path) -> Result<()> {
 #[test]
 fn git_import_adds_live_days_with_present_names_and_changes_nothing_twice() {
     let (fixture, config, scoped) = committed_consumer();
-    let history = fixture.0.join("docs/history");
     let published = fs::read(fixture.0.join("docs/profile-state.json")).unwrap();
 
     import(&fixture, &config).unwrap();
 
-    assert_eq!(
-        archived_days(&history),
-        ["2026-09-02", "2026-09-03", "2026-09-11"]
-    );
-    let timeline = recorded(&history);
-    assert_eq!(timeline.dates, ["2026-09-02", "2026-09-03", "2026-09-11"]);
-    assert_eq!(timeline.inventory_days().len(), 1, "a rename is no change");
-    let oldest: ProfileState = read_json(&history.join("0000000000000002.json")).unwrap();
+    let days = ["2026-09-02", "2026-09-03", "2026-09-11"];
+    let (history, states) = fixture.recorded();
+    assert_eq!(fixture.days(), days);
+    assert_eq!(history.timeline().dates, days);
+    let later = history
+        .timeline()
+        .changes
+        .iter()
+        .filter(|change| change.date != days[0]);
+    assert_eq!(later.count(), 0, "a rename is no change");
+    let oldest = &states[0];
     assert!(oldest.nodes.iter().any(|node| node.id == scoped));
     assert_eq!(
         fs::read(fixture.0.join("docs/profile-state.json")).unwrap(),
@@ -787,22 +714,4 @@ fn git_import_adds_live_days_with_present_names_and_changes_nothing_twice() {
     let after: serde_json::Value = read_json(&ownership).unwrap();
     assert_eq!(after["files"], manifest["files"]);
     assert!(!fixture.0.join("docs/pkg").exists());
-}
-
-#[test]
-fn git_import_requires_the_daily_policy_and_enough_room() {
-    let (fixture, config, _) = committed_consumer();
-    let text = fs::read_to_string(&config).unwrap();
-    let before = actual_owned_digests(&fixture.0);
-
-    fs::write(&config, text.replace("history_daily_days = 20", "")).unwrap();
-    let missing = import(&fixture, &config).unwrap_err().to_string();
-    let tight = text.replace("history_limit = 24", "history_limit = 2");
-    fs::write(&config, tight.replace("days = 20", "days = 1")).unwrap();
-    let small = import(&fixture, &config);
-
-    assert!(missing.contains("history_daily_days"), "{missing}");
-    // One daily state plus one per month still fits. Both September states share a month.
-    assert!(small.is_ok());
-    assert_ne!(actual_owned_digests(&fixture.0), before);
 }

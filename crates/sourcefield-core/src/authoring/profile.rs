@@ -320,18 +320,6 @@ fn collection(
             Origin::Default,
             || 100,
         ),
-        history_limit: record.pick(
-            "collection.history_limit",
-            entry.history_limit,
-            Origin::Default,
-            || 1024,
-        ),
-        history_daily_days: Some(record.pick(
-            "collection.history_daily_days",
-            entry.history_daily_days,
-            Origin::Default,
-            || 90,
-        )),
     }
 }
 

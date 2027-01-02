@@ -1,0 +1,807 @@
+{
+  "rejected": [
+    {
+      "name": "incomplete last line",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\""
+    },
+    {
+      "name": "missing line break",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}"
+    },
+    {
+      "name": "missing first line",
+      "text": "{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    },
+    {
+      "name": "unsupported version",
+      "text": "{\"version\":2,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    },
+    {
+      "name": "repeated state",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    },
+    {
+      "name": "unknown removed entry",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:other\",\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    },
+    {
+      "name": "incomplete order",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    },
+    {
+      "name": "repeated day",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    },
+    {
+      "name": "line without content",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-06\"}\n"
+    },
+    {
+      "name": "negative counter",
+      "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":-5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n"
+    }
+  ],
+  "states": [
+    {
+      "activity": [],
+      "canvas": {
+        "height": 1795,
+        "motion_seconds": 32,
+        "show_activity_orbit": true,
+        "show_details": false,
+        "show_interests_in_readme": true,
+        "show_state_hash": true,
+        "show_technology_labels": true,
+        "width": 1800
+      },
+      "edges": [
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:two",
+          "weight": 0.35
+        },
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:two",
+          "weight": 0.35
+        }
+      ],
+      "generated_at": "2026-09-02T08:00:00.1234567Z",
+      "interests": [],
+      "learning": [],
+      "mode": "live",
+      "nodes": [
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:one",
+          "kind": "project",
+          "label": "one",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": "https://github.com/example/one",
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:two",
+          "kind": "project",
+          "label": "two",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        }
+      ],
+      "organizations": [],
+      "packages": [],
+      "presentation": {
+        "hardware": [
+          {
+            "detail": "Synthetic hardware fixture",
+            "label": "Example Laptop"
+          },
+          {
+            "detail": "Synthetic memory configuration",
+            "label": "Example Workstation"
+          },
+          {
+            "detail": "For self-hosting.",
+            "label": "Example Virtualization Host"
+          }
+        ],
+        "learning_note": "Member of both.\nLearning when I have the time.",
+        "main_stack": [
+          "C#",
+          ".NET",
+          "Rust",
+          "Go",
+          "TypeScript",
+          "Angular"
+        ],
+        "platform_note": "Development on multiple operating systems.",
+        "platforms": [
+          "macOS",
+          "Windows",
+          "Linux"
+        ],
+        "supporting_stack": [
+          "Python",
+          "PHP",
+          "Lua",
+          "Shell",
+          "HTML",
+          "CSS",
+          "SQL"
+        ]
+      },
+      "profile": {
+        "display_name": "Sample Developer",
+        "headline": ".NET, developer tools, and open source.",
+        "maintainer": null,
+        "organization": "sample-labs",
+        "pages_url": "https://sample-user.github.io/sample-user/",
+        "source_url": "https://github.com/sample-user/sample-user",
+        "tagline": "Sample Developer \u00b7 .NET, developer tools, and open source.",
+        "username": "sample-user",
+        "variant": "personal"
+      },
+      "schema_version": 3,
+      "semantic_hash": "0000000000000001",
+      "sources": [],
+      "stats": {
+        "contribution_total": null,
+        "followers": null,
+        "organization_public_repositories": null,
+        "package_count": 9,
+        "package_downloads": null,
+        "personal_public_repositories": null,
+        "private_repository_count": null
+      },
+      "warnings": []
+    },
+    {
+      "activity": [],
+      "canvas": {
+        "height": 1795,
+        "motion_seconds": 32,
+        "show_activity_orbit": true,
+        "show_details": false,
+        "show_interests_in_readme": true,
+        "show_state_hash": true,
+        "show_technology_labels": true,
+        "width": 1800
+      },
+      "edges": [
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:two",
+          "weight": 0.35
+        },
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:two",
+          "weight": 0.35
+        },
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:nine",
+          "weight": 0.35
+        }
+      ],
+      "generated_at": "2026-09-02T20:00:00Z",
+      "interests": [],
+      "learning": [],
+      "mode": "live",
+      "nodes": [
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:one",
+          "kind": "project",
+          "label": "one",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:two",
+          "kind": "project",
+          "label": "two",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:nine",
+          "kind": "project",
+          "label": "nine",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:four",
+          "kind": "project",
+          "label": "four",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        }
+      ],
+      "organizations": [],
+      "packages": [],
+      "presentation": {
+        "hardware": [
+          {
+            "detail": "Synthetic hardware fixture",
+            "label": "Example Laptop"
+          },
+          {
+            "detail": "Synthetic memory configuration",
+            "label": "Example Workstation"
+          },
+          {
+            "detail": "For self-hosting.",
+            "label": "Example Virtualization Host"
+          }
+        ],
+        "learning_note": "Member of both.\nLearning when I have the time.",
+        "main_stack": [
+          "C#",
+          ".NET",
+          "Rust",
+          "Go",
+          "TypeScript",
+          "Angular"
+        ],
+        "platform_note": "Development on multiple operating systems.",
+        "platforms": [
+          "macOS",
+          "Windows",
+          "Linux"
+        ],
+        "supporting_stack": [
+          "Python",
+          "PHP",
+          "Lua",
+          "Shell",
+          "HTML",
+          "CSS",
+          "SQL"
+        ]
+      },
+      "profile": {
+        "display_name": "Sample Developer",
+        "headline": ".NET, developer tools, and open source.",
+        "maintainer": null,
+        "organization": "sample-labs",
+        "pages_url": "https://sample-user.github.io/sample-user/",
+        "source_url": "https://github.com/sample-user/sample-user",
+        "tagline": "Sample Developer \u00b7 .NET, developer tools, and open source.",
+        "username": "sample-user",
+        "variant": "personal"
+      },
+      "schema_version": 3,
+      "semantic_hash": "0000000000000002",
+      "sources": [],
+      "stats": {
+        "contribution_total": null,
+        "followers": null,
+        "organization_public_repositories": null,
+        "package_count": 9,
+        "package_downloads": null,
+        "personal_public_repositories": null,
+        "private_repository_count": null
+      },
+      "warnings": []
+    },
+    {
+      "activity": [],
+      "canvas": {
+        "height": 1795,
+        "motion_seconds": 32,
+        "show_activity_orbit": true,
+        "show_details": false,
+        "show_interests_in_readme": true,
+        "show_state_hash": true,
+        "show_technology_labels": true,
+        "width": 1800
+      },
+      "edges": [
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:nine",
+          "weight": 0.35
+        }
+      ],
+      "generated_at": "2026-09-04T01:00:00+02:00",
+      "interests": [],
+      "learning": [],
+      "mode": "live",
+      "nodes": [
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:four",
+          "kind": "project",
+          "label": "four",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": "https://github.com/example/one",
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:one",
+          "kind": "project",
+          "label": "one",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:nine",
+          "kind": "project",
+          "label": "nine",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        }
+      ],
+      "organizations": [],
+      "packages": [],
+      "presentation": {
+        "hardware": [
+          {
+            "detail": "Synthetic hardware fixture",
+            "label": "Example Laptop"
+          },
+          {
+            "detail": "Synthetic memory configuration",
+            "label": "Example Workstation"
+          },
+          {
+            "detail": "For self-hosting.",
+            "label": "Example Virtualization Host"
+          }
+        ],
+        "learning_note": "Member of both.\nLearning when I have the time.",
+        "main_stack": [
+          "C#",
+          ".NET",
+          "Rust",
+          "Go",
+          "TypeScript",
+          "Angular"
+        ],
+        "platform_note": "Development on multiple operating systems.",
+        "platforms": [
+          "macOS",
+          "Windows",
+          "Linux"
+        ],
+        "supporting_stack": [
+          "Python",
+          "PHP",
+          "Lua",
+          "Shell",
+          "HTML",
+          "CSS",
+          "SQL"
+        ]
+      },
+      "profile": {
+        "display_name": "Sample Developer",
+        "headline": ".NET, developer tools, and open source.",
+        "maintainer": null,
+        "organization": "sample-labs",
+        "pages_url": "https://sample-user.github.io/sample-user/",
+        "source_url": "https://github.com/sample-user/sample-user",
+        "tagline": "Sample Developer \u00b7 .NET, developer tools, and open source.",
+        "username": "sample-user",
+        "variant": "personal"
+      },
+      "schema_version": 3,
+      "semantic_hash": "0000000000000003",
+      "sources": [],
+      "stats": {
+        "contribution_total": null,
+        "followers": null,
+        "organization_public_repositories": null,
+        "package_count": 9,
+        "package_downloads": null,
+        "personal_public_repositories": null,
+        "private_repository_count": null
+      },
+      "warnings": []
+    },
+    {
+      "activity": [],
+      "canvas": {
+        "height": 1795,
+        "motion_seconds": 32,
+        "show_activity_orbit": true,
+        "show_details": false,
+        "show_interests_in_readme": true,
+        "show_state_hash": true,
+        "show_technology_labels": true,
+        "width": 1800
+      },
+      "edges": [
+        {
+          "from": "project:one",
+          "kind": "contains",
+          "show_in_readme": false,
+          "to": "project:nine",
+          "weight": 0.35
+        }
+      ],
+      "generated_at": "2026-09-05T08:00:00Z",
+      "interests": [],
+      "learning": [],
+      "mode": "live",
+      "nodes": [
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:four",
+          "kind": "project",
+          "label": "four",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": "https://github.com/example/one",
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:one",
+          "kind": "project",
+          "label": "one",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        },
+        {
+          "details": [],
+          "display_stack": [
+            "Rust",
+            "6 MCP endpoints"
+          ],
+          "domain": "personal",
+          "family": null,
+          "id": "project:nine",
+          "kind": "project",
+          "label": "nine",
+          "label_prefix": null,
+          "radius": 55.0,
+          "scope": "active",
+          "show_in_readme": true,
+          "summary": "Hooks, skills, and rules\nfor coding agents",
+          "surface_label": "agent-tools",
+          "tags": [],
+          "url": null,
+          "visibility": "private-abstract",
+          "visual": "core",
+          "weight": 0.8,
+          "x": 315.0,
+          "y": 298.0
+        }
+      ],
+      "organizations": [],
+      "packages": [],
+      "presentation": {
+        "hardware": [
+          {
+            "detail": "Synthetic hardware fixture",
+            "label": "Example Laptop"
+          },
+          {
+            "detail": "Synthetic memory configuration",
+            "label": "Example Workstation"
+          },
+          {
+            "detail": "For self-hosting.",
+            "label": "Example Virtualization Host"
+          }
+        ],
+        "learning_note": "Member of both.\nLearning when I have the time.",
+        "main_stack": [
+          "C#",
+          ".NET",
+          "Rust",
+          "Go",
+          "TypeScript",
+          "Angular"
+        ],
+        "platform_note": "Development on multiple operating systems.",
+        "platforms": [
+          "macOS",
+          "Windows",
+          "Linux"
+        ],
+        "supporting_stack": [
+          "Python",
+          "PHP",
+          "Lua",
+          "Shell",
+          "HTML",
+          "CSS",
+          "SQL"
+        ]
+      },
+      "profile": {
+        "display_name": "Sample Developer",
+        "headline": ".NET, developer tools, and open source.",
+        "maintainer": null,
+        "organization": "sample-labs",
+        "pages_url": "https://sample-user.github.io/sample-user/",
+        "source_url": "https://github.com/sample-user/sample-user",
+        "tagline": "Sample Developer \u00b7 .NET, developer tools, and open source.",
+        "username": "sample-user",
+        "variant": "personal"
+      },
+      "schema_version": 3,
+      "semantic_hash": "0000000000000003",
+      "sources": [],
+      "stats": {
+        "contribution_total": null,
+        "followers": null,
+        "organization_public_repositories": null,
+        "package_count": 9,
+        "package_downloads": null,
+        "personal_public_repositories": null,
+        "private_repository_count": null
+      },
+      "warnings": []
+    }
+  ],
+  "text": "{\"version\":1,\"at\":\"2026-09-01\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":5}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n{\"at\":\"2026-09-02T08:00:00.1234567Z\",\"set\":{\"canvas\":{\"height\":1795,\"motion_seconds\":32,\"show_activity_orbit\":true,\"show_details\":false,\"show_interests_in_readme\":true,\"show_state_hash\":true,\"show_technology_labels\":true,\"width\":1800},\"interests\":[],\"learning\":[],\"mode\":\"live\",\"organizations\":[],\"presentation\":{\"hardware\":[{\"detail\":\"Synthetic hardware fixture\",\"label\":\"Example Laptop\"},{\"detail\":\"Synthetic memory configuration\",\"label\":\"Example Workstation\"},{\"detail\":\"For self-hosting.\",\"label\":\"Example Virtualization Host\"}],\"learning_note\":\"Member of both.\\nLearning when I have the time.\",\"main_stack\":[\"C#\",\".NET\",\"Rust\",\"Go\",\"TypeScript\",\"Angular\"],\"platform_note\":\"Development on multiple operating systems.\",\"platforms\":[\"macOS\",\"Windows\",\"Linux\"],\"supporting_stack\":[\"Python\",\"PHP\",\"Lua\",\"Shell\",\"HTML\",\"CSS\",\"SQL\"]},\"profile\":{\"display_name\":\"Sample Developer\",\"headline\":\".NET, developer tools, and open source.\",\"organization\":\"sample-labs\",\"pages_url\":\"https://sample-user.github.io/sample-user/\",\"source_url\":\"https://github.com/sample-user/sample-user\",\"tagline\":\"Sample Developer \u00b7 .NET, developer tools, and open source.\",\"username\":\"sample-user\",\"variant\":\"personal\"},\"schema_version\":3,\"semantic_hash\":\"0000000000000001\",\"sources\":[],\"stats\":{\"package_count\":9},\"warnings\":[],\"nodes/project:one\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:one\",\"kind\":\"project\",\"label\":\"one\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"url\":\"https://github.com/example/one\",\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:two\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:two\",\"kind\":\"project\",\"label\":\"two\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:two>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35},\"edges/project:one>project:two>contains>#2\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:two\",\"weight\":0.35}}}\n{\"at\":\"2026-09-02T20:00:00Z\",\"set\":{\"semantic_hash\":\"0000000000000002\",\"nodes/project:one\":{\"url\":null},\"nodes/project:nine\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:nine\",\"kind\":\"project\",\"label\":\"nine\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"nodes/project:four\":{\"details\":[],\"display_stack\":[\"Rust\",\"6 MCP endpoints\"],\"domain\":\"personal\",\"id\":\"project:four\",\"kind\":\"project\",\"label\":\"four\",\"radius\":55.0,\"scope\":\"active\",\"show_in_readme\":true,\"summary\":\"Hooks, skills, and rules\\nfor coding agents\",\"surface_label\":\"agent-tools\",\"tags\":[],\"visibility\":\"private-abstract\",\"visual\":\"core\",\"weight\":0.8,\"x\":315.0,\"y\":298.0},\"edges/project:one>project:nine>contains>\":{\"from\":\"project:one\",\"kind\":\"contains\",\"show_in_readme\":false,\"to\":\"project:nine\",\"weight\":0.35}},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":7,\"Example.Two\":0}}}},\"changes\":[{\"kind\":\"package-added\",\"provider\":\"nuget\",\"id\":\"Example.Two\"}]}}\n{\"at\":\"2026-09-04T01:00:00+02:00\",\"set\":{\"semantic_hash\":\"0000000000000003\",\"nodes/project:four\":{\"url\":\"https://github.com/example/one\"}},\"gone\":[\"nodes/project:two\",\"edges/project:one>project:two>contains>\",\"edges/project:one>project:two>contains>#2\"],\"order\":{\"nodes\":[\"project:four\",\"project:one\",\"project:nine\"]},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.Two\":null}}}}}}\n{\"at\":\"2026-09-04\",\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":9,\"Example.Two\":1}}}},\"since\":{\"nuget\":\"2026-09-02\"}}}\n{\"at\":\"2026-09-05T08:00:00Z\",\"set\":{},\"day\":{\"counters\":{\"nuget\":{\"downloads\":{\"lifetime\":{\"Example.One\":null}}}},\"changes\":[{\"kind\":\"package-removed\",\"provider\":\"nuget\",\"id\":\"Example.One\"}]}}\n",
+  "timeline": {
+    "changes": [
+      {
+        "date": "2026-09-01",
+        "id": "Example.One",
+        "kind": "package-added",
+        "provider": "nuget"
+      },
+      {
+        "date": "2026-09-02",
+        "id": "Example.Two",
+        "kind": "package-added",
+        "provider": "nuget"
+      },
+      {
+        "date": "2026-09-05",
+        "id": "Example.One",
+        "kind": "package-removed",
+        "provider": "nuget"
+      }
+    ],
+    "dates": [
+      "2026-09-01",
+      "2026-09-02",
+      "2026-09-03",
+      "2026-09-04",
+      "2026-09-05"
+    ],
+    "schema_version": 1,
+    "series": [
+      {
+        "id": "Example.One",
+        "kind": "downloads",
+        "period": "lifetime",
+        "provider": "nuget",
+        "values": [
+          5,
+          7,
+          7,
+          9,
+          null
+        ]
+      },
+      {
+        "id": "Example.Two",
+        "kind": "downloads",
+        "period": "lifetime",
+        "provider": "nuget",
+        "values": [
+          null,
+          0,
+          null,
+          1,
+          1
+        ]
+      }
+    ],
+    "since": {
+      "nuget": {
+        "2026-09-04": "2026-09-02"
+      }
+    }
+  }
+}

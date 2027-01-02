@@ -38,6 +38,7 @@ impl Fixture {
             "runtime/playback.js",
             "runtime/projects.js",
             "runtime/providers.js",
+            "runtime/replay.js",
             "runtime/scene.js",
             "runtime/scene-camera.js",
             "runtime/scene-depth.js",

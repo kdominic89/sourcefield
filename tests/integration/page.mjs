@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { historyText } from '../support/history.mjs';
 import { moveHistory, openEntry, readState, watchContext } from './artwork.mjs';
 
 const DAYS = ['2026-09-01', '2026-09-02', '2026-09-04', '2026-09-05'];
@@ -16,14 +17,8 @@ function sampleHistory(state) {
     const name = { provider: 'nuget', id: 'Sample.Package' };
 
     return {
-        states: new Map(hashes.map((hash, index) => [hash, {
-            ...state, semantic_hash: hash, generated_at: `${DAYS[index * 3]}T08:00:00Z`,
-        }])),
-        index: {
-            schema_version: 4, timeline: 'timeline.json',
-            states: hashes.map((hash, index) => ({ hash, file: `${hash}.json`, state_schema: state.schema_version,
-                generated_at: `${DAYS[index * 3]}T08:00:00Z` })).reverse(),
-        },
+        states: hashes.map((hash, index) =>
+            ({ ...state, semantic_hash: hash, generated_at: `${DAYS[index * 3]}T08:00:00Z` })),
         timeline: {
             schema_version: 1, dates: DAYS,
             series: [{ ...name, kind: 'downloads', period: 'lifetime', values: [100, 140, 220, 1300] }],
@@ -40,7 +35,7 @@ function sampleHistory(state) {
 /** Publish a year of contributions and the sample history in front of the generated site. */
 async function openSample(context, base, state) {
     const page = await context.newPage();
-    const { index, timeline, states } = sampleHistory(state);
+    const { timeline, states } = sampleHistory(state);
     const activity = Array.from({ length: 365 }, (_, day) => {
         const count = day % 5 * 3;
 
@@ -49,9 +44,7 @@ async function openSample(context, base, state) {
     });
     const answer = (path, json) => page.route(`**/${path}`, route => route.fulfill({ json }));
     await answer('profile-state.json', { ...state, activity, generated_at: '2026-09-07T08:00:00Z' });
-    await answer('history/index.json', index);
-    await answer('history/timeline.json', timeline);
-    for (const [hash, archived] of states) await answer(`history/${hash}.json`, archived);
+    await page.route('**/history/history.jsonl', route => route.fulfill({ body: historyText(states, timeline) }));
 
     await page.goto(base);
     await page.waitForSelector('.dock:not([inert])');
@@ -325,11 +318,121 @@ async function checkHistory(page) {
     assert.equal(await range.inputValue(), String(DAYS.length));
 
     await page.locator('#replay-button').click();
-    await page.waitForSelector('#archive:not([hidden])');
+    await page.waitForSelector('#replay-card:not([hidden])');
     assert.equal(await page.locator('#replay-button').getAttribute('aria-label'), 'Stop replay');
     await page.waitForFunction(() => document.querySelector('#replay-button').title === 'Replay history');
     assert.equal(await range.inputValue(), String(DAYS.length));
     assert.equal(await page.locator('#archive').isVisible(), false);
+    assert.equal(await page.locator('#replay-card').isVisible(), false);
+}
+
+/** Three states of a profile that gains a version, and then a project and a package. */
+function growingProfile() {
+    const point = { x: 50, y: 50 };
+    const project = (id, label) => ({ ...point, id: `project:${id}`, kind: 'project', domain: 'owner', label });
+    const family = { ...project('tool', 'Tool'), id: 'publication:tool', kind: 'publication' };
+    const member = id => ({ ...point, id: `package:${id}`, kind: 'package', domain: 'owner', label: id });
+    const facts = (id, version) => ({ id, owner: 'owner', total_downloads: 10, version, url: null });
+    const profile = { variant: 'personal', username: 'owner', display_name: 'Owner' };
+    const state = {
+        schema_version: 3, profile, stats: {}, mode: 'live', canvas: { width: 100, height: 100 },
+        nodes: [{ ...point, id: 'domain:owner', kind: 'domain', domain: 'owner', scope: 'personal', label: 'owner' },
+            project('tool', 'Tool'), family, member('Sample.Tool')],
+        edges: [{ from: 'domain:owner', to: 'project:tool', kind: 'contains', weight: 1 },
+            { from: 'publication:tool', to: 'package:Sample.Tool', kind: 'publishes', weight: 1 }],
+        packages: [facts('Sample.Tool', '1.0.0')],
+    };
+    const grown = {
+        ...state, nodes: [...state.nodes, project('kit', 'Kit'), member('Sample.Kit')],
+        edges: [...state.edges, { from: 'domain:owner', to: 'project:kit', kind: 'contains', weight: 1 },
+            { from: 'publication:tool', to: 'package:Sample.Kit', kind: 'publishes', weight: 1 }],
+        packages: [facts('Sample.Tool', '1.1.0'), facts('Sample.Kit', '1.0.0')],
+    };
+    const nuget = { provider: 'nuget', id: 'Sample.Tool' };
+
+    return {
+        states: [state, { ...state, packages: [facts('Sample.Tool', '1.1.0')] }, grown].map((item, index) => ({
+            ...item, semantic_hash: String(index + 1).repeat(16), generated_at: `${DAYS[[0, 2, 3][index]]}T08:00:00Z`,
+        })),
+        timeline: {
+            schema_version: 1, dates: DAYS,
+            series: [{ ...nuget, kind: 'downloads', period: 'lifetime', values: [100, 140, 220, 1300] }],
+            changes: [
+                { date: DAYS[0], kind: 'project-added', id: 'tool', label: 'Tool' },
+                { ...nuget, date: DAYS[0], kind: 'package-added' },
+                { ...nuget, date: DAYS[0], kind: 'baseline', channel: 'latest', to: '1.0.0' },
+                { ...nuget, date: DAYS[2], kind: 'version', channel: 'latest', from: '1.0.0', to: '1.1.0' },
+                { date: DAYS[3], kind: 'project-added', id: 'kit', label: 'Kit' },
+                { ...nuget, date: DAYS[3], kind: 'package-added', id: 'Sample.Kit' },
+            ],
+        },
+    };
+}
+
+/** A replay names every event. With motion, a new project also flies in. */
+async function checkReplay(browser, base, reducedMotion) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion });
+
+    try {
+        const errors = await watchContext(context);
+        const page = await context.newPage();
+        const { states, timeline } = growingProfile();
+        await page.route('**/profile-state.json', route => route.fulfill({
+            json: { ...states.at(-1), generated_at: '2026-09-07T08:00:00Z' },
+        }));
+        await page.route('**/history/history.jsonl', route => route.fulfill({ body: historyText(states, timeline) }));
+        await page.goto(base);
+        await page.waitForSelector('#time:not([hidden])');
+        await page.evaluate(() => {
+            const replay = { days: new Map(), news: new Set(), flight: [] };
+            globalThis.replay = replay;
+            new MutationObserver(() => {
+                const lines = [...document.querySelectorAll('#replay-card li')].map(line => line.textContent);
+                if (lines.length) replay.days.set(document.querySelector('.replay-day').textContent, lines);
+            }).observe(document.querySelector('#replay-card'), { childList: true, subtree: true });
+            const follow = () => {
+                const kit = document.querySelector('#nodes [data-id="project:kit"]');
+                const day = document.querySelector('.replay-day').textContent;
+                if (kit && !kit.hidden && day === '5 Sept 2026') {
+                    const [place, center] = [kit, document.querySelector('#nodes [data-id="domain:owner"]')]
+                        .map(node => node.getBoundingClientRect());
+                    replay.flight.push(Math.hypot(place.x - center.x, place.y - center.y));
+                }
+
+                for (const note of document.querySelectorAll('#nodes .news')) {
+                    const { dataset, hidden } = note.closest('.node');
+                    if (!hidden) replay.news.add(`${dataset.id} ${note.textContent}`);
+                }
+
+                requestAnimationFrame(follow);
+            };
+            follow();
+        });
+        await page.locator('#replay-button').click();
+        await page.waitForFunction(() => document.querySelector('#replay-button').title === 'Stop replay');
+        await page.waitForFunction(() => document.querySelector('#replay-button').title === 'Replay history');
+
+        const { days, news, flight } = await page.evaluate(() => {
+            const { days, news, flight } = globalThis.replay;
+
+            return { days: [...days], news: [...news], flight };
+        });
+        assert.deepEqual(days, [
+            ['1 Sept 2026', ['1 project Tool']],
+            ['4 Sept 2026', ['Tool 1.1.0']],
+            ['5 Sept 2026', ['New project Kit', 'New package Sample.Kit']],
+        ]);
+        assert.deepEqual(news, ['project:tool 1.1.0']);
+        // Without a flight, a new entry starts at about twice the distance of its place.
+        const [farthest, end] = [Math.max(...flight), flight.at(-1)];
+        assert.equal(farthest > end * 3, reducedMotion === 'no-preference',
+            `a new project comes from ${farthest.toFixed()} to ${end.toFixed()} pixels with ${reducedMotion}`);
+        assert.equal(await page.locator('#nodes [data-id="project:kit"]').getAttribute('hidden'), null);
+        await page.waitForFunction(() => !document.querySelector('#nodes .news'));
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
 }
 
 /** An address opens its entry. The way back leads through the entries opened since then. */
@@ -439,6 +542,7 @@ export async function runPageChecks({ browser, base, output }) {
         await checkActivity(page, state);
         await checkSetup(page, state);
         await checkHistory(page);
+        await Promise.all(['no-preference', 'reduce'].map(motion => checkReplay(browser, base, motion)));
         await checkArtwork(page);
         await checkAddress(context, base, state);
         await checkEmptySections(context, base, state);

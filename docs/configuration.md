@@ -343,10 +343,10 @@ its existing capture. An intentionally fixed commit stays fixed until its ref is
 profile edits invalidate the previous generation record. Canonical edits become new captured inputs
 only through normal generation; locked replay retains its captured version.
 
-States and history archives containing `Node.repository_caption` cannot be read by `v0.1.1`, whose
+States and histories containing `Node.repository_caption` cannot be read by `v0.1.1`, whose
 state parser rejects unknown fields. Roll back by restoring a complete compatible profile revision,
 including authored configuration, captured imports, current output, history and matched generator
-pins. The older generator reads existing history before publishing and cannot convert newer archives
+pins. The older generator reads existing history before publishing and cannot convert a newer history
 in place, even with `--no-history`. If a remote canonical import tracks `main`, pin it to a compatible
 manifest revision before the next live refresh. Changing only the generator pin is insufficient.
 
@@ -382,44 +382,32 @@ preserves approved project coordinates, radii and weights in consumer-owned layo
 
 ### Profile history
 
-`collection.history_limit` is the maximum number of full snapshots and must be in `1..=1024`.
-Retention, the archive writer and every reader share that bound. By default the newest snapshots
-stay and rollover removes the oldest one. Generators before 0.3.0 reject more than 256 entries.
+Every live run records the published profile in `docs/history/history.jsonl`. The first line holds
+the complete state. Each later line holds only what changed, so a quiet day adds a few kilobytes.
+Every recorded state can be restored from the file. There is nothing to configure, and no state is
+removed. Version 0.3.0 wrote one file per state. The first run converts these files and removes them
+only after the new file has restored each of them without a difference.
 
-Set `history_daily_days` to keep a longer history with fewer files:
+| Field of a line | Content |
+|---|---|
+| `version` | format version, in the first line only |
+| `at` | time of the state, or the date of a day whose state was not kept |
+| `set` | added entries and changed fields, where `null` removes a field |
+| `gone` | removed entries |
+| `order` | order of a list, if new entries at its end do not explain it |
+| `day` | package counters that changed, added and removed projects and packages, new versions |
 
-```toml
-[collection]
-history_limit = 1024
-history_daily_days = 90
-```
-
-The history then has three parts:
-
-| Part | Content | Kept |
-|---|---|---|
-| Daily numbers | counters of every package, by provider and period | without limit |
-| Changes | added and removed projects and packages, new versions | without limit |
-| Full snapshots | the complete profile | daily for `history_daily_days`, before that one per week |
-
-Snapshots from days on which a project or package appeared or disappeared always stay. When
-`history_limit` is reached, the oldest weeks are reduced to one snapshot per month, and only as
-many as necessary. If that is not enough, the generator prints a warning and removes nothing. The
-profile, daily numbers and changes keep updating, but new full snapshots wait until the settings
-leave enough room. `history_daily_days` must be at least 1 and below `history_limit`.
-
-Daily numbers and changes are stored in `history/timeline.json`, which `history/index.json` names.
-The first live run with the setting reads the days that the retained snapshots still cover. Days
-are UTC days and the last state of a day counts. An identical refresh keeps its earlier date, so
-a day without any change has no entry. If a source reports the same totals for several days and
-then jumps, `since` records the period that the increase covers.
+Entries are named after their list and ID, for example `nodes/project:example`. Days are UTC days
+and the last state of a day counts. An unchanged state of the same day is not repeated. If a source
+reports the same totals for several days and then jumps, `since` records the day on which the
+increase began.
 
 A version change on the channel `latest` can appear again on its release line. Count packages
 instead of entries. `baseline` marks a version that was seen for the first time without proof of
 a new release, for example when release lines are enabled.
 
-Removing the setting keeps the recorded file but adds no further days. See
-[Import earlier history](operations.md#import-earlier-history) for states from Git.
+The file can grow to 64 MiB. See [Import earlier history](operations.md#import-earlier-history) for
+states from Git.
 
 Authored links in legacy NuGet publications use `https://www.nuget.org/packages/{id}`
 with an optional trailing slash.

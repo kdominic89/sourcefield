@@ -96,8 +96,6 @@ pub(super) struct CollectionEntry {
     pub(super) collect_contributions: Option<bool>,
     pub(super) collect_private_repository_count: Option<bool>,
     pub(super) repository_limit: Option<usize>,
-    pub(super) history_limit: Option<usize>,
-    pub(super) history_daily_days: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]

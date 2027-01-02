@@ -33,9 +33,9 @@ pub use release_lines::{
     RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, ReleaseVersion, normalized_version,
     release_repository, restore_release_policies, stable_version,
 };
+mod history;
 mod repositories;
 mod repository_captions;
-mod retention;
 mod surface_labels;
 mod timeline;
 mod validate;
@@ -44,6 +44,7 @@ pub use authoring::*;
 pub use config::{ConfigError, load_config};
 pub use connections::{ConnectionConfig, ConnectionRole};
 pub use graph::{GraphError, PreparedProfile, build_prepared_state, build_state, prepare_profile};
+pub use history::History;
 pub use model::*;
 pub use organizations::*;
 pub use privacy::scope_snapshot;
@@ -57,7 +58,6 @@ pub use repositories::{
     ContainerImage, IMAGE_SOURCE, ImageVersions, RepositoryConfig, image_path, image_version,
 };
 pub use repository_captions::{RepositoryCaptionConfig, RepositoryCaptionSource};
-pub use retention::{HistoryLimitReached, HistoryRetention, thin_history};
 pub use timeline::{Timeline, TimelineChange, TimelineChangeKind, TimelineSeries, utc_date};
 pub use validate::{
     ValidationError, package_link as validate_package_link,

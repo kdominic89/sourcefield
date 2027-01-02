@@ -12,10 +12,6 @@ fn default_repository_limit() -> usize {
     100
 }
 
-fn default_history_limit() -> usize {
-    24
-}
-
 fn default_motion_seconds() -> u32 {
     32
 }
@@ -138,13 +134,6 @@ pub struct CollectionConfig {
     /// Maximum public repositories retained per collection operation.
     #[serde(default = "default_repository_limit")]
     pub repository_limit: usize,
-    /// Maximum semantic snapshots retained in published history.
-    #[serde(default = "default_history_limit")]
-    pub history_limit: usize,
-    /// Recent days that keep a full snapshot each. Older days are thinned to one per week.
-    /// Setting this also records daily counters and changes without a limit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_daily_days: Option<u32>,
 }
 
 /// Shared output dimensions and visible presentation switches.

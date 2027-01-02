@@ -58,7 +58,7 @@ fn legacy_input_omits_icon_fields_and_preserves_semantic_hash() {
     let state_json = serde_json::to_value(&state).unwrap();
 
     // Assert
-    assert_eq!(state.semantic_hash, "5B663867C0693D1D");
+    assert_eq!(state.semantic_hash, "7CACC07E1243FE22");
     assert!(config_json.get("icons").is_none());
     assert!(state_json.get("icons").is_none());
     assert!(

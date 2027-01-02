@@ -179,7 +179,7 @@ impl Fixture {
                 .unwrap();
 
         for (name, bytes) in self.published() {
-            if name != ".sourcefield-owned.json" && name != "docs/history/index.json" {
+            if name != ".sourcefield-owned.json" && name != "docs/history/history.jsonl" {
                 transaction.stage(name, &bytes).unwrap();
             }
         }
@@ -217,10 +217,6 @@ impl Fixture {
             .unwrap();
         transaction.commit().unwrap();
         preserved.insert("docs/history/index.json".into(), index);
-        let mut config = self.config();
-
-        config.collection.history_limit = 1;
-        self.write_config(&config);
 
         preserved
     }
@@ -231,7 +227,7 @@ impl Fixture {
 
         assert!(
             refresh.status.success(),
-            "fixture refresh must update authored provenance without pruning history"
+            "fixture refresh must update authored provenance"
         );
         let mut files = self.published();
         let config: Config = serde_json::from_slice(&files["assets/resolved-config.json"]).unwrap();
@@ -278,6 +274,33 @@ impl Fixture {
         }
 
         transaction.commit().unwrap();
+    }
+
+    /// Require one file that restores every archived state.
+    fn assert_recorded(&self, archives: &BTreeMap<String, Vec<u8>>) {
+        let files = self.history();
+        let text = std::str::from_utf8(&files["docs/history/history.jsonl"]).unwrap();
+        let mut states = Vec::new();
+
+        sourcefield_core::History::read(text, |state| {
+            states.push(serde_json::to_value(&state).unwrap());
+
+            Ok::<_, sourcefield_core::ValidationError>(())
+        })
+        .unwrap();
+        let archived = archives
+            .iter()
+            .filter(|(name, _)| !name.ends_with("index.json"))
+            .map(|(_, bytes)| {
+                let state: ProfileState = serde_json::from_slice(bytes).unwrap();
+
+                serde_json::to_value(&state).unwrap()
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(files.len(), 1);
+        assert_eq!(states.len(), 24);
+        assert!(states == archived, "every archived state must return");
     }
 
     /// Observe the complete directory, including archive files that ownership cleanup might remove.
@@ -557,43 +580,22 @@ fn direct_authored_validation_identifies_unsupported_observation_snapshot_schema
 }
 
 #[test]
-fn offline_generation_retains_all_twenty_four_archives_despite_a_lower_history_limit() {
-    // Arrange
-    let fixture = Fixture::generated();
-    let before = fixture.seed_history();
+fn every_offline_run_turns_the_archives_into_one_complete_file() {
+    for arguments in [
+        &["generate", "--offline"][..],
+        &["generate", "--offline", "--no-history"],
+    ] {
+        // Arrange
+        let fixture = Fixture::generated();
+        let archives = fixture.seed_history();
 
-    // Act
-    let output = fixture.command(&["generate", "--offline"]);
+        // Act
+        let output = fixture.command(arguments);
 
-    // Assert
-    assert!(
-        output.status.success(),
-        "offline refresh must preserve valid owned history"
-    );
-    assert!(
-        fixture.history() == before,
-        "every archive and index byte must be preserved"
-    );
-}
-
-#[test]
-fn no_history_generation_retains_exact_index_and_archive_bytes() {
-    // Arrange
-    let fixture = Fixture::generated();
-    let before = fixture.seed_history();
-
-    // Act
-    let output = fixture.command(&["generate", "--offline", "--no-history"]);
-
-    // Assert
-    assert!(
-        output.status.success(),
-        "disabled history must preserve valid owned history"
-    );
-    assert!(
-        fixture.history() == before,
-        "every archive and index byte must be preserved"
-    );
+        // Assert
+        assert!(output.status.success(), "{arguments:?}");
+        fixture.assert_recorded(&archives);
+    }
 }
 
 #[test]
@@ -683,11 +685,12 @@ fn validation_rejects_a_changed_import_manifest_even_with_matching_recorded_dige
 }
 
 #[test]
-fn locked_replay_of_a_live_capture_keeps_history_when_retention_was_previously_disabled() {
+fn locked_replay_of_a_live_capture_adds_no_state() {
     // Arrange
     let fixture = Fixture::generated();
-    let before = fixture.seed_history();
+    let archives = fixture.seed_history();
     fixture.publish_live_capture();
+    let before = fixture.history();
 
     // Act
     let output = fixture.command(&["generate", "--offline", "--locked"]);
@@ -697,10 +700,8 @@ fn locked_replay_of_a_live_capture_keeps_history_when_retention_was_previously_d
         output.status.success(),
         "offline replay of an approved live capture must succeed"
     );
-    assert!(
-        fixture.history() == before,
-        "replay must preserve every archived byte without retention"
-    );
+    assert!(fixture.history() == before, "replay must not change a byte");
+    fixture.assert_recorded(&archives);
 }
 
 #[test]

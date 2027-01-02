@@ -9,8 +9,8 @@ pub const MAX_RELEASE_MAJOR: u32 = 999;
 /// Maximum length of a NuGet package ID in ASCII bytes.
 pub(crate) const MAX_PACKAGE_ID_BYTES: usize = 100;
 
-/// Maximum number of retained semantic history entries accepted by configuration and storage.
-pub const MAX_HISTORY_ENTRIES: usize = 1_024;
+/// Maximum size of the history file, enough for decades of daily states.
+pub const MAX_HISTORY_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum graph nodes accepted by generation and the interactive field.
 pub const MAX_GRAPH_NODES: usize = 512;
 /// Maximum graph edges accepted by generation and the interactive field.

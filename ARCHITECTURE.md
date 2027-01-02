@@ -41,7 +41,7 @@ Browser source is authored in `runtime/` as plain modules:
 
 - `app.js` starts the page and connects the state, the field, the sections and the details.
 - `state.js` and `history.js` validate published data and earlier states before anything is shown.
-- `playback.js` moves through earlier states and plays them.
+- `playback.js` moves through earlier states. `replay.js` finds the days with an event and describes them.
 - `projects.js`, `packages.js`, `activity.js` and `setup.js` each draw one section below the field.
 - `details.js` describes one entry, `search.js` finds entries and commands.
 - `providers.js` names the registries and builds their install commands.
@@ -104,8 +104,8 @@ replay have distinct provenance. Tokens are process inputs and never persisted w
 
 CLI release versions, configuration schema versions and generated state schema versions serve
 different contracts. Configuration and snapshot readers support schemas 1 and 2. State and history
-readers support 3 and 4. A mixed history index names the schema of each immutable archive. Earlier
-formats require the migration tool. Unknown schemas fail before promotion.
+readers support 3 and 4, and one history can contain both. Lines of the history file have a format
+version of their own. Earlier formats require the migration tool. Unknown schemas fail before promotion.
 The release lock binds CLI, browser runtime, workflow source and artifact digests to one source commit.
 
 ## Technology connections

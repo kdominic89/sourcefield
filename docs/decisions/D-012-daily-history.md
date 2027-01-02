@@ -1,13 +1,13 @@
 ---
 id: D-012
-status: accepted
+status: superseded
 date: 2026-12-30
 decision-makers: ["Dominic Kalkbrenner"]
 consulted: []
 informed: []
 scope: "How does a profile keep a long history without storing a full snapshot for every day?"
 supersedes: []
-superseded-by: []
+superseded-by: ["D-014"]
 amends: []
 amended-by: []
 madr-version: "4.0.0"
@@ -91,11 +91,11 @@ the daily record becomes noticeable in page loading.
 ### Decision History
 
 - 2026-12-30: Decision recorded with status accepted.
+- 2027-01-02: Superseded by [D-014](D-014-history-file.md).
 
 ### Implementation References
 
 - [Daily record](../../crates/sourcefield-core/src/timeline.rs)
-- [Snapshot retention](../../crates/sourcefield-core/src/retention.rs)
 - [Git import](../../crates/sourcefield-cli/src/history.rs)
 - [Independent reader](../../scripts/sourcefield_tools/timeline.py)
 - [Configuration guide](../configuration.md#profile-history)

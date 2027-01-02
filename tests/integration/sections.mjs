@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { historyText } from '../support/history.mjs';
 import { moveHistory, openArtwork, watchContext } from './artwork.mjs';
 
 /** An independent expected caption also catches mismatches between inspector, SVG and public destination. */
@@ -145,31 +146,23 @@ export function withoutWebGL() {
 /** Assert that mixed history works in both directions and rejects a plausible same-host link swap. */
 export async function checkMixedHistory(page, base, fallback) {
     const [legacy, modern, broken] = await archiveFixtures();
-    const archives = [
-        { state: legacy }, { state: modern }, { state: broken },
-        { state: { ...legacy, semantic_hash: '4444444444444444', canvas: null } },
-        { state: { ...modern, semantic_hash: '5555555555555555', schema_version: 5 }, schema: 4 },
-        { state: modern, hash: '6666666666666666' },
-    ];
-    const entries = archives.map(({ state, schema = state.schema_version, hash = state.semantic_hash }) =>
-        ({ state_schema: schema, hash, file: hash + '.json' }));
+    const states = [
+        legacy, modern, broken,
+        { ...legacy, semantic_hash: '4444444444444444', canvas: null },
+        { ...modern, semantic_hash: '5555555555555555', schema_version: 5 },
+    ].map((state, index) => ({ ...state, generated_at: `2026-01-0${index + 1}T00:00:00Z` }));
 
     if (fallback) await page.addInitScript(withoutWebGL);
 
-    await page.route('**/history/index.json', route => route.fulfill({ json: { schema_version: 4, states: entries } }));
-
-    for (const [index, entry] of entries.entries()) {
-        await page.route(`**/history/${entry.file}`, route => route.fulfill({ json: archives[index].state }));
-    }
+    await page.route('**/history/history.jsonl', route => route.fulfill({ body: historyText(states) }));
 
     await page.goto(base);
-    // The slider starts with the last entry of the index and ends at the published state.
-    const show = entry => moveHistory(page, entries.length - 1 - entries.indexOf(entry));
-    const positionOf = entry => String(entries.length - 1 - entries.indexOf(entry));
-    const [legacyEntry, modernEntry, ...rejected] = entries;
+    // The slider starts with the first state and ends at the published one.
+    const show = position => moveHistory(page, position);
+    const [legacyDay, modernDay, ...rejected] = states.keys();
     const packages = page.locator('#packages');
-    await page.waitForFunction(count => document.querySelector('#history-range').max === String(count), entries.length);
-    await show(modernEntry);
+    await page.waitForFunction(count => document.querySelector('#history-range').max === String(count), states.length);
+    await show(modernDay);
     await page.waitForSelector('#board [data-family="section:npm"]');
     assert.equal(await page.locator('#engine-label').textContent(), fallback ? 'Canvas 2D' : 'WebGL2');
     await checkMembers(page, modern.sections);
@@ -182,10 +175,10 @@ export async function checkMixedHistory(page, base, fallback) {
     await button.tap();
     await page.waitForSelector('.detail-panel.is-open');
 
-    for (const entry of rejected) {
-        await show(entry);
+    for (const day of rejected) {
+        await show(day);
         await page.waitForFunction(position => document.querySelector('#history-range').value === position,
-            positionOf(modernEntry));
+            String(modernDay));
         assert.equal(await page.locator('#toast').textContent(), 'This earlier state could not be loaded');
         assert.equal(await page.locator('#detail-panel').getAttribute('aria-hidden'), 'false');
         assert.equal(await page.locator('#detail-link').getAttribute('href'), section.rows[0].url);
@@ -194,14 +187,14 @@ export async function checkMixedHistory(page, base, fallback) {
     await page.keyboard.press('Escape');
     assert.equal(await button.evaluate(element => document.activeElement === element), true);
 
-    await show(legacyEntry);
+    await show(legacyDay);
     await packages.waitFor({ state: 'hidden' });
     assert.deepEqual(await page.locator('.card-name').allTextContents(), ['Archive']);
     await page.locator('.card button').press('Enter');
     await page.waitForSelector('.detail-panel.is-open');
     assert.equal(await page.locator('#detail-link').getAttribute('href'), legacy.nodes[1].url);
     await page.keyboard.press('Escape');
-    await show(modernEntry);
+    await show(modernDay);
     await page.waitForSelector('#board [data-family="section:npm"]');
 
     assert.equal(await page.locator('#board .release').count(), 18);

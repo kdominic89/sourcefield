@@ -6,13 +6,14 @@
 
 import { formatDate, svg } from './dom.js';
 import { downloadCurve, historyChoices } from './history.js';
+import { replaySteps } from './replay.js';
 
-/** Validated states that stay in memory, so that moving back and forth does not load them again. */
-const MAX_KEPT = 128;
-const REPLAY_TIME = 24000;
-const pauseBetween = count => Math.max(200, Math.min(750, REPLAY_TIME / count));
+/** Milliseconds for the way between two events. Every quiet day adds a little. */
+const SHORTEST_TRAVEL = 180;
+const LONGEST_TRAVEL = 700;
+const QUIET_DAY = 40;
 
-/** The published endpoint stays available even if its archive could not be refreshed. */
+/** The published endpoint stays available even if the history could not be refreshed. */
 function publishedChoice(published) {
     const date = published.generated_at?.slice(0, 10) ?? null;
 
@@ -21,16 +22,14 @@ function publishedChoice(published) {
 
 /**
  * List the choices of the slider from the first to the published state, which is always the last one.
- * @param {object[]} entries Validated entries of the history index.
- * @param {object|null} timeline Validated daily history, if there is one.
+ * @param {object[]} entries Recorded states.
+ * @param {object} timeline Validated daily history.
  * @param {object} published Published state.
  * @returns {object[]} Choices. The published one has an empty value and no entry.
  */
 export function playbackChoices(entries, timeline, published) {
     const latest = publishedChoice(published);
-    const same = choice => timeline ? choice.date === latest.date :
-        choice.value === published.semantic_hash.toLowerCase();
-    const earlier = historyChoices(entries, timeline ?? undefined).reverse().filter(choice => !same(choice));
+    const earlier = historyChoices(entries, timeline).reverse().filter(choice => choice.date !== latest.date);
 
     return [...earlier, latest];
 }
@@ -39,12 +38,13 @@ export function playbackChoices(entries, timeline, published) {
 export class Playback {
     /**
      * @param {HTMLElement} root Group with a button, a slider, a label and a curve.
-     * @param {object} actions `load` reads and checks the state of an entry, `show` displays a choice with its
-     * state, `fail` reports that a choice cannot be shown.
+     * @param {object} actions `load` restores and checks the state of an entry, `show` displays a choice with its
+     * state, `fail` reports that a choice cannot be shown. For a replay, `play` stages a step and returns how long it
+     * stays, `pass` names a quiet day on the way and `rest` ends it.
      */
-    constructor(root, { load, show, fail }) {
-        Object.assign(this, { root, load, show, fail, choices: [], index: 0, request: 0, run: null,
-            states: new Map() });
+    constructor(root, { load, show, fail, play, pass, rest }) {
+        Object.assign(this, { root, load, show, fail, play, pass, rest });
+        Object.assign(this, { choices: [], steps: [], index: 0, run: null });
         this.button = root.querySelector('#replay-button');
         this.range = root.querySelector('#history-range');
         this.label = root.querySelector('#history-day');
@@ -53,9 +53,10 @@ export class Playback {
         this.markButton();
         this.button.addEventListener('click', () => this.toggle());
         this.range.addEventListener('input', () => {
+            const position = Number(this.range.value);
             this.stop();
 
-            return this.go(Number(this.range.value));
+            return this.go(position);
         });
     }
 
@@ -63,7 +64,7 @@ export class Playback {
         return this.choices.length - 1;
     }
 
-    /** Keep the latest label current even when the new archive is temporarily unavailable. */
+    /** Keep the latest label current even when the history is temporarily unavailable. */
     updatePublished(published) {
         if (!this.choices.length) return;
 
@@ -71,16 +72,16 @@ export class Playback {
         if (this.index === this.last) this.mark(this.last);
     }
 
-    /** Preserve a selection only while both its requested day and its backing archive survive. */
+    /** Preserve a selection only while both its requested day and its recorded state survive. */
     setChoices(choices, timeline = null) {
-        // Old indices no longer refer to the same entries after retention or an import.
+        // Old indices no longer refer to the same entries after an import.
         this.stop();
-        this.request += 1;
         const shown = this.choices[this.index];
         const position = choices.findIndex(choice =>
-            choice.value === shown?.value && choice.entry?.file === shown?.entry?.file);
+            choice.value === shown?.value && choice.entry?.generated_at === shown?.entry?.generated_at);
 
         this.choices = choices;
+        this.steps = replaySteps(choices, timeline);
         this.index = position < 0 ? this.last : position;
         this.root.hidden = choices.length < 2;
         this.range.max = this.last;
@@ -133,25 +134,19 @@ export class Playback {
     }
 
     /**
-     * Show one choice. An answer that arrives after a newer request is ignored.
-     * @returns {Promise<boolean>} Whether this choice is shown now.
+     * Show one choice.
+     * @returns {boolean} Whether this choice is shown now.
      */
-    async go(index) {
-        const request = ++this.request;
+    go(index) {
         const choice = this.choices[index];
         if (!choice) return false;
 
         this.mark(index);
 
         try {
-            const state = choice.entry ? await this.read(choice.entry) : null;
-            if (request !== this.request) return false;
-
-            this.show(choice, state);
+            this.show(choice, choice.entry ? this.load(choice.entry) : null);
             this.index = index;
         } catch {
-            if (request !== this.request) return false;
-
             this.mark(this.index);
             this.fail(choice);
 
@@ -161,15 +156,6 @@ export class Playback {
         return true;
     }
 
-    async read(entry) {
-        const state = this.states.get(entry.file) ?? await this.load(entry);
-        this.states.delete(entry.file);
-        this.states.set(entry.file, state);
-        if (this.states.size > MAX_KEPT) this.states.delete(this.states.keys().next().value);
-
-        return state;
-    }
-
     /** Return to the published state. */
     latest() {
         this.stop();
@@ -177,6 +163,7 @@ export class Playback {
         return this.go(this.last);
     }
 
+    /** Play the days on which something happened, from the shown one or from the first. */
     async toggle() {
         if (this.run) {
             this.stop();
@@ -187,18 +174,57 @@ export class Playback {
         const run = {};
         this.run = run;
         this.markButton();
-        let shown = this.index < this.last || await this.go(0);
+        const resumed = this.index > 0 && this.index < this.last;
+        const steps = this.steps.filter(step => !resumed || step.index > this.index);
 
-        while (shown && this.run === run && this.index < this.last) {
-            await new Promise(resolve => setTimeout(resolve, pauseBetween(this.choices.length)));
-            if (this.run === run) shown = await this.go(this.index + 1);
+        for (const step of steps) {
+            if (!step.first) await this.travel(step.index, run);
+            if (this.run !== run) return;
+
+            const choice = this.choices[step.index];
+            let time;
+
+            try {
+                time = this.play(step, choice, choice.entry ? this.load(choice.entry) : null);
+            } catch {
+                this.fail(choice);
+                break;
+            }
+
+            this.index = step.index;
+            this.mark(step.index);
+            await new Promise(resolve => setTimeout(resolve, time));
+            if (this.run !== run) return;
         }
 
         if (this.run === run) this.stop();
     }
 
+    /** Run over the quiet days, with the slider, the date and the downloads. */
+    async travel(target, run) {
+        const from = this.index;
+        const start = performance.now();
+        const time = Math.min(LONGEST_TRAVEL, SHORTEST_TRAVEL + (target - from) * QUIET_DAY);
+
+        for (let share = 0; share < 1;) {
+            await new Promise(requestAnimationFrame);
+            if (this.run !== run) return;
+
+            share = Math.min(1, (performance.now() - start) / time);
+            const index = Math.round(from + (target - from) * share);
+            this.mark(index);
+            this.pass(this.choices[index], index === this.last);
+        }
+    }
+
     stop() {
-        this.run = null;
+        if (this.run) {
+            this.run = null;
+            this.rest();
+            // The slider can be on its way to the next event.
+            this.mark(this.index);
+        }
+
         this.markButton();
     }
 

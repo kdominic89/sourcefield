@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene } from '../runtime/scene.js';
+import { historyText } from './support/history.mjs';
 import { browserHarness } from './support/page-harness.mjs';
 
 const HASHES = ['1111111111111111', '2222222222222222'];
+const DAYS = ['2026-01-01', '2026-01-02'];
 
 /** One personal and one organization project. The organization has a name that must not act as a command. */
 function profileState(overrides = {}) {
@@ -22,23 +24,19 @@ function profileState(overrides = {}) {
     };
 }
 
-const archived = (hash, overrides) => profileState({ semantic_hash: hash, generated_at: null, ...overrides });
+const HISTORY = './history/history.jsonl';
+const archived = (hash, overrides) =>
+    profileState({ semantic_hash: hash, generated_at: `${DAYS[HASHES.indexOf(hash)]}T00:00:00Z`, ...overrides });
 
-/** A page with a published state and two earlier ones. Answers can be held back by their path. */
-async function pageHarness({ states = HASHES.map(hash => archived(hash)), index, held = new Map() } = {}) {
+/** A page with a published state and two earlier ones. */
+async function pageHarness({ states = HASHES.map(hash => archived(hash)), history = historyText(states) } = {}) {
     const harness = await browserHarness();
     const paths = [];
-    const files = new Map(states.map((state, position) => [`./history/${HASHES[position]}.json`, state]));
-    files.set('./history/index.json', index ?? {
-        schema_version: 3,
-        states: HASHES.map((hash, day) =>
-            ({ hash, file: `${hash}.json`, generated_at: `2026-01-0${day + 1}T00:00:00Z` })).reverse(),
-    });
+    const files = new Map([[HISTORY, history]]);
     harness.context.fetch = async path => {
         paths.push(path);
-        await held.get(path)?.promise;
 
-        return { ok: files.has(path), status: 404, json: async () => files.get(path) };
+        return { ok: files.has(path), status: 404, json: async () => files.get(path), text: async () => files.get(path) };
     };
     harness.show(profileState());
     await harness.evaluate('loadHistory()');
@@ -58,13 +56,13 @@ async function pageHarness({ states = HASHES.map(hash => archived(hash)), index,
 test('the slider lists earlier states first and ends at the published one', async () => {
     const { app, range } = await pageHarness();
 
-    assert.deepEqual([...app.playback.choices].map(choice => choice.value), [...HASHES, '']);
+    assert.deepEqual([...app.playback.choices].map(choice => choice.value), [...DAYS, '']);
     assert.equal(range.max, 2);
     assert.equal(range['aria-valuetext'], 'Latest, 2026-01-03');
 });
 
 test('without earlier states the history controls stay hidden', async () => {
-    const { app, elements } = await pageHarness({ index: { schema_version: 3, states: [] } });
+    const { app, elements } = await pageHarness({ states: [] });
 
     assert.equal(app.playback.last, 0);
     assert.equal(elements.get('#time').hidden, true);
@@ -88,31 +86,8 @@ test('an earlier state replaces the field and the way back restores the publishe
     assert.equal(app.scene.hold, false);
 });
 
-test('an answer that arrives late cannot replace the newest choice', async () => {
-    const held = new Map(HASHES.map(hash => [`./history/${hash}.json`, Promise.withResolvers()]));
-    const { app, move } = await pageHarness({ held });
-
-    const moves = [move(0), move(1)];
-    held.get(`./history/${HASHES[1]}.json`).resolve();
-    await moves[1];
-    held.get(`./history/${HASHES[0]}.json`).resolve();
-    await moves[0];
-
-    assert.equal(app.state.semantic_hash, HASHES[1]);
-    assert.equal(app.archive, HASHES[1]);
-});
-
-test('a state that was read once is not requested again', async () => {
-    const { move, paths } = await pageHarness();
-
-    for (const position of [0, 1, 0]) await move(position);
-
-    assert.equal(paths.filter(path => path.includes(HASHES[0])).length, 1);
-});
-
 for (const [name, state] of [
-    ['a different identity', archived('ffffffffffffffff')],
-    ['another schema than its entry', archived(HASHES[0], { schema_version: 4 })],
+    ['an unsupported schema', archived(HASHES[0], { schema_version: 5 })],
     ['a malformed stack', archived(HASHES[0], { nodes: [{ id: 'a', label: 'A', x: 1, y: 1, display_stack: 0 }] })],
     ['a malformed surface label', archived(HASHES[0],
         { nodes: [{ id: 'a', label: 'A', x: 1, y: 1, surface_label: 42 }] })],
@@ -125,7 +100,7 @@ for (const [name, state] of [
     ['a malformed icon', archived(HASHES[0], { icons: { broken: { radius: 10 } } })],
 ]) {
     test(`an archive with ${name} leaves the page and its details as they are`, async () => {
-        const { app, move, range, evaluate, toast } = await pageHarness({ states: [state] });
+        const { app, move, range, evaluate, toast } = await pageHarness({ states: [state, archived(HASHES[1])] });
         evaluate('openEntry')('project:tool');
 
         await move(0);
@@ -137,24 +112,21 @@ for (const [name, state] of [
     });
 }
 
-for (const schema of [undefined, '4', 2, 5]) {
-    test(`an index of schema 4 rejects an entry with schema ${schema}`, async () => {
-        const { app } = await pageHarness({
-            index: { schema_version: 4, states: [{ hash: HASHES[0], file: `${HASHES[0]}.json`,
-                state_schema: schema }] },
-        });
+test('an earlier state shares no object with the next one that could change it', async () => {
+    const { app, move, range } = await pageHarness();
+    const freeze = value => {
+        if (value && typeof value === 'object') Object.values(Object.freeze(value)).forEach(freeze);
 
-        assert.equal(app.playback.choices.length, 0);
-    });
-}
+        return value;
+    };
+    const { state } = app.history;
+    app.history.state = entry => freeze(state.call(app.history, entry));
 
-test('uppercase producer hashes select the lowercase file', async () => {
-    const hash = 'ABCDEF0123456789';
-    const { app } = await pageHarness({
-        index: { schema_version: 3, states: [{ hash, file: `${hash.toLowerCase()}.json` }] },
-    });
-
-    assert.equal(app.playback.choices[0].value, hash.toLowerCase());
+    for (const position of [0, 1, 0]) {
+        move(position);
+        assert.equal(app.state.semantic_hash, HASHES[position]);
+        assert.equal(range.value, position);
+    }
 });
 
 test('details stay open for an entry that both states have and close for one that is gone', async () => {
@@ -187,27 +159,77 @@ test('a project without artwork in an earlier state gets the one that it has tod
     assert.equal(typeof show, 'function');
 });
 
-test('the replay runs from the first to the published state', async () => {
-    const { app, context, handlers } = await pageHarness();
+/** Play the replay without waiting, and note each day that it stages. */
+async function playThrough({ app, handlers }, onStep = () => {}) {
     const seen = [];
-    const { show } = app.playback;
-    app.playback.show = (choice, state) => {
+    const { play } = app.playback;
+    app.playback.play = (step, choice, state) => {
         seen.push(choice.value);
-        show(choice, state);
+        play(step, choice, state);
+        onStep(choice);
     };
     const { setTimeout } = globalThis;
     globalThis.setTimeout = run => queueMicrotask(run);
 
     try {
         await handlers.get('#time #replay-button:click')();
-        while (app.playback.run) await new Promise(resolve => setImmediate(resolve));
     } finally {
         globalThis.setTimeout = setTimeout;
     }
 
-    assert.deepEqual(seen, [...HASHES, '']);
-    assert.equal(app.archive, '');
-    assert.ok(context);
+    return seen;
+}
+
+test('the replay skips quiet days and ends at the published state', async () => {
+    const added = { kind: 'project-added', id: 'kit', label: 'Kit' };
+    const quiet = await pageHarness();
+    const eventful = await pageHarness({ history: historyText(HASHES.map(hash => archived(hash)),
+        { dates: DAYS, changes: [{ ...added, date: DAYS[1] }] }) });
+
+    assert.deepEqual(await playThrough(quiet), [DAYS[0], '']);
+    assert.deepEqual(await playThrough(eventful), [...DAYS, '']);
+
+    for (const { app, elements, range } of [quiet, eventful]) {
+        assert.equal(app.archive, '');
+        assert.equal(app.playback.run, null);
+        assert.equal(app.scene.staged, null);
+        assert.equal(elements.get('#replay-card').hidden, true);
+        assert.equal(range.value, app.playback.last);
+    }
+});
+
+test('a stopped replay stays on its day and continues from there', async () => {
+    const harness = await pageHarness();
+    const { app, move, range } = harness;
+
+    const first = await playThrough(harness, () => app.playback.stop());
+
+    assert.deepEqual(first, [DAYS[0]]);
+    assert.equal(app.archive, DAYS[0]);
+    assert.equal(range.value, 0);
+
+    move(1);
+    assert.deepEqual(await playThrough(harness), ['']);
+});
+
+test('moving the slider during a replay shows the chosen day', async () => {
+    const harness = await pageHarness();
+    const { app, move } = harness;
+
+    await playThrough(harness, choice => choice.value === DAYS[0] && move(1));
+
+    assert.equal(app.playback.run, null);
+    assert.equal(app.archive, DAYS[1]);
+});
+
+test('a damaged state ends the replay with a message', async () => {
+    const harness = await pageHarness({ states: [archived(HASHES[0], { schema_version: 5 }), archived(HASHES[1])] });
+
+    assert.deepEqual(await playThrough(harness), []);
+
+    assert.equal(harness.toast(), 'This earlier state could not be loaded');
+    assert.equal(harness.app.playback.run, null);
+    assert.equal(harness.app.archive, '');
 });
 
 test('a chosen theme stays when the system changes', async () => {
@@ -307,20 +329,6 @@ for (const [name, stats, expected] of [
             expected);
     });
 }
-
-test('a mixed index admits an older state only under its declared schema', async () => {
-    const index = schema => ({
-        schema_version: 4, states: [{ hash: HASHES[0], file: `${HASHES[0]}.json`, state_schema: schema }],
-    });
-    const older = await pageHarness({ index: index(3) });
-    const claimed = await pageHarness({ index: index(4) });
-
-    await older.move(0);
-    await claimed.move(0);
-
-    assert.equal(older.app.state.semantic_hash, HASHES[0]);
-    assert.equal(claimed.app.state.semantic_hash, 'aaaaaaaaaaaaaaaa');
-});
 
 test('a position outside the slider requests nothing', async () => {
     const { app, move, paths } = await pageHarness();
@@ -563,21 +571,22 @@ test('an address opens its entry, and an unknown or malformed one opens nothing'
     assert.deepEqual([...app.trail], ['project:tool']);
 });
 
-test('a failed initial index read is retried even when the publication is unchanged', async () => {
-    const { evaluate, files, paths, range } = await pageHarness({ index: {} });
+test('a failed initial history read is retried even when the publication is unchanged', async () => {
+    const { evaluate, files, paths, range } = await pageHarness({ history: '{broken' });
     files.set('./profile-state.json', profileState());
-    files.set('./history/index.json', { schema_version: 3, states: [] });
+    files.set(HISTORY, '');
 
     await evaluate('refresh()');
+    await evaluate('refresh()');
 
-    assert.equal(paths.filter(path => path.endsWith('index.json')).length, 2);
+    assert.equal(paths.filter(path => path === HISTORY).length, 2);
     assert.equal(range['aria-valuetext'], 'Latest, 2026-01-03');
 });
 
-test('a failed timeline read retains history and distinguishes it from the reachable profile', async () => {
+test('a failed history read keeps the last one and distinguishes it from the reachable profile', async () => {
     const { evaluate, elements, files, app, range } = await pageHarness();
     files.set('./profile-state.json', profileState({ generated_at: '2026-01-04T00:00:00Z' }));
-    files.get('./history/index.json').timeline = 'timeline.json';
+    files.set(HISTORY, files.get(HISTORY).slice(0, -9));
 
     await evaluate('checkNow()');
 
@@ -587,25 +596,10 @@ test('a failed timeline read retains history and distinguishes it from the reach
     assert.equal(range['aria-valuetext'], 'Latest, 2026-01-04');
 });
 
-test('a timeline retry with the same profile succeeds once and ends the retries', async () => {
-    const { evaluate, files, paths, app } = await pageHarness();
-    files.set('./profile-state.json', profileState({ generated_at: '2026-01-04T00:00:00Z' }));
-    files.get('./history/index.json').timeline = 'timeline.json';
-    await evaluate('refresh()');
-    const timeline = { schema_version: 1, dates: ['2026-01-01'], series: [], changes: [] };
-    files.set('./history/timeline.json', timeline);
-
-    await evaluate('refresh()');
-    await evaluate('refresh()');
-
-    assert.equal(app.timeline, timeline);
-    assert.equal(paths.filter(path => path.endsWith('timeline.json')).length, 2);
-});
-
 test('a removed selection restores the latest state, banner and slider together', async () => {
     const { evaluate, move, files, app, elements, range } = await pageHarness();
     await move(0);
-    files.get('./history/index.json').states.pop();
+    files.set(HISTORY, historyText([archived(HASHES[1])]));
 
     await evaluate('loadHistory()');
 
@@ -619,47 +613,30 @@ test('a removed selection restores the latest state, banner and slider together'
 test('a retained selection follows its new position when an earlier snapshot is dropped', async () => {
     const { evaluate, move, files, app, range } = await pageHarness();
     await move(1);
-    files.get('./history/index.json').states.pop();
+    files.set(HISTORY, historyText([archived(HASHES[1])]));
 
     await evaluate('loadHistory()');
 
-    assert.equal(app.archive, HASHES[1]);
+    assert.equal(app.archive, DAYS[1]);
     assert.equal(app.state.semantic_hash, HASHES[1]);
     assert.equal(range.value, 0);
 });
 
-test('an in-flight snapshot cannot overwrite the selection of a replacement index', async () => {
-    const delayed = Promise.withResolvers();
-    const held = new Map([[`./history/${HASHES[0]}.json`, delayed]]);
-    const { evaluate, move, files, app, range } = await pageHarness({ held });
-    const selection = move(0);
-    files.get('./history/index.json').states.pop();
-
-    await evaluate('loadHistory()');
-    delayed.resolve();
-    await selection;
-
-    assert.equal(app.archive, '');
-    assert.equal(app.state, app.published);
-    assert.equal(app.playback.index, app.playback.last);
-    assert.equal(range.value, app.playback.last);
-});
-
-test('a late history response cannot roll back a newer index', async () => {
+test('a late history response cannot roll back a newer one', async () => {
     const { evaluate, context, files, app } = await pageHarness();
     const delayed = Promise.withResolvers();
     const { fetch } = context;
     context.fetch = () => delayed.promise;
     const pending = evaluate('loadHistory()');
     context.fetch = fetch;
-    files.get('./history/index.json').states.pop();
+    files.set(HISTORY, historyText([archived(HASHES[1])]));
 
     await evaluate('loadHistory()');
-    delayed.resolve({ ok: true, json: async () => ({ schema_version: 3, states: [] }) });
+    delayed.resolve({ ok: true, text: async () => '' });
     await pending;
 
     assert.equal(app.playback.last, 1);
-    assert.equal(app.playback.choices[0].value, HASHES[1]);
+    assert.equal(app.playback.choices[0].value, DAYS[1]);
 });
 
 test('the replay curve carries the last known total through days without counters', async () => {
@@ -695,13 +672,10 @@ test('drawing a long replay compares dates in linear time', async () => {
     assert.ok(comparisons > 0 && comparisons <= dates.length * 3);
 });
 
-test('a day remapped to a different archive cannot keep the old field', async () => {
+test('a day remapped to a different state cannot keep the old field', async () => {
     const { app, move, files, evaluate, range } = await pageHarness();
-    files.get('./history/index.json').timeline = 'timeline.json';
-    files.set('./history/timeline.json', { schema_version: 1, dates: ['2026-01-01'], series: [], changes: [] });
-    await evaluate('loadHistory()');
     await move(0);
-    files.get('./history/index.json').states.pop();
+    files.set(HISTORY, historyText([archived(HASHES[1])], { dates: DAYS }));
 
     await evaluate('loadHistory()');
 
@@ -728,7 +702,7 @@ test('recent changes use new publication artwork while the field still shows an 
     const activity = app.activity.view;
     const project = activity.publishedModel.byId.get('project:tool');
 
-    assert.equal(app.archive, HASHES[0]);
+    assert.equal(app.archive, DAYS[0]);
     assert.equal(activity.artwork(project).attributes.viewBox, '-48 -48 96 96');
     assert.equal(activity.color(project), accent.dark);
     assert.equal(app.projects.view.artwork(project).attributes.viewBox, '-70 -70 140 140');

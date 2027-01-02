@@ -42,6 +42,7 @@ const FILES: &[(&str, &[u8])] = &[
         "providers.js",
         include_bytes!("../../../runtime/providers.js"),
     ),
+    ("replay.js", include_bytes!("../../../runtime/replay.js")),
     ("scene.js", include_bytes!("../../../runtime/scene.js")),
     (
         "scene-camera.js",

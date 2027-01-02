@@ -1,4 +1,4 @@
-//! Unbounded daily counters and inventory changes, independent of retained full snapshots.
+//! Unbounded daily counters and inventory changes, independent of full states.
 //!
 //! The document can be expanded to one record per day and built again without loss. Appending,
 //! replacing today's record, importing older days and validation all use that single conversion.
@@ -72,7 +72,8 @@ pub enum TimelineChangeKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineChange {
-    /// Recorded UTC day.
+    /// Recorded UTC day. A history line leaves it out, because all its changes share one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub date: String,
     /// Type of change.
     pub kind: TimelineChangeKind,
@@ -240,25 +241,6 @@ impl Timeline {
         }
 
         Ok(Self::build(days))
-    }
-
-    /// Days on which a project or package appeared or disappeared, including the first day.
-    pub fn inventory_days(&self) -> BTreeSet<Date> {
-        self.changes
-            .iter()
-            .filter(|change| {
-                !matches!(
-                    change.kind,
-                    TimelineChangeKind::Baseline | TimelineChangeKind::Version
-                )
-            })
-            .filter_map(|change| parse_date(&change.date))
-            .collect()
-    }
-
-    /// Whether a day has a record.
-    pub fn contains(&self, date: Date) -> bool {
-        self.dates.binary_search(&date.to_string()).is_ok()
     }
 
     /// Check the document by replaying it. The browser and artifact validator use the same rules.

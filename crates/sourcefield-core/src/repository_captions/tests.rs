@@ -71,7 +71,7 @@ fn omitted_policy_preserves_legacy_identity_and_serialized_shape() {
     let state_json = serde_json::to_value(&state).unwrap();
 
     // Assert
-    assert_eq!(state.semantic_hash, "5B663867C0693D1D");
+    assert_eq!(state.semantic_hash, "7CACC07E1243FE22");
     assert!(
         config_json["domains"]
             .as_array()

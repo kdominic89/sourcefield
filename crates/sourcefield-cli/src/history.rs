@@ -1,252 +1,260 @@
-//! Daily timeline and the one-time import of earlier states from Git.
+//! The published history file, the change from earlier formats and the import of states from Git.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use sourcefield_core::{
-    HistoryLimitReached, HistoryRetention, ProfileState, ProfileVariant, Timeline, thin_history,
-    utc_date, validate_state,
+    History, MAX_HISTORY_BYTES, ProfileState, ProfileVariant, utc_date, validate_state,
 };
 use sourcefield_workspace::{
-    HistoryEntry, HistoryIndex, Transaction,
+    Transaction,
     migration::{ProfileKind, convert_state},
 };
 use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{document_bytes, load_history, load_profile, read_json, stage_generated};
+use crate::{archives, load_profile, read_json, stage_generated};
 
-/// Fixed name next to the index. The index refers to it, so readers never probe for it.
-pub(crate) const TIMELINE_FILE: &str = "timeline.json";
+/// The only file of the history directory.
+pub(crate) const HISTORY_FILE: &str = "history.jsonl";
 /// Matches the largest state accepted from the working tree.
 const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Load the recorded days if the index refers to them.
-pub(crate) fn load_timeline(directory: &Path, index: &HistoryIndex) -> Result<Option<Timeline>> {
-    let Some(file) = &index.timeline else {
-        return Ok(None);
+fn bytes(path: &Path) -> Result<Vec<u8>> {
+    let file = fs::File::open(path).with_context(|| format!("read {}", path.display()))?;
+
+    ensure!(file.metadata()?.is_file(), "history must be a regular file");
+
+    sourcefield_io::read_file_bounded(file, MAX_HISTORY_BYTES)
+        .with_context(|| format!("read {}", path.display()))
+}
+
+/// Restore and check every state of a history file.
+fn read(bytes: &[u8], mut visit: impl FnMut(ProfileState)) -> Result<History> {
+    let text = std::str::from_utf8(bytes).context("history must be UTF-8")?;
+
+    History::read(text, |state| {
+        validate_state(&state).context("validate recorded state")?;
+        visit(state);
+
+        anyhow::Ok(())
+    })
+    .context("read history; restore the last published file to continue")
+}
+
+/// Read the recorded states, also from the separate files of earlier versions.
+pub(crate) fn load(directory: &Path, mut visit: impl FnMut(ProfileState)) -> Result<History> {
+    ensure!(
+        !directory.is_symlink(),
+        "history directory must not be a symlink"
+    );
+
+    let path = directory.join(HISTORY_FILE);
+
+    ensure!(!path.is_symlink(), "history must not be a symlink");
+
+    if path.try_exists()? {
+        return read(&bytes(&path)?, visit);
+    }
+
+    let (states, timeline) = archives::load(directory)?;
+    let history = History::from_states(&states, timeline)?;
+    let mut restored = Vec::with_capacity(states.len());
+    let converted = read(history.to_text()?.as_bytes(), |state| restored.push(state))?;
+
+    // The archives are deleted after this, so every one of them must come back unchanged.
+    ensure!(
+        converted.timeline() == history.timeline() && restored.len() == states.len(),
+        "the converted history is incomplete"
+    );
+
+    for (restored, archived) in restored.into_iter().zip(&states) {
+        ensure!(
+            serde_json::to_vec(&restored)? == serde_json::to_vec(archived)?,
+            "the converted history does not restore {}",
+            archived.semantic_hash
+        );
+        visit(restored);
+    }
+
+    Ok(history)
+}
+
+/// Read the finished file back, so a faulty one is never published.
+fn finished(history: &History) -> Result<Vec<u8>> {
+    let text = history.to_text()?;
+    let restored = read(text.as_bytes(), |_| ())?;
+
+    ensure!(
+        restored.timeline() == history.timeline()
+            && serde_json::to_vec(&restored.latest()?)? == serde_json::to_vec(&history.latest()?)?,
+        "the history does not restore the newest state"
+    );
+    ensure!(
+        text.len() as u64 <= MAX_HISTORY_BYTES,
+        "the history exceeds {} MiB",
+        MAX_HISTORY_BYTES / 1024 / 1024
+    );
+
+    Ok(text.into_bytes())
+}
+
+/// Stage the history file, with the given state added when it was observed live.
+pub(crate) fn stage(
+    transaction: &mut Transaction,
+    root: &Path,
+    docs: &Path,
+    state: Option<&ProfileState>,
+    adopt: bool,
+) -> Result<()> {
+    let relative = docs.join("history");
+    let directory = root.join(&relative);
+
+    verify_coverage(transaction, root, &relative)?;
+
+    let mut history = load(&directory, |_| ())?;
+    let path = directory.join(HISTORY_FILE);
+    let bytes = if let Some(state) = state {
+        history.record(state)?;
+
+        let newest = history.latest()?.context("history has no state")?;
+
+        // A repeated state keeps its first record, which can differ in its time only.
+        ensure!(
+            newest.semantic_hash == state.semantic_hash
+                && (newest.generated_at != state.generated_at
+                    || serde_json::to_vec(&newest)? == serde_json::to_vec(state)?),
+            "the history does not restore the new state"
+        );
+
+        finished(&history)?
+    } else if path.try_exists()? {
+        bytes(&path)?
+    } else {
+        finished(&history)?
     };
 
-    ensure!(file == TIMELINE_FILE, "unsupported history timeline name");
-
-    let timeline: Timeline = read_json(&directory.join(file)).context("read history timeline")?;
-
-    timeline.validate()?;
-
-    Ok(Some(timeline))
-}
-
-/// Start the record from the retained archives, oldest first.
-pub(crate) fn seed(directory: &Path, index: &HistoryIndex) -> Result<Timeline> {
-    let mut archived = index
-        .states
-        .iter()
-        .map(|entry| {
-            Ok((
-                OffsetDateTime::parse(&entry.generated_at, &Rfc3339)?,
-                read_json::<ProfileState>(&directory.join(&entry.file))?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    archived.sort_by_key(|(moment, _)| *moment);
-
-    Ok(Timeline::new().record(archived.iter().map(|(_, state)| state))?)
-}
-
-/// Keep the entries chosen by the daily policy, newest first.
-///
-/// The outer error reports invalid data. The inner one leaves the decision to the caller.
-pub(crate) fn thin(
-    states: &[HistoryEntry],
-    timeline: &Timeline,
-    daily_days: u32,
-    limit: usize,
-) -> Result<Result<Vec<HistoryEntry>, HistoryLimitReached>> {
-    let moments = states
-        .iter()
-        .map(|entry| OffsetDateTime::parse(&entry.generated_at, &Rfc3339))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(
-        thin_history(&moments, &timeline.inventory_days(), daily_days, limit).map(|kept| {
-            kept.into_iter()
-                .rev()
-                .map(|position| states[position].clone())
-                .collect()
-        }),
+    stage_generated(
+        transaction,
+        root,
+        &relative.join(HISTORY_FILE),
+        &bytes,
+        adopt,
     )
 }
 
-/// Describe the remaining choice without discarding a snapshot.
-pub(crate) fn limit_message(reached: HistoryLimitReached, limit: usize) -> String {
-    format!(
-        "history_limit is too small: {} full snapshots are required and {limit} are allowed. \
-         Nothing was removed and no new full snapshot was archived. Daily numbers and changes \
-         are still recorded. Raise collection.history_limit (maximum {}) or lower \
-         collection.history_daily_days",
-        reached.required,
-        sourcefield_core::MAX_HISTORY_ENTRIES
-    )
+/// Reject a missing history before ownership cleanup can remove what is left of it.
+fn verify_coverage(transaction: &Transaction, root: &Path, directory: &Path) -> Result<()> {
+    let current = root.join(directory);
+    let converted = current.join(HISTORY_FILE).try_exists()?;
+    // Archives beside a converted file are no part of it, and cleanup would remove them.
+    let archived = if converted {
+        BTreeSet::new()
+    } else {
+        archives::files(&current)?
+    };
+
+    // Cleanup also removes files under a previous --docs location. Checking only the current
+    // directory would take that change of the path for an empty first run.
+    for path in transaction.owned_files() {
+        let Some(parent) = path.parent().filter(|parent| parent.ends_with("history")) else {
+            continue;
+        };
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let covered = match name {
+            HISTORY_FILE => converted,
+            _ if archives::is_part(name) => archived.contains(name),
+            _ => continue,
+        };
+
+        ensure!(
+            covered && parent == directory,
+            "recorded history {} is missing or not part of the current one; restore it and the original --docs path",
+            path.display()
+        );
+    }
+
+    Ok(())
 }
 
-/// Paths and policy for a Git import.
+/// Paths for a Git import.
 pub(crate) struct ImportOptions<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config: &'a Path,
     pub(crate) docs: &'a Path,
 }
 
-/// Read earlier published states from the consumer's Git history and add their missing days.
+/// Read earlier published states from the consumer's Git history and add the missing ones.
 pub(crate) fn import(options: &ImportOptions<'_>) -> Result<()> {
     let profile = load_profile(options.config).context("load profile configuration")?;
-    let config = profile.settings();
-    let retention = HistoryRetention::from_config(&config.collection)?;
-    let daily_days = retention
-        .daily_days
-        .context("set collection.history_daily_days before importing history")?;
-    let variant = match config.profile.variant {
+    let variant = match profile.settings().profile.variant {
         ProfileVariant::Personal => ProfileKind::Personal,
         ProfileVariant::Organization => ProfileKind::Organization,
     };
     let mut transaction = Transaction::begin(options.root)?;
-    let history = options.docs.join("history");
-    let directory = options.root.join(&history);
-    let mut index = load_history(&directory)?;
+    let relative = options.docs.join("history");
 
-    crate::verify_history_coverage(&transaction, options.root, &history, &index)?;
+    verify_coverage(&transaction, options.root, &relative)?;
 
+    let mut states = Vec::new();
+    let history = load(&options.root.join(&relative), |state| states.push(state))?;
     let state_path = options.docs.join("profile-state.json");
     let current: ProfileState = read_json(&options.root.join(&state_path))
         .context("generate the profile before importing history")?;
 
     validate_state(&current).context("validate current state")?;
 
-    let timeline = match load_timeline(&directory, &index)? {
-        Some(timeline) => timeline,
-        None => seed(&directory, &index)?,
-    };
-    let mut archived: BTreeMap<Date, OffsetDateTime> = BTreeMap::new();
+    let mut recorded: BTreeMap<Date, OffsetDateTime> = BTreeMap::new();
 
-    for entry in &index.states {
-        let moment = OffsetDateTime::parse(&entry.generated_at, &Rfc3339)?;
-        let date = utc_date(&entry.generated_at).context("archive date is out of range")?;
-
-        archived
-            .entry(date)
-            .and_modify(|last| *last = moment.max(*last))
-            .or_insert(moment);
+    // States are in time order, so the last one of a day remains.
+    for state in &states {
+        let date = utc_date(&state.generated_at).context("state date is out of range")?;
+        recorded.insert(date, OffsetDateTime::parse(&state.generated_at, &Rfc3339)?);
     }
 
-    // The last state of a day counts. A recorded day without an archive is already complete.
     let missing = committed_states(options.root, &state_path, variant, &current)?
         .into_iter()
-        .filter(|(date, (moment, _))| match archived.get(date) {
-            Some(last) => moment > last,
-            None => !timeline.contains(*date),
-        })
-        .map(|(date, (_, state))| (date, state))
-        .collect::<BTreeMap<_, _>>();
-    let timeline = timeline.record(missing.values())?;
-    let mut archives = BTreeMap::new();
+        .filter(|(date, (moment, _))| recorded.get(date).is_none_or(|last| moment > last))
+        .map(|(_, (_, state))| state)
+        .collect::<Vec<_>>();
+    let timeline = history.timeline().record(&missing)?;
+    let count = missing.len();
 
-    for state in missing.values() {
-        let file = format!("{}.json", state.semantic_hash.to_ascii_lowercase());
+    states.extend(missing);
 
-        if index.states.iter().any(|entry| entry.file == file) {
-            continue;
-        }
+    let mut states = states
+        .into_iter()
+        .map(|state| Ok((OffsetDateTime::parse(&state.generated_at, &Rfc3339)?, state)))
+        .collect::<Result<Vec<_>>>()?;
 
-        ensure!(
-            !directory.join(&file).try_exists()?,
-            "unindexed archive exists; preserve it for explicit recovery"
-        );
-        index.states.push(HistoryEntry {
-            state_schema: None,
-            hash: state.semantic_hash.clone(),
-            generated_at: state.generated_at.clone(),
-            file: file.clone(),
-            node_count: state.nodes.len(),
-            edge_count: state.edges.len(),
-        });
-        archives.insert(file, state);
-    }
+    states.sort_by_key(|(moment, _)| *moment);
 
-    // Imported states can be newer than the index format when a publication section is present.
-    if index.schema_version == 4 || archives.values().any(|state| state.schema == 4) {
-        index.schema_version = 4;
+    let history = History::from_states(states.iter().map(|(_, state)| state), timeline)?;
 
-        for entry in &mut index.states {
-            let schema = archives.get(&entry.file).map_or(3, |state| state.schema);
-            entry.state_schema.get_or_insert(schema);
-        }
-    }
-
-    index.states =
-        thin(&index.states, &timeline, daily_days, retention.limit)?.map_err(|reached| {
-            anyhow::anyhow!(
-                "history_limit is too small for this import: {} full snapshots are required and \
-                 {} are allowed. Nothing was changed",
-                reached.required,
-                retention.limit
-            )
-        })?;
-    index.timeline = Some(TIMELINE_FILE.into());
-    transaction.restage_except(|path| path.starts_with(&history))?;
-
-    for entry in &index.states {
-        let bytes = match archives.get(&entry.file) {
-            Some(state) => document_bytes(state, !state.icons.is_empty())?,
-            None => crate::read_bounded(&directory.join(&entry.file))?,
-        };
-
-        stage_generated(
-            &mut transaction,
-            options.root,
-            &history.join(&entry.file),
-            &bytes,
-            false,
-        )?;
-    }
-
-    stage_timeline(&mut transaction, options.root, &history, &timeline, false)?;
+    transaction.restage_except(|path| path.starts_with(&relative))?;
     stage_generated(
         &mut transaction,
         options.root,
-        &history.join("index.json"),
-        &serde_json::to_vec_pretty(&index)?,
+        &relative.join(HISTORY_FILE),
+        &finished(&history)?,
         false,
     )?;
-    load_history(&transaction.candidate_dir().join(&history))?;
-
     transaction.commit()?;
+
+    let days = &history.timeline().dates;
+
     println!(
-        "Imported {} days; the history now covers {} days since {} with {} full snapshots.",
-        missing.len(),
-        timeline.dates.len(),
-        timeline.dates.first().map_or("today", String::as_str),
-        index.states.len()
+        "Imported {count} states; the history now covers {} days since {} with {} full states.",
+        days.len(),
+        days.first().map_or("today", String::as_str),
+        history.len()
     );
 
     Ok(())
-}
-
-/// Write the compact document: it is read by programs and grows by one value per series a day.
-pub(crate) fn stage_timeline(
-    transaction: &mut Transaction,
-    root: &Path,
-    history: &Path,
-    timeline: &Timeline,
-    adopt: bool,
-) -> Result<()> {
-    stage_generated(
-        transaction,
-        root,
-        &history.join(TIMELINE_FILE),
-        &serde_json::to_vec(timeline)?,
-        adopt,
-    )
 }
 
 /// Run a read-only Git command in the consumer repository.

@@ -20,7 +20,6 @@ include_archived = false
 collect_contributions = true
 collect_private_repository_count = false
 repository_limit = 100
-history_limit = 24
 
 [render]
 width = 1800

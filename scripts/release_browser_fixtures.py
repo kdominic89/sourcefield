@@ -339,7 +339,7 @@ def verify_profiles(
          "generated_live_history_round_trips_producer_metadata"],
         cwd=root, env=environment, check=True,
     )
-    if not (history / "index.json").is_file():
+    if not (history / "history.jsonl").is_file():
         raise AssertionError("the Rust producer did not export its required history fixture")
 
     for variant, source_config, layout in compositions:
@@ -406,7 +406,7 @@ def verify_profiles(
         if not report["checks"]["icons"].get("requiredFixture"):
             raise AssertionError("browser evidence is missing the required icon catalog fixture")
 
-        if "real Rust producer history archive selected" not in json.dumps(report):
+        if "real Rust producer history selected" not in json.dumps(report):
             raise AssertionError("browser evidence is missing the required Rust producer history check")
 
 

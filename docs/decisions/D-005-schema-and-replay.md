@@ -9,7 +9,7 @@ scope: "How should new evidence coexist with immutable snapshots and history?"
 supersedes: []
 superseded-by: []
 amends: []
-amended-by: []
+amended-by: ["D-014"]
 madr-version: "4.0.0"
 doka-profile-version: "1.0"
 ---
@@ -82,6 +82,7 @@ requires retaining original manifest bytes.
 - 2026-12-29: Decision recorded with status proposed.
 - 2026-12-29: Status changed from proposed to accepted.
 - 2026-12-29: Distinguished replay recovery tests from cross-version qualification.
+- 2027-01-02: Amended by [D-014](D-014-history-file.md), which restores states instead of archive bytes.
 
 ### Implementation References
 

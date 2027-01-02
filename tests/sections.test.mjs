@@ -144,10 +144,24 @@ test('leading projects come first, and large cards need enough others', () => {
 
     assert.deepEqual(names().slice(0, 3), ['p5', 'p2', 'p0']);
     assert.equal(arrangeProjects(many, { featured }).leads, 3);
-    assert.equal(arrangeProjects(many.slice(0, 6), { featured }).leads, 0);
+    assert.equal(arrangeProjects(many.slice(0, 7), { featured }).leads, 0);
     assert.deepEqual(names({ order: 'name' }).slice(0, 2), ['p0', 'p1']);
     assert.deepEqual(names({ query: 'P10' }), ['p10']);
     assert.deepEqual(names({ domain: 'other' }), []);
+});
+
+test('five small cards share the row below three large ones', () => {
+    const entries = count => Array.from({ length: count }, (_, index) =>
+        ({ id: `project:${index}`, name: `Project ${index}`, domain: 'me', packages: [] }));
+    const arranged = (count, options) =>
+        arrangeProjects(entries(count), { featured: ['project:5', 'project:1', 'project:3'], ...options });
+
+    assert.deepEqual([7, 8, 9, 15].map(count => [arranged(count).leads, arranged(count).row]),
+        [[0, 4], [3, 5], [3, 4], [3, 4]]);
+    assert.deepEqual(arranged(8).list.slice(0, 4).map(entry => entry.id),
+        ['project:5', 'project:1', 'project:3', 'project:0']);
+    assert.equal(arranged(8, { order: 'name' }).row, 4);
+    assert.equal(arranged(8, { featured: ['project:5', 'project:1'] }).row, 4);
 });
 
 test('the builder offers add-ons for NuGet and single packages elsewhere', () => {

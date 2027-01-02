@@ -3664,7 +3664,7 @@ noscript {
     min-height: 230px;
   }
 
-  .three .card.large {
+  .five .card, .three .card.large {
     grid-column: span 4;
   }
 
@@ -3679,6 +3679,21 @@ noscript {
 
   .three .large .card-text {
     max-width: 62%;
+  }
+}
+
+@media (min-width: 1341px) {
+  /* Fifteen columns divide by three large and by five small cards. */
+  #cards.five {
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+  }
+
+  .five .card {
+    grid-column: span 3;
+  }
+
+  .five .card.large {
+    grid-column: span 5;
   }
 }
 

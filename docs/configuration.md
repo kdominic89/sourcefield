@@ -200,8 +200,8 @@ hidden together with its link in the navigation. There is no switch for single s
 | Setup | Stack, hardware, platforms, interests or learning of a personal profile |
 
 - Leading projects come first. Up to three of them get large cards once the profile has at least
-  ten projects. Every card opens the details of its project, and the address in the browser then
-  leads back to the same entry.
+  eight projects. Five remaining cards share one row on a wide screen. Every card opens the details
+  of its project, and the address in the browser then leads back to the same entry.
 - Packages shows the install command of the selected library and version. Open VSX and the MCP
   Registry have no common command, so the page says where the steps are listed.
 - A distribution section without a `project` is a library of its own. It appears in the field and

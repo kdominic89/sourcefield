@@ -31,6 +31,8 @@ records actual publication and its date. Unassigned future changes belong under 
 - Play the history from event to event. New projects and packages fly to their place, new connections
   grow, and a new version is named beside its project. Quiet days pass with the date and the
   downloads. The slider still reaches every day.
+- Show the featured projects as large cards from eight projects on, instead of ten. Five remaining
+  cards share one row on a wide screen.
 - Arrange Systems in the configured order from top to bottom and name the visibility of every
   project.
 

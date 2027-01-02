@@ -374,6 +374,20 @@ function validateSections(state) {
     }
 }
 
+/** A repository leads to GitHub and may name its container image with the newest version. */
+function validRepository({ kind, url, image, visibility }) {
+    if (kind !== 'repository') return image === undefined;
+
+    return isText(url) && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(url) && visibility === 'public' &&
+        (image === undefined || (Boolean(image) && hasFields(image, ['name'], ['version']) && isText(image.name) &&
+            /^ghcr\.io(\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){2,}$/.test(image.name) &&
+            (image.version === undefined || (isText(image.version) && /^v?\d+\.\d+\.\d+$/.test(image.version)))));
+}
+
+/** Only projects use repositories. */
+const validUse = ({ from, to, kind }, kinds) =>
+    kind !== 'uses' || (kinds.get(from) === 'project' && kinds.get(to) === 'repository');
+
 /** Reject invalid snapshot geometry before replacing the active graph. */
 export function validateState(state) {
     if (![3, 4].includes(state?.schema_version) || !Array.isArray(state.nodes) ||
@@ -402,7 +416,7 @@ export function validateState(state) {
         throw new Error('Invalid canvas');
     }
 
-    const identifiers = new Set();
+    const identifiers = new Map();
 
     for (const node of state.nodes) {
         if (!node || typeof node.id !== 'string' || identifiers.has(node.id) ||
@@ -416,15 +430,15 @@ export function validateState(state) {
             !optionalList(node.display_stack, isText) || !optionalList(node.tags, isText) ||
             !optionalList(node.details, isText) || (node.domain != null && !isText(node.domain)) ||
             typeof node.label !== 'string' || !Number.isFinite(node.x) || !Number.isFinite(node.y) ||
-            node.x < 0 || node.y < 0 || node.x > width || node.y > height) {
+            node.x < 0 || node.y < 0 || node.x > width || node.y > height || !validRepository(node)) {
             throw new Error('Invalid node');
         }
 
-        identifiers.add(node.id);
+        identifiers.set(node.id, node.kind);
     }
 
     if (!state.nodes.length || state.edges.some(edge => !identifiers.has(edge.from) ||
-        !identifiers.has(edge.to) || !validPurpose(edge) || !Number.isFinite(edge.weight) ||
+        !identifiers.has(edge.to) || !validPurpose(edge) || !validUse(edge, identifiers) || !Number.isFinite(edge.weight) ||
         edge.weight < 0 || edge.weight > 1)) {
         throw new Error('Invalid edge');
     }

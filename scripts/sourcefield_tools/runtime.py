@@ -25,7 +25,8 @@ class RuntimeManifest(TypedDict):
 RUNTIME_FILES = (
     "index.html", "app.css", "activity.js", "app.js", "builtin-icons.js", "details.js", "dom.js",
     "history.js", "icons.js", "model.js", "packages.js", "playback.js", "projects.js",
-    "providers.js", "scene.js", "scene-layout.js", "scene-renderer.js", "search.js", "setup.js",
+    "providers.js", "scene.js", "scene-camera.js", "scene-depth.js", "scene-layout.js", "scene-renderer.js",
+    "scene-shaders.js", "scene-shapes.js", "search.js", "setup.js",
     "state.js", "theme.js", "favicon.svg", "site.webmanifest",
 )
 SOURCE_INPUTS = (

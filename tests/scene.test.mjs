@@ -3,8 +3,11 @@ import test from 'node:test';
 import { drawIcon, nodeAccent, resolveIcon } from '../runtime/icons.js';
 import { MAX_FAMILY, MAX_SATELLITES, buildModel } from '../runtime/model.js';
 import { svgDocument } from './support/svg-document.mjs';
-import { arrangeProjects } from '../runtime/projects.js';
-import { layoutScene, project, basis } from '../runtime/scene-layout.js';
+import { artworkOf } from '../runtime/icons.js';
+import { arrangeProjects, arrangeRepositories } from '../runtime/projects.js';
+import { basis, project } from '../runtime/scene-camera.js';
+import { layoutScene } from '../runtime/scene-layout.js';
+import { SOLID_FLOATS, grains, solids } from '../runtime/scene-shapes.js';
 
 globalThis.document = svgDocument;
 
@@ -399,4 +402,188 @@ test('only visible mobile capabilities reserve space for their labels', () => {
 
     assert.ok(all.minimumHeight >= model.technologies.length * 22 + view.insets.top + view.insets.bottom);
     assert.ok(filtered.minimumHeight < view.height);
+});
+
+/** Two repositories without a place in the ring, and more that are only counted. */
+function repositories() {
+    const state = fixture();
+
+    state.nodes.push(
+        { id: 'repository:lint', kind: 'repository', domain: 'me', label: 'lint', summary: 'Checks files', x: 1, y: 1,
+            icon: 'lint', visibility: 'public', url: 'https://github.com/me/lint',
+            image: { name: 'ghcr.io/me/lint', version: '1.4.0' } },
+        { id: 'repository:labs/spec', kind: 'repository', domain: 'labs', label: 'spec', summary: 'Checks text',
+            x: 1, y: 1, visibility: 'public', url: 'https://github.com/labs/spec' });
+    state.nodes.find(node => node.id === 'project:app').visibility = 'private-abstract';
+    state.nodes.find(node => node.id === 'project:kit').visibility = 'public';
+    state.edges.push({ from: 'project:app', to: 'repository:lint', kind: 'uses' });
+    state.stats = { personal_public_repositories: 4, organization_public_repositories: 5, private_repository_count: 3 };
+
+    return state;
+}
+
+const viewOf = (width, height, options) => ({
+    form: 'field', focus: null, domain: null, role: 'all', width, height, labels: new Map(),
+    insets: { left: 20, right: 20, top: 150, bottom: 140, dock: 120 }, ...options,
+});
+const count = (entries, accepts) => entries.filter(accepts).length;
+
+test('repositories know their users and reduce the number of unnamed ones', () => {
+    const model = buildModel(repositories());
+
+    assert.deepEqual(model.repositories.map(entry => entry.name), ['lint', 'spec']);
+    assert.deepEqual(model.byId.get('repository:lint').usedBy.map(owner => owner.id), ['project:app']);
+    assert.ok(model.owners.every(owner => owner.kind !== 'repository'));
+    // Four public ones without lint, three private ones without App, five of the organization without Kit and spec.
+    assert.equal(count(model.unnamed, entry => entry.domain === 'me' && !entry.sealed), 3);
+    assert.equal(count(model.unnamed, entry => entry.domain === 'me' && entry.sealed), 2);
+    assert.equal(count(model.unnamed, entry => entry.domain === 'labs'), 3);
+    assert.equal(model.unnamed.find(entry => entry.sealed).text, 'One of 2 more private repositories');
+});
+
+test('counts that are missing, shared by organizations or too small show no unnamed repositories', () => {
+    const state = repositories();
+    state.stats = { personal_public_repositories: 0, organization_public_repositories: 90 };
+    state.nodes.push({ id: 'domain:other', kind: 'domain', scope: 'organization', domain: 'other', label: 'Other',
+        x: 1, y: 1 });
+
+    assert.deepEqual(buildModel(state).unnamed, []);
+    assert.deepEqual(buildModel(fixture()).unnamed, []);
+});
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+    test(`the field shows repositories only from further away at ${width} by ${height} pixels`, () => {
+        const model = buildModel(repositories());
+
+        const [near, galaxies, universe] = [0, 1, 2].map(depth => layoutScene(model, viewOf(width, height, { depth })));
+
+        assert.equal(near.items.has('repository:lint'), false);
+        assert.equal(near.discs.length + near.clouds.length, 0);
+        assert.equal(galaxies.items.size, near.items.size + model.repositories.length + model.unnamed.length +
+            model.owners.flatMap(owner => owner.satellites).length);
+        assert.ok(model.technologies.every(item => !galaxies.items.has(item.id) && universe.items.has(item.id)));
+        assert.deepEqual([near.level, galaxies.level, universe.level], [0, 1, 2]);
+        assert.ok(universe.clouds.length > 1);
+        // Every value reaches the graphics card, where a single broken one would hide its entry.
+        for (const plan of [galaxies, universe]) {
+            for (const [id, { point, size }] of plan.items) assert.ok([...point, size].every(Number.isFinite), id);
+            assert.ok(Object.values(plan.camera).flat().every(Number.isFinite));
+        }
+    });
+
+    test(`everything far out stays on the stage at ${width} by ${height} pixels`, () => {
+        const model = buildModel(repositories());
+
+        for (const options of [{ depth: 1 }, { depth: 2 }, { form: 'capabilities', depth: 1 }]) {
+            const plan = layoutScene(model, viewOf(width, height, options));
+            const axes = basis(plan.camera);
+
+            for (const [id, { point }] of plan.items) {
+                const [x, y] = project(point, plan.camera, axes, { width, height });
+                assert.ok(x > 0 && x < width && y > 0 && y < height, `${JSON.stringify(options)} ${id}`);
+            }
+        }
+    });
+}
+
+test('an empty model and one owner without projects have a finite camera at every depth', () => {
+    const lonely = { nodes: [{ id: 'domain:me', kind: 'domain', scope: 'personal', domain: 'me', label: 'Me', x: 1, y: 1 }],
+        edges: [], sections: [] };
+
+    for (const state of [{ nodes: [], edges: [], sections: [] }, lonely]) {
+        for (const [form, depth] of [['field', 1], ['field', 2], ['capabilities', 1], ['systems', 2]]) {
+            const plan = layoutScene(buildModel(state), viewOf(1440, 900, { form, depth }));
+            assert.ok(Object.values(plan.camera).flat().every(Number.isFinite), `${form} ${depth}`);
+        }
+    }
+});
+
+test('neighboring discs turn against each other and large ones have three arms', () => {
+    const state = mixed();
+    for (let index = 0; index < 9; index++) {
+        state.nodes.push({ id: `component:${index}`, kind: 'component', domain: 'labs', label: `${index}`, x: 1, y: 1 });
+        state.edges.push({ from: 'project:c', to: `component:${index}`, kind: 'component' });
+    }
+
+    const { discs } = layoutScene(buildModel(state), viewOf(1440, 900, { depth: 1 }));
+
+    const labs = ['e', 'a', 'c'].map(name => discs.find(disc => disc.id === `project:${name}`));
+    assert.deepEqual(labs.map(disc => Math.sign(disc.spin)), [1, -1, 1]);
+    assert.deepEqual(labs.map(disc => disc.arms), [2, 2, 3]);
+});
+
+test('details of a project use the normal picture, and a technology stays where it was chosen', () => {
+    const model = buildModel(repositories());
+    const level = options => layoutScene(model, viewOf(1440, 900, options)).level;
+
+    assert.equal(level({ depth: 2, focus: 'project:app' }), 0);
+    assert.equal(level({ depth: 1, focus: 'domain:me' }), 0);
+    assert.equal(level({ depth: 2, focus: 'technology:rust' }), 2);
+    assert.equal(level({ form: 'capabilities', depth: 2, focus: 'technology:rust' }), 1);
+    assert.equal(level({ form: 'systems', depth: 2 }), 0);
+});
+
+for (const form of ['field', 'systems', 'capabilities']) {
+    test(`a repository opens in ${form} with itself in the free area`, () => {
+        const plan = layoutScene(buildModel(repositories()),
+            viewOf(1440, 900, { form, focus: 'repository:lint', panel: { right: 480 } }));
+
+        const [x, y] = project(plan.items.get('repository:lint').point, plan.camera, basis(plan.camera),
+            { width: 1440, height: 900 });
+        assert.ok(x > 20 && x < 960 && y > 150 && y < 760, `${x} ${y}`);
+    });
+}
+
+test('Systems puts repositories below all columns, and on a phone behind the projects of their owner', () => {
+    const model = buildModel(repositories());
+
+    const wide = layoutScene(model, viewOf(1440, 900, { form: 'systems' }));
+    const phone = layoutScene(model, viewOf(390, 844, { form: 'systems' }));
+
+    const height = (plan, id) => plan.items.get(id).point[1];
+    const lowest = Math.min(...model.owners.flatMap(owner => [owner, ...owner.satellites])
+        .map(entry => height(wide, entry.id)));
+    for (const { id } of model.repositories) assert.ok(height(wide, id) < lowest, id);
+
+    const rows = ['project:kit', 'project:app', 'repository:lint', 'publication:solo', 'repository:labs/spec'];
+    assert.deepEqual(rows.toSorted((left, right) => height(phone, right) - height(phone, left)), rows);
+});
+
+test('the owner filter also applies to repositories', () => {
+    const model = buildModel(repositories());
+
+    const galaxies = layoutScene(model, viewOf(1440, 900, { depth: 1, domain: 'labs' }));
+
+    assert.ok(galaxies.items.has('repository:labs/spec'));
+    assert.equal([...galaxies.items.keys()].some(id => id === 'repository:lint' || id.startsWith('unnamed:domain:me')), false);
+    assert.deepEqual(arrangeRepositories(model.repositories, { domain: 'labs' }).map(item => item.name), ['spec']);
+});
+
+test('repositories are found by text, in their own order or by name', () => {
+    const { repositories: list } = buildModel(repositories());
+    const reversed = list.toReversed();
+
+    assert.deepEqual(arrangeRepositories(reversed, {}).map(item => item.name), ['spec', 'lint']);
+    assert.deepEqual(arrangeRepositories(reversed, { order: 'name' }).map(item => item.name), ['lint', 'spec']);
+    assert.deepEqual(arrangeRepositories(reversed, { query: ' FILES ' }).map(item => item.name), ['lint']);
+});
+
+test('grains and solids are complete triangles and points without broken numbers', () => {
+    const shapes = [[grains(), 8, 1], [solids(), SOLID_FLOATS, 3]];
+
+    for (const [{ data, ranges }, floats, corners] of shapes) {
+        assert.ok(data.every(Number.isFinite));
+        assert.equal(Object.values(ranges).reduce((sum, [, size]) => sum + size, 0) * floats, data.length);
+        assert.ok(Object.values(ranges).every(([, size]) => size > 0 && size % corners === 0));
+    }
+});
+
+test('a repository without an icon gets the crystal, and its own icon has no rings', () => {
+    const elements = [{ geometry: { shape: 'circle', center: [0, 0], radius: 9 } }];
+    const catalog = { lint: { radius: 40, accent: { dark: '#fff', light: '#000' }, elements } };
+
+    assert.equal(artworkOf(catalog, { kind: 'repository' }).radius, 42);
+    assert.deepEqual(artworkOf(catalog, { kind: 'repository', icon: 'lint' }).layers, [{ elements }]);
+    assert.equal(artworkOf(catalog, { kind: 'project', icon: 'lint' }), catalog.lint);
+    assert.equal(artworkOf(catalog, { kind: 'project' }), null);
 });

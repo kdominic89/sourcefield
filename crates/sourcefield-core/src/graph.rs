@@ -111,6 +111,7 @@ pub fn build_prepared_state(
 
     for domain in &config.domains {
         nodes.push(Node {
+            image: None,
             family_info: None,
             repository_caption: crate::repository_captions::resolve(config, domain, snapshot),
             icon: domain.icon.clone(),
@@ -149,6 +150,7 @@ pub fn build_prepared_state(
         let (title, prefix, _) = crate::orbital::project_title(config, project);
 
         nodes.push(Node {
+            image: None,
             family_info: None,
             repository_caption: None,
             icon: project.icon.clone(),
@@ -192,6 +194,7 @@ pub fn build_prepared_state(
             let orbit = project.weight * 20.0 + 78.0;
             let component_id = format!("component:{}:{}", project.id, component.id);
             nodes.push(Node {
+                image: None,
                 family_info: None,
                 repository_caption: None,
                 icon: None,
@@ -298,6 +301,7 @@ pub fn build_prepared_state(
     for publication in &config.publications {
         let publication_id = format!("publication:{}", publication.id);
         nodes.push(Node {
+            image: None,
             family_info: publication.family_info.clone(),
             repository_caption: None,
             icon: None,
@@ -367,6 +371,7 @@ pub fn build_prepared_state(
             }
 
             nodes.push(Node {
+                image: None,
                 family_info: None,
                 repository_caption: None,
                 icon: None,
@@ -423,6 +428,7 @@ pub fn build_prepared_state(
 
         let technology_id = format!("technology:{}", technology.id);
         nodes.push(Node {
+            image: None,
             family_info: None,
             repository_caption: None,
             icon: None,
@@ -481,6 +487,7 @@ pub fn build_prepared_state(
 
     for (index, interest) in config.interests.iter().enumerate() {
         nodes.push(Node {
+            image: None,
             family_info: None,
             repository_caption: None,
             icon: None,
@@ -506,6 +513,8 @@ pub fn build_prepared_state(
             family: None,
         });
     }
+
+    crate::repositories::connect(config, snapshot, &mut nodes, &mut edges);
 
     if config.collection.visualize_discovered_repositories {
         add_discovered_repositories(config, snapshot, &mut nodes, &mut edges);
@@ -657,6 +666,12 @@ fn add_discovered_repositories(
         .projects
         .iter()
         .filter_map(|project| project.repository.as_deref())
+        .chain(
+            config
+                .repositories
+                .iter()
+                .map(|entry| entry.repository.as_str()),
+        )
         .map(str::to_ascii_lowercase)
         .collect::<BTreeSet<_>>();
 
@@ -683,6 +698,7 @@ fn add_discovered_repositories(
         let anchor = ownership.anchor;
         let node_id = format!("repository:{}", repository.full_name);
         nodes.push(Node {
+            image: None,
             family_info: None,
             repository_caption: None,
             icon: None,
@@ -742,6 +758,8 @@ fn semantic_hash(
         packages: &'a [crate::PackageSnapshot],
         #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         release_lines: &'a crate::ReleaseLines,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        image_versions: &'a crate::ImageVersions,
         warnings: &'static [String],
     }
 
@@ -806,6 +824,7 @@ fn semantic_hash(
             private_repository_count: snapshot.private_repository_count,
             packages: &snapshot.packages,
             release_lines: &snapshot.release_lines,
+            image_versions: &snapshot.image_versions,
             warnings: &[],
         },
     };

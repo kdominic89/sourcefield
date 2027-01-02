@@ -410,7 +410,8 @@ pub fn fallback_eligible(cache: &Snapshot, now: OffsetDateTime) -> bool {
             .filter(|source| {
                 source.status == DataStatus::Fallback
                     && (source.source.starts_with("nuget:")
-                        || source.source.starts_with(crate::RELEASE_POLICY_SOURCE))
+                        || source.source.starts_with(crate::RELEASE_POLICY_SOURCE)
+                        || source.source.starts_with(crate::IMAGE_SOURCE))
             })
             .all(|source| window.source_date(&source.source).is_some())
 }
@@ -497,6 +498,7 @@ pub fn restore_package_cache(snapshot: &mut Snapshot, cache: &Snapshot, config: 
     };
 
     crate::restore_release_policies(config, snapshot, cache);
+    crate::repositories::restore_image_versions(config, snapshot, cache, &window);
 
     for cached in &cache.packages {
         let selected = config.publications.iter().find(|group| {

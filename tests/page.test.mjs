@@ -431,6 +431,92 @@ test('a technology leads to its official site', async () => {
     assert.equal(elements.get('#detail-link-label').textContent, 'Open website');
 });
 
+/** A profile whose tool uses one repository of the same owner. */
+function repositoryState(change = {}, edge = {}) {
+    const state = profileState();
+    state.nodes.push({ id: 'repository:lint', kind: 'repository', domain: 'owner', label: 'lint', x: 3, y: 3,
+        summary: 'Checks files', visibility: 'public', url: 'https://github.com/owner/lint',
+        image: { name: 'ghcr.io/owner/lint', version: '1.4.0' }, ...change });
+    state.edges.push({ from: 'project:tool', to: 'repository:lint', kind: 'uses', weight: .12, ...edge });
+
+    return state;
+}
+
+test('a repository leads to GitHub, its container image and the projects that use it', async () => {
+    const { elements, evaluate, show } = await browserHarness();
+    const texts = item => typeof item === 'string' ? [item] :
+        [item.textContent, ...(item.children ?? item.childNodes ?? []).flatMap(texts)];
+    show(repositoryState());
+
+    evaluate('openEntry')('repository:lint');
+
+    const content = elements.get('#detail-content').children.flatMap(texts).filter(Boolean).join(' ');
+    assert.equal(elements.get('#detail-link').href, 'https://github.com/owner/lint');
+    assert.equal(elements.get('#detail-link-label').textContent, 'Open on GitHub');
+    assert.match(content, /docker pull ghcr\.io\/owner\/lint:1\.4\.0/);
+    assert.match(content, /Used by/);
+    assert.match(content, /Tool/);
+    assert.equal(evaluate('app').scene.view.focus, 'repository:lint');
+});
+
+test('the browser rejects repositories that are not what they claim', async () => {
+    const { evaluate } = await browserHarness();
+    const validate = (...changes) => () => evaluate('validateState')(repositoryState(...changes));
+
+    for (const change of [{}, { image: undefined }, { image: { name: 'ghcr.io/owner/lint' } },
+        { image: { name: 'ghcr.io/owner/group/lint', version: 'v2.0.0' } }]) {
+        assert.doesNotThrow(validate(change), JSON.stringify(change));
+    }
+
+    for (const change of [{ url: 'https://example.org/owner/lint' }, { url: undefined }, { url: 'https://github.com/a/b/c' },
+        { visibility: 'private-abstract' }, { image: null }, { image: 'ghcr.io/owner/lint' }, { image: { name: 'owner/lint' } },
+        { image: { name: 'ghcr.io/lint' } }, { image: { name: 'ghcr.io/owner/lint:latest' } },
+        { image: { name: 'ghcr.io/owner/lint', version: 'latest; rm' } },
+        { image: { name: 'ghcr.io/owner/lint', size: 1 } }, { kind: 'project' }]) {
+        assert.throws(validate(change), /Invalid node/, JSON.stringify(change));
+    }
+
+    assert.throws(validate({}, { from: 'domain:owner' }), /Invalid edge/);
+    assert.throws(validate({}, { to: 'project:kit' }), /Invalid edge/);
+});
+
+test('a technology opens where the whole universe is shown, and otherwise in Capabilities', async () => {
+    const { evaluate, handlers, show } = await browserHarness();
+    const state = profileState();
+    state.nodes.push({ id: 'technology:rust', kind: 'technology', label: 'Rust', tags: ['language'], x: 3, y: 3 });
+    show(state);
+    const { scene } = evaluate('app');
+
+    for (const [clicks, form] of [[2, 'field'], [1, 'capabilities']]) {
+        scene.set({ form: 'field', depth: 0, focus: null });
+        for (let click = 0; click < clicks; click++) handlers.get('#farther-button:click')();
+        evaluate('openEntry')('technology:rust');
+
+        assert.equal(scene.view.form, form);
+        evaluate('closeDetails')();
+    }
+});
+
+test('the depth buttons say where they lead, and only those that lead somewhere are shown', async () => {
+    const { elements, evaluate, show } = await browserHarness();
+    show(profileState());
+    const { scene } = evaluate('app');
+    evaluate('updateControls')();
+    const [farther, nearer, group] = ['#farther-button', '#nearer-button', '#depth'].map(id => elements.get(id));
+    const seen = [];
+
+    for (const [form, depth] of [['field', 0], ['field', 1], ['field', 2], ['systems', 2], ['capabilities', 2]]) {
+        scene.set({ form, depth });
+        evaluate('updateControls')();
+        seen.push(group.hidden ? null : [farther.hidden ? null : farther.title, nearer.hidden ? null : nearer.title]);
+    }
+
+    assert.deepEqual(seen, [
+        ['Zoom out to the galaxies', null], ['Zoom out to the whole universe', 'Zoom in to the main view'],
+        [null, 'Zoom in to the galaxies'], null, [null, 'Zoom in to the main view'],
+    ]);
+});
+
 test('closed details give up their link and return the focus once', async () => {
     const { elements, evaluate, show } = await browserHarness();
     show(profileState());

@@ -946,3 +946,107 @@ fn versions_select_the_format() {
             .is_none()
     );
 }
+
+const ORGANIZATION_REPOSITORY: &str = r#"
+[[repositories]]
+id = "release-checks"
+summary = "Checks releases"
+image = "ghcr.io/example-labs/release-checks"
+used_by = ["adapter"]
+"#;
+
+const PROFILE_REPOSITORIES: &str = r#"
+[[repositories]]
+id = "link-check"
+summary = "Checks links"
+icon = "provider-mysql"
+image = "ghcr.io/sample-user/link-check"
+used_by = ["agent-tools", "example-labs/adapter"]
+
+[[repositories]]
+id = "dotfiles.old"
+summary = "Earlier settings"
+"#;
+
+#[test]
+fn repositories_need_only_their_name_and_a_summary() {
+    // Arrange
+    let text = format!("{PROFILE}{PROFILE_REPOSITORIES}");
+    let mut organizations =
+        [organization(&format!("{ORGANIZATION}{ORGANIZATION_REPOSITORY}")).unwrap()];
+
+    // Act
+    let profile = parse_profile(&text, &icons()).unwrap();
+    let (config, values) = profile.resolve(&mut organizations).unwrap();
+    let (config, _) =
+        compose_organizations(&config, &organizations, &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    let [link, old, imported] = config.repositories.as_slice() else {
+        panic!("three repositories expected");
+    };
+    assert_eq!(link.repository, "sample-user/link-check");
+    assert_eq!(link.domain, "personal");
+    assert_eq!(link.icon.as_deref(), Some("provider-mysql"));
+    assert_eq!(link.used_by, ["agent-tools", "example-labs/adapter"]);
+    assert_eq!(old.label(), "dotfiles.old");
+    assert_eq!((&old.icon, &old.image), (&None, &None));
+    assert_eq!(imported.id, "example-labs/release-checks");
+    assert_eq!(imported.repository, "example-labs/release-checks");
+    assert_eq!(imported.domain, "example-labs");
+    assert_eq!(imported.used_by, ["example-labs/adapter"]);
+    assert!(values.iter().any(|value| {
+        value.path == "repositories.link-check.repository" && value.origin == Origin::Derived
+    }));
+}
+
+#[test]
+fn mistakes_in_repositories_are_explained() {
+    let cases = [
+        (
+            "image = \"ghcr.io/sample-user/link-check\"",
+            "image = \"ghcr.io/sample-user/link-check:1.0.0\"",
+            "has to look like ghcr.io/owner/name",
+        ),
+        ("\"agent-tools\",", "\"agent-tolls\",", "agent-tolls"),
+        (
+            "\"example-labs/adapter\"",
+            "\"example-labs/missing\"",
+            "example-labs/missing",
+        ),
+        ("\"example-labs/adapter\"", "\"agent-tools\"", "twice"),
+        ("\"link-check\"\n", "\"editor-theme\"\n", "already part"),
+        (
+            "\"dotfiles.old\"",
+            "\"link-check\"",
+            "repository:link-check",
+        ),
+        (
+            "icon = \"provider-mysql\"",
+            "icon = \"none\"",
+            "icons/none.svg",
+        ),
+    ];
+
+    for (from, to, expected) in cases {
+        // Arrange
+        let text = PROFILE_REPOSITORIES.replacen(from, to, 1);
+        assert_ne!(text, PROFILE_REPOSITORIES);
+        let mut organizations = [organization(ORGANIZATION).unwrap()];
+
+        // Act
+        let result = parse_profile(&format!("{PROFILE}{text}"), &icons())
+            .and_then(|profile| profile.resolve(&mut organizations))
+            .and_then(|(config, _)| {
+                Ok(compose_organizations(
+                    &config,
+                    &organizations,
+                    &LayoutAssignments::new(),
+                )?)
+            });
+
+        // Assert
+        let text = message(result);
+        assert!(text.contains(expected), "{text}");
+    }
+}

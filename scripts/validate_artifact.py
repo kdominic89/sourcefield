@@ -28,6 +28,7 @@ from sourcefield_tools.distributions import (
     validate_section_readme,
     validate_sections,
 )
+from sourcefield_tools.observations import IMAGE_VERSION
 from sourcefield_tools.presentation import validate_projection
 from sourcefield_tools.release_lines import release_families
 from sourcefield_tools.runtime import MAX_FILE_BYTES, RUNTIME_FILES
@@ -340,6 +341,31 @@ def validate_technology_links(config: dict[str, Any], nodes: list[dict[str, Any]
         fail("state technology links differ from configuration")
 
 
+def validate_repositories(config: dict[str, Any], nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+    """Require the configured repositories in their order, with their images and the projects that use them."""
+    authored = config.get("repositories", [])
+    found = [node for node in nodes if node.get("kind") == "repository"]
+    if [node["id"] for node in found] != [f"repository:{item['id']}" for item in authored]:
+        fail("state repositories differ from configuration")
+
+    for item, node in zip(authored, found, strict=True):
+        image = node.get("image") or {}
+        if (node.get("url"), node.get("domain"), node.get("summary"), node.get("icon"), image.get("name")) != (
+                f"https://github.com/{item['repository']}", item["domain"], item["summary"], item.get("icon"),
+                item.get("image")):
+            fail(f"state repository differs from configuration: {node['id']}")
+
+        if node.get("visibility") != "public" or node.get("show_in_readme"):
+            fail(f"repository must be public and outside the README image: {node['id']}")
+
+        if set(image) - {"name", "version"} or not IMAGE_VERSION.fullmatch(image.get("version", "0.0.0")):
+            fail(f"invalid container image: {node['id']}")
+
+    expected = [(f"project:{user}", f"repository:{item['id']}") for item in authored for user in item.get("used_by", [])]
+    if Counter((edge["from"], edge["to"]) for edge in edges if edge.get("kind") == "uses") != Counter(expected):
+        fail("state repository users differ from configuration")
+
+
 def validate_state(root: Path, config: dict[str, Any], assets: Path | None = None,
                    docs: Path | None = None) -> dict[str, Any]:
     """Check configured identities, geometry and graph references in both public copies."""
@@ -418,6 +444,7 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
 
     validate_connections(config, edges, id_set)
     validate_technology_links(config, nodes)
+    validate_repositories(config, nodes, edges)
 
     if presentation.get("curves", {}) != authored.get("curves", {}):
         fail("state curve controls differ from configuration")

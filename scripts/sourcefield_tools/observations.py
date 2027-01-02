@@ -19,6 +19,9 @@ from sourcefield_tools.distributions import (
     validate_destination,
 )
 
+IMAGE_NAME = re.compile(r"ghcr\.io(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?){2,}")
+IMAGE_VERSION = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+")
+
 
 def timestamp(value: str) -> datetime:
     """Parse an explicit RFC 3339 instant without applying the current machine's clock or timezone."""
@@ -63,8 +66,12 @@ def validate_snapshot(snapshot: dict, providers: dict[str, str] | None = None) -
             "unsupported snapshot schema")
     allowed = {"schema_version", "legacy_observed_at", "observations", "sources", "mode", "fetched_at", "user",
                "organizations", "repositories", "contributions", "private_repository_count", "packages",
-               "release_lines", "warnings"}
+               "release_lines", "image_versions", "warnings"}
     require(not set(snapshot) - allowed, "unexpected snapshot fields")
+    images = snapshot.get("image_versions", {})
+    require(isinstance(images, dict) and all(
+        isinstance(version, str) and IMAGE_NAME.fullmatch(name) and IMAGE_VERSION.fullmatch(version)
+        for name, version in images.items()), "invalid container image version")
     dates = snapshot.get("legacy_observed_at", {})
     require(isinstance(dates, dict), "invalid legacy observation dates")
     for date in dates.values():

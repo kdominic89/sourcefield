@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 use toml::Spanned;
 
 use super::files::{
-    ComponentEntry, KnownPackageEntry, MainEntry, PackageGroupEntry, ProjectEntry, UseEntry,
+    ComponentEntry, KnownPackageEntry, MainEntry, PackageGroupEntry, ProjectEntry, RepositoryEntry,
+    UseEntry,
 };
 use super::origins::Origin;
 use super::source::Source;
 use crate::{
     ComponentConfig, ConfigError, ConnectionConfig, ConnectionRole, FamilyBadge, IconColor,
     IconHex, OrganizationPackage, OrganizationProject, OrganizationPublication, PlannedPackage,
-    PublicationFamily, Visibility,
+    PublicationFamily, RepositoryConfig, Visibility,
 };
 
 /// Owner of the entries that are being read.
@@ -110,20 +111,7 @@ impl Source<'_> {
             || true,
         );
 
-        let icon = match &entry.icon {
-            Some(name) => Some((self.icon(name)?, Origin::Set)),
-            // Identifiers allow characters that icon names do not, and those have no file.
-            None if crate::validate_local_icon_id(&entry.id).is_ok()
-                && self.optional_icon(&entry.id, span)? =>
-            {
-                Some((entry.id.clone(), Origin::Derived))
-            }
-            None => None,
-        };
-        if let Some((name, origin)) = &icon {
-            self.record.note(&at("icon"), name, *origin);
-        }
-        let icon = icon.map(|(name, _)| name);
+        let icon = self.own_icon(entry.icon.as_ref(), &entry.id, span, &at("icon"))?;
 
         let (implemented_with, origin) = self.main(&entry.built, entry.main)?;
         self.record.note(&at("main"), &implemented_with, origin);
@@ -219,6 +207,83 @@ impl Source<'_> {
         )?;
 
         Ok((project, Some(publication)))
+    }
+
+    /// Use the named icon, or the file that carries the same name as the entry.
+    fn own_icon(
+        &mut self,
+        name: Option<&Spanned<String>>,
+        id: &str,
+        span: std::ops::Range<usize>,
+        path: &str,
+    ) -> Result<Option<String>, ConfigError> {
+        let (icon, origin) = match name {
+            Some(name) => (self.icon(name)?, Origin::Set),
+            // Identifiers allow characters that icon names do not, and those have no file.
+            None if crate::validate_local_icon_id(id).is_ok()
+                && self.optional_icon(id, span)? =>
+            {
+                (id.to_owned(), Origin::Derived)
+            }
+            None => return Ok(None),
+        };
+
+        self.record.note(path, &icon, origin);
+
+        Ok(Some(icon))
+    }
+
+    /// Read a repository that is not a project. Its name and its link follow from the identifier.
+    pub(super) fn repository(
+        &mut self,
+        entry: Spanned<RepositoryEntry>,
+        owner: &Owner<'_>,
+    ) -> Result<RepositoryConfig, ConfigError> {
+        let span = entry.span();
+        let entry = entry.into_inner();
+        let path = format!("repositories.{}", entry.id);
+        let repository = format!("{}/{}", owner.account, entry.id);
+
+        self.record
+            .note(&format!("{path}.summary"), &entry.summary, Origin::Set);
+        self.record
+            .note(&format!("{path}.repository"), &repository, Origin::Derived);
+
+        let icon = self.own_icon(
+            entry.icon.as_ref(),
+            &entry.id,
+            span,
+            &format!("{path}.icon"),
+        )?;
+
+        if let Some(image) = &entry.image {
+            let name = image.get_ref();
+
+            if crate::image_path(name).is_none() {
+                return Err(self.error(
+                    image.span(),
+                    format!("image \"{name}\" has to look like ghcr.io/owner/name"),
+                ));
+            }
+
+            self.record
+                .note(&format!("{path}.image"), name, Origin::Set);
+        }
+
+        if !entry.used_by.is_empty() {
+            self.record
+                .note(&format!("{path}.used_by"), &entry.used_by, Origin::Set);
+        }
+
+        Ok(RepositoryConfig {
+            id: entry.id,
+            domain: String::new(),
+            repository,
+            summary: entry.summary,
+            icon,
+            image: entry.image.map(Spanned::into_inner),
+            used_by: entry.used_by,
+        })
     }
 
     /// Read a package group that belongs to no project.

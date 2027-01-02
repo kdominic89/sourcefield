@@ -44,12 +44,28 @@ const FILES: &[(&str, &[u8])] = &[
     ),
     ("scene.js", include_bytes!("../../../runtime/scene.js")),
     (
+        "scene-camera.js",
+        include_bytes!("../../../runtime/scene-camera.js"),
+    ),
+    (
+        "scene-depth.js",
+        include_bytes!("../../../runtime/scene-depth.js"),
+    ),
+    (
         "scene-layout.js",
         include_bytes!("../../../runtime/scene-layout.js"),
     ),
     (
         "scene-renderer.js",
         include_bytes!("../../../runtime/scene-renderer.js"),
+    ),
+    (
+        "scene-shaders.js",
+        include_bytes!("../../../runtime/scene-shaders.js"),
+    ),
+    (
+        "scene-shapes.js",
+        include_bytes!("../../../runtime/scene-shapes.js"),
     ),
     ("search.js", include_bytes!("../../../runtime/search.js")),
     ("setup.js", include_bytes!("../../../runtime/setup.js")),

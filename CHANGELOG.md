@@ -15,6 +15,17 @@ records actual publication and its date. Unassigned future changes belong under 
 - Link every technology to its official site in the details. `url` sets a different address.
 - Recognize a technology that a profile and its organizations both use as one technology.
 - List every effective value and its origin with `sourcefield config show`.
+- Show further public repositories with `[[repositories]]`. An entry needs an `id` and a `summary`.
+  `icon`, `image` and `used_by` are optional. The version of an image on `ghcr.io` is its highest
+  stable tag. These repositories appear in the zoomed out field, Systems, Projects and the
+  search, but not in the README image or the number of projects.
+- Zoom out of the field in two steps, first to galaxies of projects with their packages and then
+  to a universe with all technologies. Capabilities zooms out to nebulae.
+
+### Changed
+
+- Arrange Systems in the configured order from top to bottom and name the visibility of every
+  project.
 
 ### Fixed
 

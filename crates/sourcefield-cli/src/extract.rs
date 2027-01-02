@@ -553,6 +553,25 @@ fn split_with_lookup(
             .flatten()
     });
 
+    let mut repositories = Vec::new();
+    consumer.repositories.retain(|entry| {
+        if entry.domain != scope {
+            return true;
+        }
+
+        let mut local = entry.clone();
+        local.domain.clear();
+        local.id = local_id(scope, &entry.id).into();
+        local.icon = entry
+            .icon
+            .as_ref()
+            .map(|icon| icon_references.get(icon).unwrap_or(icon).clone());
+        local_references(scope, &mut local.used_by);
+        repositories.push(local);
+
+        false
+    });
+
     let mut distributions = Vec::new();
     consumer.distributions.retain(|source| {
         if source.domain != scope {
@@ -594,6 +613,7 @@ fn split_with_lookup(
         technologies,
         projects,
         publications,
+        repositories,
     };
 
     Ok((manifest, consumer))
@@ -628,6 +648,13 @@ fn extract_icons(
         .iter()
         .filter(|project| project.domain == scope)
         .filter_map(|project| project.icon.as_deref())
+        .chain(
+            config
+                .repositories
+                .iter()
+                .filter(|entry| entry.domain == scope)
+                .filter_map(|entry| entry.icon.as_deref()),
+        )
         .chain(
             config
                 .domains
@@ -692,6 +719,13 @@ fn extract_icons(
             .iter_mut()
             .filter(|item| item.domain != scope)
             .filter_map(|item| item.icon.as_mut())
+            .chain(
+                consumer
+                    .repositories
+                    .iter_mut()
+                    .filter(|entry| entry.domain != scope)
+                    .filter_map(|entry| entry.icon.as_mut()),
+            )
             .chain(
                 consumer
                     .domains
@@ -1187,6 +1221,45 @@ mod tests {
 
         // Assert
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn extraction_moves_repositories_with_their_organization() {
+        // Arrange
+        let mut config = config();
+        let organization = config
+            .domains
+            .iter()
+            .find(|domain| domain.id == "sample-labs")
+            .unwrap();
+        let project = config
+            .projects
+            .iter()
+            .find(|project| project.domain == "sample-labs")
+            .unwrap();
+        let entry = sourcefield_core::RepositoryConfig {
+            id: "link-check".into(),
+            domain: organization.id.clone(),
+            repository: format!("{}/link-check", organization.owner),
+            summary: "Checks links".into(),
+            icon: None,
+            image: None,
+            used_by: vec![project.id.clone()],
+        };
+        config.repositories.push(entry.clone());
+
+        // Act
+        let (manifest, consumer) = split(&config, "sample-labs").unwrap();
+        let (resolved, _) =
+            compose_organizations(&consumer, &[manifest], &Default::default()).unwrap();
+
+        // Assert
+        assert!(consumer.repositories.is_empty());
+        let [moved] = resolved.repositories.as_slice() else {
+            panic!("one repository expected");
+        };
+        assert_eq!(moved.repository, entry.repository);
+        assert_eq!(moved.used_by, [format!("sample-labs/{}", entry.used_by[0])]);
     }
 
     #[test]

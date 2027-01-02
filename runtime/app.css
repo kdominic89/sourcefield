@@ -887,6 +887,169 @@ kbd {
   font-size: 20px;
 }
 
+/* A repository with an icon of its own stands in a hexagon, which no project uses. */
+.node-repository.own-icon .orb::before, .node-repository.own-icon .orb::after {
+  content: "";
+  position: absolute;
+  inset: -7%;
+  background: linear-gradient(150deg, color-mix(in oklab, var(--color) 80%, white), var(--color) 45%,
+    color-mix(in oklab, var(--color) 45%, transparent));
+  clip-path: polygon(50% 0, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+}
+
+.node-repository.own-icon .orb::after {
+  inset: calc(-7% + max(1.4px, var(--size) * .022));
+  background: radial-gradient(circle at 50% 32%, color-mix(in oklab, var(--color) 30%, var(--panel)),
+    color-mix(in oklab, var(--color) 7%, var(--panel)) 75%);
+}
+
+.node-repository.own-icon .icon {
+  position: relative;
+  z-index: 1;
+  scale: .78;
+}
+
+.tag .visibility, .stage.focused .node-repository .tag {
+  display: none;
+}
+
+.stage[data-form="systems"]:not(.focused) .node-repository {
+  z-index: 2000 !important;
+}
+
+.stage[data-form="systems"]:not(.focused) .node-repository .tag b {
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.stage[data-form="systems"]:not(.focused) .node-repository .tag b::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--owner);
+  vertical-align: middle;
+  translate: 0 -1px;
+}
+
+.stage[data-form="systems"]:not(.focused, .rows) .tag .visibility {
+  display: block;
+  max-width: none;
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.stage[data-form="systems"] .node-repository .tag .visibility {
+  font-size: 11.5px;
+}
+
+/* Repositories without a name are only counted. Their note appears under the pointer. */
+.node-unnamed {
+  cursor: default;
+}
+
+.node-unnamed .tag {
+  display: none;
+}
+
+.node-unnamed:hover .tag {
+  display: block;
+}
+
+.node-unnamed .tag small {
+  max-width: none;
+  white-space: nowrap;
+}
+
+/* Far out: galaxies and nebulae. The scene hides names that would cross. */
+.tag {
+  transition: opacity .25s;
+}
+
+.node.mute:not(:hover, :focus-visible) .tag {
+  opacity: 0;
+}
+
+.stage.far :is(.node-technology, .node-heading, .node-domain, .node-repository) .tag {
+  text-shadow: 0 0 3px var(--bg), 0 0 7px var(--bg), 0 0 14px var(--bg), 0 1px 2px var(--bg);
+}
+
+.stage.far :is(.node-project, .node-repository) .tag small,
+.stage.far[data-form="field"] .node-domain .tag small {
+  display: none;
+}
+
+.stage.far .node-project .tag b, .stage.far.focused .node-project[data-mode="below"] .tag b {
+  font-size: 14.5px;
+}
+
+.stage.far .node-domain .tag b {
+  font-size: 21px;
+}
+
+.stage.far .node[data-mode="dot"]:is(:hover, :focus-visible) .tag {
+  display: block;
+}
+
+.stage.far .node-heading .tag {
+  white-space: nowrap;
+}
+
+.stage.far .node-heading .tag b {
+  color: var(--layer);
+  font-size: 19px;
+  font-weight: 660;
+  letter-spacing: -.02em;
+}
+
+.stage.far .node-technology .tag b {
+  color: color-mix(in oklab, var(--layer) 42%, var(--ink));
+}
+
+.stage.far .node-technology.personal .tag b::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--mint);
+  vertical-align: middle;
+  translate: 0 -1px;
+}
+
+.stage.far .node-repository .tag {
+  top: calc(var(--size) * .66 + 3px);
+}
+
+.stage.far .node-repository .tag b {
+  color: color-mix(in oklab, var(--color) 45%, var(--ink));
+  font-size: 13.5px;
+}
+
+.stage.wide .node-project .tag b {
+  font-size: 13px;
+}
+
+.stage.wide .node-technology .tag b {
+  font-size: 12.5px;
+}
+
+.stage.wide .node-repository .tag b {
+  font-size: 12px;
+}
+
+.stage.wide .node-domain .tag b {
+  font-size: 19px;
+}
+
+.stage.wide .node-heading .tag b {
+  font-size: 20px;
+}
+
 /* Controls */
 .dock {
   inset: auto var(--gutter) 28px;
@@ -1166,6 +1329,54 @@ kbd {
   font-size: 13px;
   font-weight: 560;
   font-variant-numeric: tabular-nums;
+}
+
+#depth {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 42px;
+  border: 1px solid var(--rim);
+  border-radius: 21px;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 5%, transparent), 0 8px 24px var(--shadow);
+  transition: border-color .3s;
+}
+
+#depth.active {
+  border-color: color-mix(in srgb, var(--mint) 55%, transparent);
+}
+
+#depth button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--soft);
+  transition: color .2s;
+}
+
+#depth button:hover {
+  color: var(--ink);
+}
+
+#depth.active button {
+  color: var(--mint);
+}
+
+#depth .glyph {
+  width: 20px;
+  height: 20px;
+  transition: scale .3s;
+}
+
+#depth button:hover .glyph {
+  scale: 1.12;
+}
+
+#depth button:active .glyph {
+  scale: .86;
 }
 
 #burst-button {
@@ -2053,6 +2264,98 @@ input::placeholder {
 .empty {
   grid-column: 1 / -1;
   padding: 40px 0;
+}
+
+#more {
+  margin-top: 44px;
+}
+
+#more h3 {
+  margin-bottom: 16px;
+  font-size: 19px;
+}
+
+#more-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+
+.small-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 20px;
+  border-radius: 20px;
+  background: radial-gradient(90% 170% at 0 50%, color-mix(in oklab, var(--color) 20%, var(--panel)),
+    color-mix(in oklab, var(--color) 5%, var(--panel)) 70%);
+  transition: translate .35s cubic-bezier(.2, .9, .3, 1);
+}
+
+.small-card:hover {
+  translate: 0 -3px;
+}
+
+[data-theme="light"] .small-card {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color) 26%, var(--line));
+}
+
+.small-card .art {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+}
+
+.small-card .icon {
+  position: relative;
+  z-index: 1;
+}
+
+.small-card.own-icon .icon {
+  width: 72%;
+  height: 72%;
+}
+
+.small-card.own-icon .art::before, .small-card.own-icon .art::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  background: var(--color);
+  clip-path: polygon(50% 0, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+}
+
+.small-card.own-icon .art::after {
+  inset: 0;
+  background: color-mix(in oklab, var(--color) 14%, var(--panel));
+}
+
+.small-card .about {
+  flex: 1;
+  min-width: 0;
+}
+
+.small-card .card-name {
+  margin-top: 3px;
+  font-size: 18px;
+}
+
+.small-card .card-name button::after {
+  border-radius: 20px;
+}
+
+.small-card p {
+  margin-top: 3px;
+  color: var(--soft);
+  font-size: 14.5px;
+}
+
+.small-card .facts {
+  align-self: flex-start;
+  margin-top: 0;
 }
 
 /* Packages */
@@ -3542,6 +3845,14 @@ noscript {
 }
 
 @media (max-width: 719px) {
+  .stage.far #burst-button, .stage.wide :is(.node-project, .node-repository) .tag {
+    display: none;
+  }
+
+  .stage.wide .node-heading .tag b {
+    font-size: 16px;
+  }
+
   .stage-head {
     inset: 80px 16px auto;
     flex-direction: column;
@@ -3599,37 +3910,37 @@ noscript {
   }
 
   /* Only the graph grows. Reserve the dock and the role row in both the viewport and the scroll range. */
-  .stage[data-form="capabilities"] {
+  .stage[data-form="capabilities"]:not(.far) {
     --field-height: max(100svh, var(--cap-height, 0px));
     --controls-height: calc(var(--dock, 94px) + 42px);
     min-height: 0;
     touch-action: pan-y;
   }
 
-  .stage[data-form="capabilities"] .archive {
+  .stage[data-form="capabilities"]:not(.far) .archive {
     top: 72px;
     bottom: auto;
   }
 
-  .stage.immersive[data-form="capabilities"] .archive {
+  .stage.immersive[data-form="capabilities"]:not(.far) .archive {
     top: 8px;
   }
 
-  .stage[data-form="capabilities"] .field-scroll {
+  .stage[data-form="capabilities"]:not(.far) .field-scroll {
     position: absolute;
     inset: 0 0 var(--controls-height);
     display: block;
     overflow: hidden auto;
   }
 
-  .stage[data-form="capabilities"] .field-surface {
+  .stage[data-form="capabilities"]:not(.far) .field-surface {
     position: relative;
     display: block;
     height: calc(var(--field-height) - var(--controls-height));
     overflow: clip;
   }
 
-  .stage[data-form="capabilities"] :is(#field-canvas, #nodes) {
+  .stage[data-form="capabilities"]:not(.far) :is(#field-canvas, #nodes) {
     height: var(--field-height);
   }
 

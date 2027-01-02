@@ -34,9 +34,7 @@ export function ownerTag(view, item) {
  */
 export function arrangeProjects(projects, { domain = null, query = '', order = 'curated', featured = [] }) {
     const text = query.trim().toLowerCase();
-    const list = projects.filter(project => (domain === null || project.domain === domain) &&
-        (!text || [project.label, project.name, project.text, ...project.display_stack ?? [],
-            ...project.packages.map(member => member.label)].join(' ').toLowerCase().includes(text)));
+    const list = filterEntries(projects, domain, text);
 
     if (ORDERS[order]) return { list: list.toSorted(ORDERS[order]), leads: 0 };
 
@@ -48,6 +46,20 @@ export function arrangeProjects(projects, { domain = null, query = '', order = '
     if (large === 2 && leads.length === 2 && rest.length % ROW === 1) large = 3;
 
     return { list: [...leads, ...rest], leads: large };
+}
+
+/** Keep entries of one owner that mention a lowercase text. */
+function filterEntries(entries, domain, text) {
+    return entries.filter(entry => (domain === null || entry.domain === domain) &&
+        (!text || [entry.label, entry.name, entry.text, ...entry.display_stack ?? [],
+            ...entry.packages.map(member => member.label)].join(' ').toLowerCase().includes(text)));
+}
+
+/** Filter repositories like projects. Only the name changes their order, because they have no packages. */
+export function arrangeRepositories(repositories, { domain = null, query = '', order = 'curated' }) {
+    const list = filterEntries(repositories, domain, query.trim().toLowerCase());
+
+    return order === 'name' ? list.toSorted(ORDERS.name) : list;
 }
 
 /** State the most useful fact about a project. */
@@ -80,21 +92,39 @@ export class Projects {
 
     update(view) {
         this.view = view;
-        this.root.hidden = !view.model.owners.some(owner => owner.kind === 'project');
+        this.root.hidden = !view.model.owners.some(owner => owner.kind === 'project') &&
+            !view.model.repositories.length;
         this.draw();
     }
 
     draw() {
         const { view } = this;
-        const { list, leads } = arrangeProjects(view.model.owners.filter(owner => owner.kind === 'project'), {
-            domain: view.domain, query: this.query.value, order: this.order.value,
-            featured: view.state.presentation?.featured,
-        });
+        const filter = { domain: view.domain, query: this.query.value, order: this.order.value };
+        const { list, leads } = arrangeProjects(view.model.owners.filter(owner => owner.kind === 'project'),
+            { ...filter, featured: view.state.presentation?.featured });
+        const more = arrangeRepositories(view.model.repositories, filter);
         const cards = this.root.querySelector('#cards');
 
         cards.classList.toggle('three', leads === MAX_LEADS);
         cards.replaceChildren(...list.map((project, index) => this.card(project, index < leads)),
-            ...(list.length ? [] : [this.emptyNote()]));
+            ...(list.length || more.length ? [] : [this.emptyNote()]));
+        this.root.querySelector('#more').hidden = !more.length;
+        this.root.querySelector('#more-cards').replaceChildren(...more.map(entry => this.smallCard(entry)));
+    }
+
+    smallCard(repository) {
+        const { view } = this;
+        const own = Boolean(repository.icon);
+
+        return h('article', {
+            class: own ? 'small-card own-icon' : 'small-card', vars: { '--color': view.color(repository) },
+        },
+        h('span', { class: 'art' }, view.artwork(repository)),
+        h('div', { class: 'about' }, ownerTag(view, repository),
+            h('h4', { class: 'card-name' },
+                h('button', { type: 'button', data: { open: repository.id } }, repository.name)),
+            h('p', {}, repository.text)),
+        h('span', { class: 'facts' }, 'Public'));
     }
 
     card(project, large) {

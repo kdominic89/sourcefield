@@ -41,6 +41,32 @@ const SHAPES = {
     rect: ({ origin: [x, y], size: [width, height], corner_radius }) =>
         ['rect', { x, y, width, height, rx: corner_radius ?? 0 }],
 };
+const ROSE = { dark: '#ff9fb2', light: '#a8324f' };
+const CORAL = { dark: '#ffc49a', light: '#9a4a12' };
+
+/** Draw straight lines through points for the crystal below. */
+function facet(points, options = {}) {
+    return {
+        stroke: { gradient: 0 }, stroke_width: 2.2, fill: 'none', ...options,
+        geometry: { shape: 'path', commands: [
+            ...points.map((to, index) => ({ command: index ? 'line' : 'move', to })),
+            ...(options.fill ? [{ command: 'close' }] : []),
+        ] },
+    };
+}
+
+/** Stands for every repository without an icon of its own. */
+const CRYSTAL = {
+    radius: 42, accent: ROSE,
+    gradients: [{ kind: 'linear', start: [0, 0], end: [1, 1],
+        stops: [{ offset: 0, color: ROSE }, { offset: 1, color: CORAL }] }],
+    layers: [{ elements: [
+        facet([[0, -40], [21, -17], [21, 17], [0, 40], [-21, 17], [-21, -17]],
+            { fill: { gradient: 0 }, fill_opacity: .22, stroke_width: 3 }),
+        facet([[-21, -17], [-7, -11], [21, -17]]), facet([[-21, 17], [-7, 23], [21, 17]]),
+        facet([[0, -40], [-7, -11], [-7, 23], [0, 40]]),
+    ] }],
+};
 let serial = 0;
 
 /** Create one SVG element from plain attributes; undefined values keep the SVG default. */
@@ -63,6 +89,15 @@ export function resolveIcon(catalog, name) {
     const source = name.startsWith('builtin:') ? BUILTIN_ICONS : catalog ?? {};
 
     return Object.hasOwn(source, name) ? source[name] : null;
+}
+
+/** Resolve the artwork of an entry. A repository has no rings, and gets the crystal without an icon of its own. */
+export function artworkOf(catalog, item) {
+    const definition = resolveIcon(catalog, item.icon);
+    if (item.kind !== 'repository') return definition;
+
+    return !definition ? CRYSTAL :
+        definition.layers?.length ? definition : { ...definition, layers: [{ elements: definition.elements }] };
 }
 
 /** Return the identity color that labels, links and light share with the artwork. */

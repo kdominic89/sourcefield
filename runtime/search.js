@@ -15,7 +15,7 @@ export function searchEntries(model) {
     const members = new Set([...model.owners, ...model.families]
         .flatMap(entry => entry.members ?? entry.packages));
 
-    return [...model.owners, ...members, ...model.technologies, ...model.domains, ...model.interests];
+    return [...model.owners, ...members, ...model.repositories, ...model.technologies, ...model.domains, ...model.interests];
 }
 
 /** Rate one entry. Every word has to occur; a match in the name counts more than one in the text. */

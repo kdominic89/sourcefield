@@ -6,11 +6,14 @@
 
 /** Animate one model: a canvas for light and motion, and real buttons for artwork and labels. */
 
-import { drawIcon, nodeAccent, resolveIcon } from './icons.js';
-import { HEADINGS, basis, clamp, layoutScene, project } from './scene-layout.js';
-import { COLLAPSE, NOVA, createRenderer, waveRadius } from './scene-renderer.js';
+import { artworkOf, drawIcon, nodeAccent, resolveIcon } from './icons.js';
+import { countUnits } from './providers.js';
+import { FOCAL, TURN, basis, clamp, discPlane, discPoint, project } from './scene-camera.js';
+import { GOLDEN, depthLevel, memberRadius } from './scene-depth.js';
+import { HEADINGS, layoutScene } from './scene-layout.js';
+import { createRenderer, waveRadius } from './scene-renderer.js';
+import { COLLAPSE, NOVA } from './scene-shaders.js';
 
-const TURN = Math.PI * 2;
 /** Personal first, then organizations in profile order. The second color tints the outer arms. */
 const OWNERS = [
     [{ dark: '#4de7c2', light: '#087d69' }, '#7acfff'], [{ dark: '#a898ff', light: '#6248b5' }, '#f472b6'],
@@ -21,10 +24,24 @@ const ROLE_COLORS = {
     built: { dark: '#7acfff', light: '#03699b' }, integrates: { dark: '#ffbd7a', light: '#9a4809' },
     supports: { dark: '#f472b6', light: '#be185d' },
 };
+/** One color per layer of technologies, for its nebula, its stars and their connections. */
+const LAYER_COLORS = [
+    { dark: '#58c4ff', light: '#0b6fae' }, { dark: '#a68bff', light: '#5b3fc4' }, { dark: '#ffb35c', light: '#a85a00' },
+    { dark: '#45e0b8', light: '#007a5e' }, { dark: '#ff6b78', light: '#bd2338' }, { dark: '#f37bd3', light: '#a82a86' },
+    { dark: '#cfe465', light: '#5f7300' },
+];
+const UNNAMED_COLORS = { open: '#86e6ff', sealed: '#a982ff' };
+const BELT_COLORS = { open: [.5, .9, 1], sealed: [.66, .5, 1] };
 const STYLES = { built: 0, integrates: 1, supports: 2 };
 /** Seconds before the first burst of a cluster, and at least between two bursts of the same one. */
 const FIRST_BURST = 90;
 const BURST_PAUSE = 180;
+/** Seconds that the camera takes its time after the depth changed. */
+const FLIGHT = 3.2;
+/** Milliseconds between two decisions about crossing names. */
+const CULL_PAUSE = 90;
+/** Names with a higher rank stay when two of them cross. */
+const RANKS = { domain: 3, heading: 2.5, repository: 2.2, project: 2, publication: 2, technology: 1 };
 
 const rgb = hex => [1, 3, 5].map(index => Number.parseInt(hex.slice(index, index + 2), 16) / 255);
 
@@ -34,7 +51,9 @@ function headingText(owner, providers) {
     const sources = [...new Set(owner.packages.map(member => providers[member.provider] ?? member.provider))];
     const parts = [
         owner.components.length && `${owner.components.length} component${owner.components.length === 1 ? '' : 's'}`,
-        owner.packages.length && `${owner.packages.length} on ${sources.length > 3 ? `${sources.length} registries` : sources.join(', ')}`,
+        sources.length === 1 && countUnits(owner.packages[0].provider, owner.packages.length),
+        sources.length > 1 && `${owner.packages.length} on ${
+            sources.length > 3 ? `${sources.length} registries` : sources.join(', ')}`,
     ].filter(Boolean).join(' / ');
 
     return shown < owner.members.length ? `${parts} (${shown} shown)` : parts;
@@ -47,7 +66,7 @@ export class Scene {
     constructor({ stage, canvas, host, dock, providers, onChange = () => {} }) {
         Object.assign(this, { stage, host, dock, providers, onChange });
         Object.assign(this, createRenderer(canvas));
-        this.view = { form: 'field', domain: null, role: 'all', focus: null };
+        this.view = { form: 'field', domain: null, role: 'all', focus: null, depth: 0 };
         this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         this.running = !this.reduced;
         this.immersive = false;
@@ -57,6 +76,15 @@ export class Scene {
         this.entries = new Map();
         this.hubs = [];
         this.links = [];
+        this.discs = new Map();
+        this.clouds = new Map();
+        this.level = 0;
+        this.stand = null;
+        // How far the view is out on the way to the galaxies, and to the nebulae around them.
+        this.far = 0;
+        this.wide = 0;
+        this.flight = 0;
+        this.culled = 0;
         this.clusters = new Map();
         this.size = { width: 1, height: 1 };
         this.density = 1;
@@ -127,7 +155,7 @@ export class Scene {
             })),
         ];
         const drawn = [...model.domains, ...model.owners, ...model.owners.flatMap(owner => owner.satellites),
-            ...model.technologies, ...headings];
+            ...model.repositories, ...model.unnamed, ...model.technologies, ...headings];
         const previous = this.entries;
         this.entries = new Map();
 
@@ -156,8 +184,9 @@ export class Scene {
     }
 
     createEntry(item) {
-        const element = document.createElement(item.kind === 'heading' ? 'div' : 'button');
-        if (item.kind !== 'heading') element.type = 'button';
+        const silent = ['heading', 'unnamed'].includes(item.kind);
+        const element = document.createElement(silent ? 'div' : 'button');
+        if (!silent) element.type = 'button';
 
         element.dataset.id = item.id;
         // Without a place, the entry would be painted in the corner and jump from there.
@@ -166,7 +195,7 @@ export class Scene {
 
         return {
             element, position: [0, 0, 0], goal: [0, 0, 0], size: 20, pixels: null, alpha: 0, dim: 0,
-            mode: 'below', active: false, born: false, shown: null, half: 40, scale: 70,
+            mode: 'below', active: false, born: false, shown: null, half: 40, scale: 70, fog: 1, orbit: null,
         };
     }
 
@@ -175,15 +204,16 @@ export class Scene {
         if (item.kind === 'domain') return this.ownerColor(item.domain);
         if (item.kind === 'technology') return this.light ? '#3f5680' : '#9fb4da';
         if (item.kind === 'heading') return '#8c9bb9';
+        if (item.kind === 'unnamed') return UNNAMED_COLORS[item.sealed ? 'sealed' : 'open'];
 
         const family = item.parent ?? item;
 
-        return nodeAccent(family, resolveIcon(catalog, family.icon), this.theme);
+        return nodeAccent(family, artworkOf(catalog, family), this.theme);
     }
 
     /** Draw the artwork of an entry for lists outside the field, or a dot in its color. */
     artwork(item, catalog = this.catalog) {
-        const definition = resolveIcon(catalog, item.icon);
+        const definition = artworkOf(catalog, item);
         const color = this.entryColor(item, catalog);
         const dotted = ['technology', 'component'].includes(item.kind) || (item.kind === 'package' && !definition);
         if (!dotted) return drawIcon(definition, this.theme, color);
@@ -198,7 +228,8 @@ export class Scene {
     /** Draw artwork and label. Text reaches the page through text nodes only. */
     paintEntry(entry) {
         const { item, element } = entry;
-        const definition = resolveIcon(this.catalog, item.icon);
+        const own = resolveIcon(this.catalog, item.icon);
+        const definition = artworkOf(this.catalog, item);
         const color = this.entryColor(item);
         const orb = document.createElement('span');
         const label = document.createElement('span');
@@ -206,9 +237,18 @@ export class Scene {
         const note = item.kind === 'domain' ? item.repository_caption ?? item.text : item.text;
 
         entry.color = rgb(color);
+        entry.tint = null;
         element.className = `node node-${item.kind === 'publication' ? 'project' : item.kind}`;
         element.classList.toggle('personal', Boolean(item.personal));
+        element.classList.toggle('own-icon', item.kind === 'repository' && Boolean(own));
         element.style.setProperty('--color', color);
+
+        if (item.layer !== undefined) {
+            const shade = LAYER_COLORS[item.layer][this.theme];
+            entry.tint = rgb(shade);
+            element.style.setProperty('--layer', shade);
+        }
+
         if (item.domain && item.kind !== 'technology') {
             element.style.setProperty('--owner', this.ownerColor(item.domain));
         }
@@ -222,21 +262,33 @@ export class Scene {
             const bead = document.createElement('i');
             bead.className = 'bead';
             orb.append(bead);
-        } else if (!['technology', 'heading'].includes(item.kind)) {
+        } else if (!['technology', 'heading', 'unnamed'].includes(item.kind) && !this.isCrystal(item)) {
             orb.append(drawIcon(definition, this.theme, color));
         }
 
-        if (note && ['project', 'publication', 'domain'].includes(item.kind)) {
+        if (note && ['project', 'publication', 'domain', 'repository', 'unnamed'].includes(item.kind)) {
             const small = document.createElement('small');
             small.textContent = note;
             label.append(' ', small);
         }
 
+        if (['project', 'repository'].includes(item.kind)) {
+            const visibility = document.createElement('small');
+            visibility.className = 'visibility';
+            visibility.textContent = item.visibility === 'public' ? 'Public repo' : 'Private repo';
+            label.append(' ', visibility);
+        }
+
         element.replaceChildren(orb, label);
-        if (item.kind !== 'heading') {
+        if (!['heading', 'unnamed'].includes(item.kind)) {
             const described = [item.label ?? item.name, label.querySelector('small') && note].filter(Boolean);
             element.setAttribute('aria-label', described.join(', '));
         }
+    }
+
+    /** Solids are drawn with WebGL2. Without it, a repository keeps the flat artwork. */
+    isCrystal(item) {
+        return item.kind === 'repository' && this.renderer?.name === 'WebGL2' && !resolveIcon(this.catalog, item.icon);
     }
 
     measure() {
@@ -285,21 +337,49 @@ export class Scene {
         this.dirty = true;
     }
 
-    layout() {
+    layout(measured = false) {
         if (!this.model || !this.insets) return;
 
+        const level = depthLevel(this.view, this.model);
+
+        if (level !== this.level) {
+            this.level = level;
+            this.stage.classList.toggle('far', level > 0);
+            this.stage.classList.toggle('wide', level > 1);
+            // Names have another size far out, and every position depends on their width.
+            this.measure();
+        }
+
         const labels = new Map([...this.entries].map(([id, entry]) => [id, entry.half]));
-        const points = new Map([...this.entries].map(([id, entry]) => [id, entry.position]));
+        const points = new Map([...this.entries].filter(([, entry]) => entry.born)
+            .map(([id, entry]) => [id, entry.position]));
         const plan = layoutScene(this.model, {
             ...this.view, ...this.size, insets: this.insets, panel: this.panel(), labels, points,
         });
 
+        // A crowded stage has smaller names, which the plan could not know before.
+        const resized = plan.compact !== this.stage.classList.contains('compact');
+        this.stage.classList.toggle('compact', plan.compact);
+
+        if (resized && !measured) {
+            this.measure();
+            this.layout(true);
+            return;
+        }
+
+        // A change of depth is one slow flight. Everything else keeps its usual pace.
+        const stand = level ? `${level} ${this.view.form}` : 'near';
+        if (this.stand !== null && stand !== this.stand) {
+            this.flight = this.view.form === 'systems' ? 0 : FLIGHT;
+            this.recenter();
+        }
+
+        this.stand = stand;
         this.goal = plan.camera;
         this.links = plan.links;
-        this.hubs = plan.hubs;
+        this.placeBackground(plan);
         this.stage.dataset.form = this.view.form;
         this.stage.style.setProperty('--cap-height', `${plan.minimumHeight ?? 0}px`);
-        this.stage.classList.toggle('compact', plan.compact);
         this.stage.classList.toggle('rows', plan.rows);
         this.stage.classList.toggle('focused', Boolean(this.view.focus));
         this.stage.classList.toggle('hub-open', this.model.byId.get(this.view.focus)?.kind === 'domain');
@@ -311,6 +391,7 @@ export class Scene {
 
             entry.active = Boolean(item);
             entry.dim = item?.dim ?? 0;
+            entry.orbit = item?.orbit ? { ...item.orbit, disc: this.discs.get(item.orbit.disc) } : null;
 
             if (item) {
                 Object.assign(entry, { goal: item.point, size: item.size, mode: item.mode });
@@ -322,30 +403,93 @@ export class Scene {
                 entry.goal = parent.goal;
             }
 
-            const reachable = entry.active && entry.dim > .1;
+            const reachable = entry.active && entry.dim > .1 && entry.item.kind !== 'unnamed';
             entry.element.dataset.mode = entry.mode;
             entry.element.classList.toggle('cut', Boolean(item?.room));
             if (item?.room) entry.element.style.setProperty('--room', `${item.room.toFixed(1)}px`);
             entry.element.setAttribute('aria-hidden', String(!reachable));
-            if (entry.item.kind !== 'heading') entry.element.tabIndex = reachable ? 0 : -1;
+            if (entry.element.localName === 'button') entry.element.tabIndex = reachable ? 0 : -1;
         }
 
         this.dirty = true;
         this.onChange();
     }
 
+    /** Let galaxies and nebulae fade on their own, and hubs travel during a flight. */
+    placeBackground(plan) {
+        const before = new Map(this.hubs.map(hub => [hub.id, hub]));
+        this.hubs = plan.hubs.map(hub => {
+            const { center, radius, tilt } = hub;
+            const from = this.flight > 0 && before.get(hub.id);
+
+            return { ...hub, goal: { center, radius, tilt },
+                ...(from && { center: from.center, radius: from.radius, tilt: from.tilt }) };
+        });
+
+        const keep = (list, entries, keyOf, create) => {
+            for (const entry of list.values()) entry.wanted = false;
+
+            for (const entry of entries) {
+                const known = list.get(keyOf(entry)) ?? { alpha: 0, ...create(entry, list.size) };
+                list.set(keyOf(entry), Object.assign(known, entry, { wanted: true }));
+            }
+        };
+
+        keep(this.discs, plan.discs, disc => disc.id, (_, index) => ({ turn: index * GOLDEN % TURN }));
+        keep(this.clouds, plan.clouds.map(({ layer, center, radius }) => ({ layer, goal: { center, radius } })),
+            cloud => cloud.layer, ({ goal }) => ({
+                center: goal.center.map(value => value * .5), radius: goal.radius * .4, live: 1,
+            }));
+    }
+
     /** Change formation, filter or focus. Each of them starts from a neutral camera. */
     set(change) {
+        const { form, domain } = this.view;
+        const { level } = this;
         Object.assign(this.view, change);
-        this.reset();
+        // Going through technologies far out keeps the view that the visitor turned to.
+        const stays = level && form === this.view.form && domain === this.view.domain && this.depthIsFree();
+        if (!stays) this.reset();
         this.layout();
     }
 
     reset() {
-        this.user = { yaw: 0, pitch: 0, x: 0, y: 0 };
-        this.zoom = 1;
+        this.recenter();
         this.dirty = true;
         this.onChange();
+    }
+
+    /** Forget all manual movement, and turn back the short way after several rounds. */
+    recenter() {
+        this.camera.yaw -= Math.round((this.camera.yaw - this.goal.yaw) / TURN) * TURN;
+        this.user = { yaw: 0, pitch: 0, x: 0, y: 0 };
+        this.zoom = 1;
+    }
+
+    /** Return how many steps the formation can go out. Systems has only its usual picture. */
+    get depths() {
+        return { field: 2, capabilities: 1 }[this.view.form] ?? 0;
+    }
+
+    /** Return the step that the formation shows, without the detour over an open project. */
+    get depth() {
+        return Math.min(this.view.depth, this.depths);
+    }
+
+    /** Details of a project have a picture of their own, so the depth waits until they close. */
+    depthIsFree() {
+        const kind = this.model?.byId.get(this.view.focus)?.kind;
+
+        return this.depths > 0 && (!kind || kind === 'technology');
+    }
+
+    setDepth(depth) {
+        const next = clamp(depth, 0, this.depths);
+        if (!this.depthIsFree() || next === this.view.depth) return;
+
+        this.view.depth = next;
+        this.dirty = true;
+        this.layout();
     }
 
     zoomBy(factor) {
@@ -357,7 +501,10 @@ export class Scene {
     pan(x, y) {
         const { user } = this;
 
-        if (this.view.form === 'field' && !this.view.focus) {
+        if (this.level) {
+            user.yaw -= x * .005;
+            user.pitch = clamp(user.pitch + y * .005, -1.9, 1.2);
+        } else if (this.view.form === 'field' && !this.view.focus) {
             user.yaw -= x * .004;
             user.pitch = clamp(user.pitch + y * .004, -.75, .55);
         } else {
@@ -385,7 +532,8 @@ export class Scene {
         let travel = 0;
         let spread = 0;
 
-        const scrollable = () => !this.immersive || (this.view.form === 'capabilities' && this.size.width < 720);
+        const scrollable = () => !this.immersive ||
+            (this.view.form === 'capabilities' && !this.level && this.size.width < 720);
 
         stage.addEventListener('pointerdown', event => {
             // A swipe that scrolls ends without a click, so its distance must not swallow the next tap.
@@ -546,9 +694,15 @@ export class Scene {
         }
 
         const moving = this.advance(delta);
+        this.dirty = moving > .002;
+
+        if ((this.level || this.culled) && (now - this.culled > CULL_PAUSE || !this.dirty)) {
+            this.culled = this.level ? now : 0;
+            this.cullNames();
+        }
+
         this.renderer?.draw(this.frame());
         this.frames += 1;
-        this.dirty = moving > .002;
 
         // Trade resolution for smooth motion on slow devices.
         this.slow = this.running && elapsed > .028 ? this.slow + 1 : Math.max(0, this.slow - .5);
@@ -561,9 +715,11 @@ export class Scene {
 
     /** Ease the camera and all entries. The result is the largest remaining distance. */
     advance(delta) {
-        const { camera, goal, user, view } = this;
+        const { camera, goal, user, view, level } = this;
         const field = view.form === 'field';
         const sway = this.running && !view.focus && field ? 1 : 0;
+        // A flight starts gently. Everything that moves with the camera shares its pace.
+        const pace = this.flight > 0 ? .5 * clamp((FLIGHT + .05 - this.flight) / .8, .06, 1) : 1;
         const ease = rate => this.reduced ? 1 : 1 - Math.exp(-delta * rate);
         let moving = 0;
         const move = (value, target, rate) => {
@@ -571,60 +727,153 @@ export class Scene {
 
             return value + (target - value) * ease(rate);
         };
+        const travel = (values, targets, rate) => values.map((value, axis) => move(value, targets[axis], rate));
+
+        this.far = move(this.far, level ? 1 : 0, 2.2);
+        this.wide = move(this.wide, level > 1 ? 1 : 0, this.flight > 0 ? pace * 4 : 2);
+        this.flight = Math.max(0, this.flight - delta);
+        this.advanceBackground(delta, pace, move, travel);
+
+        const resting = this.flight <= 0 && !this.hover && !this.stage.classList.contains('dragging');
+        if (level && this.running && !view.focus && resting) user.yaw += delta * .035;
+
         const axes = basis(goal);
-        const unit = goal.distance / (this.size.height / 2 / Math.tan(15 * Math.PI / 180));
-        const pitch = clamp(goal.pitch + user.pitch + Math.sin(this.time * .17) * .03 * sway, field ? .12 : -.7, 1.45);
+        const unit = goal.distance / (this.size.height / 2 * FOCAL);
+        const pitch = clamp(goal.pitch + user.pitch + Math.sin(this.time * .17) * .03 * sway,
+            level ? -1.45 : field ? .12 : -.7, 1.45);
 
         this.camera = {
             target: camera.target.map((value, axis) => move(value,
-                goal.target[axis] - axes.right[axis] * user.x * unit + axes.up[axis] * user.y * unit, 4.2)),
-            yaw: move(camera.yaw, goal.yaw + user.yaw + Math.sin(this.time * .13) * .13 * sway, 4.2),
-            pitch: move(camera.pitch, pitch, 4.2),
-            distance: move(camera.distance, goal.distance / this.zoom, 4.2),
+                goal.target[axis] - axes.right[axis] * user.x * unit + axes.up[axis] * user.y * unit, 4.2 * pace)),
+            yaw: move(camera.yaw,
+                goal.yaw + user.yaw + Math.sin(this.time * .13) * .13 * sway * (1 - this.far), 4.2 * pace),
+            pitch: move(camera.pitch, pitch, 4.2 * pace),
+            distance: move(camera.distance, goal.distance / this.zoom, 4.2 * pace),
         };
-        this.mix = move(this.mix, field ? (view.focus ? .8 : 1) : 0, 2.2);
+        this.mix = move(this.mix, field ? (view.focus && !level ? .8 : 1) : 0, 2.2);
         this.axes = basis(this.camera);
 
         const active = this.activeId();
         const near = new Set(this.links.flatMap(link =>
             link.from === active ? [link.to] : link.to === active ? [link.from] : []));
 
-        for (const [id, entry] of this.entries) {
-            const unrelated = active && !view.focus && id !== active && !near.has(id) && view.form !== 'systems';
-            const fade = field || entry.item.kind === 'heading' ? .5 : .2;
+        // Orbits follow their center, which therefore has to move first.
+        const entries = [...this.entries].sort(([, left], [, right]) => Boolean(left.orbit) - Boolean(right.orbit));
 
-            entry.position = entry.position.map((value, axis) => move(value, entry.goal[axis], 4.6));
+        for (const [id, entry] of entries) {
+            const unrelated = active && !view.focus && id !== active && !near.has(id) && view.form !== 'systems';
+            const fade = (field && level < 2) || entry.item.kind === 'heading' ? .5 : .2;
+            const { orbit } = entry;
+
+            entry.position = orbit ? discPoint(this.entries.get(orbit.disc.around).position,
+                discPlane(orbit.disc.tilt, orbit.disc.turn), orbit.angle, orbit.radius * this.far) :
+                travel(entry.position, entry.goal, 4.6 * pace);
             entry.alpha = move(entry.alpha, entry.dim * (unrelated ? fade : 1), 7);
-            this.placeEntry(entry, id, move);
+            this.placeEntry(entry, id, move, pace);
         }
 
         return moving;
     }
 
-    placeEntry(entry, id, move) {
+    /** Ease hubs, discs and nebulae, and forget those that have faded out. */
+    advanceBackground(delta, pace, move, travel) {
+        for (const hub of this.hubs) {
+            hub.center = travel(hub.center, hub.goal.center, 4.6 * pace);
+            hub.radius = move(hub.radius, hub.goal.radius, 4.6 * pace);
+            hub.tilt = travel(hub.tilt, hub.goal.tilt, 4.6 * pace);
+        }
+
+        const active = this.model.byId.get(this.activeId() ?? this.view.focus);
+
+        for (const disc of this.discs.values()) {
+            disc.alpha = move(disc.alpha, disc.wanted ? 1 : 0, disc.wanted ? 1.6 : 2.6);
+            if (this.running) disc.turn = (disc.turn + delta * disc.spin) % TURN;
+        }
+
+        for (const cloud of this.clouds.values()) {
+            // A chosen technology lights its own nebula and darkens the others.
+            const live = active?.layer === undefined ? 1 : active.layer === cloud.layer ? 1.25 : .3;
+            cloud.center = travel(cloud.center, cloud.goal.center, 4.6 * pace);
+            cloud.radius = move(cloud.radius, cloud.goal.radius, 4.6 * pace);
+            cloud.alpha = move(cloud.alpha, cloud.wanted ? 1 : 0, cloud.wanted ? 1.5 : 2.6);
+            cloud.live = move(cloud.live, live, 5);
+        }
+
+        for (const list of [this.discs, this.clouds]) {
+            for (const [key, entry] of list) if (!entry.wanted && entry.alpha < .01) list.delete(key);
+        }
+    }
+
+    placeEntry(entry, id, move, pace) {
         const visible = entry.alpha >= .015;
+        const { item, element } = entry;
 
         if (entry.shown !== visible) {
-            entry.element.hidden = !visible;
+            element.hidden = !visible;
             entry.shown = visible;
         }
 
         if (!visible) return;
 
-        const [x, y, scale, depth] = project(entry.position, this.camera, this.axes, this.size);
+        const { camera, view, level } = this;
+        const [x, y, scale, depth] = project(entry.position, camera, this.axes, this.size);
         const pixels = entry.size * clamp(this.goal.distance / depth, .5, 2.2);
-        const floats = this.view.form === 'field' && this.running && entry.item.kind !== 'domain';
+        const floats = view.form === 'field' && this.running && item.kind !== 'domain';
         const lift = floats ? Math.sin(this.time * .7 + entry.goal[0] * 3) * 3 : 0;
-        const { style } = entry.element;
+        const { style } = element;
 
         if (entry.pixels === null) style.removeProperty('visibility');
 
         entry.scale = scale;
-        entry.pixels = entry.pixels === null || !entry.active ? pixels : move(entry.pixels, pixels, 6);
+        entry.pixels = entry.pixels === null || !entry.active ? pixels : move(entry.pixels, pixels, 6 * pace);
+        entry.screen = [x, y, depth];
+        // Far out, entries behind the middle lie in haze.
+        const [haze, strength] = view.form === 'field' ? [26 + 34 * this.wide, .4] : [22, .6];
+        entry.fog = level ? 1 - this.far * strength * clamp(.5 - (camera.distance - depth) / haze, 0, 1) : 1;
+
+        const layer = level ? clamp(500 - (depth - camera.distance) * 4, 1, 900) + (item.kind === 'domain' ? 400 : 0) :
+            Math.max(1, 500 - depth * 4);
+
         style.setProperty('transform', `translate3d(${x.toFixed(2)}px, ${(y + lift).toFixed(2)}px, 0)`);
         style.setProperty('--size', `${entry.pixels.toFixed(1)}px`);
-        style.setProperty('opacity', Math.min(1, entry.alpha).toFixed(3));
-        style.setProperty('z-index', String(Math.round(500 - depth * 4) + (this.hover === id ? 600 : 0)));
+        style.setProperty('opacity', Math.min(1, entry.alpha * entry.fog).toFixed(3));
+        style.setProperty('z-index', String(Math.round(layer) + (this.hover === id ? 600 : 0)));
+    }
+
+    /** Names can cross while the view turns. Near and important ones win, the others wait. */
+    cullNames() {
+        const active = this.activeId();
+        // From far away only the technologies with several connections carry a name.
+        const sparse = this.level > 1 && !this.view.focus && this.zoom < 1.5;
+        const named = !this.level ? [] : [...this.entries.values()].filter(({ active: placed, alpha, screen, mode, item }) =>
+            placed && alpha > .05 && screen && mode !== 'dot' && item.kind !== 'unnamed');
+        const icons = named.filter(({ item }) => !['technology', 'heading'].includes(item.kind));
+        const taken = [];
+        const shown = new Set();
+
+        named.sort((left, right) => (right.item.id === active) - (left.item.id === active) ||
+            RANKS[right.item.kind] - RANKS[left.item.kind] || left.screen[2] - right.screen[2]);
+
+        for (const entry of named) {
+            const { item, half, pixels, screen: [x, y, depth] } = entry;
+            const chosen = item.id === active;
+            if (sparse && item.kind === 'technology' && item.uses.length < 4 && !chosen) continue;
+
+            const top = y + pixels / 2 + 7;
+            const reach = half * (item.kind === 'domain' ? 1.05 : 1) + 3;
+            const bottom = top + ({ domain: 48, heading: 26 }[item.kind] ?? 20);
+            const crossed = taken.some(other => x - reach < other.right && x + reach > other.left &&
+                top < other.bottom && bottom > other.top);
+            const covered = item.kind !== 'domain' && icons.some(({ pixels: size, screen: other }) =>
+                other[2] < depth && Math.abs(other[0] - x) < reach + size / 2 &&
+                other[1] + size / 2 > top && other[1] - size / 2 < bottom);
+
+            if (chosen || !(crossed || covered)) shown.add(entry);
+            if (!crossed && !covered) taken.push({ left: x - reach, right: x + reach, top, bottom });
+        }
+
+        const muted = new Set(named.filter(entry => !shown.has(entry)));
+        for (const entry of this.entries.values()) entry.element.classList.toggle('mute', muted.has(entry));
     }
 
     /** Tell whether an entry has a place in the field. */
@@ -646,7 +895,20 @@ export class Scene {
 
         return {
             camera: this.camera, axes: this.axes, size: this.size, time: this.time, light: this.light,
-            mix: this.mix, field: this.view.form === 'field', still: !this.running, lines,
+            mix: this.mix, far: this.far, wide: this.wide, field: this.view.form === 'field', still: !this.running,
+            lines, flares: this.flares(active), solids: this.solids(active),
+            discs: [...this.discs.values()].map(disc => {
+                const { position, alpha, color } = this.entries.get(disc.around) ?? { alpha: 0 };
+
+                return {
+                    ...disc, center: position, radius: disc.radius * (.3 + .7 * disc.alpha),
+                    color: disc.belt ? BELT_COLORS[disc.sealed ? 'sealed' : 'open'] : color,
+                    alpha: disc.alpha * alpha * (active && active !== disc.around ? .45 : 1),
+                    mirrored: !disc.belt && disc.spin > 0,
+                };
+            }).filter(disc => disc.alpha > .01),
+            clouds: [...this.clouds.values()].filter(cloud => cloud.alpha > .01)
+                .map(cloud => ({ ...cloud, color: rgb(LAYER_COLORS[cloud.layer][this.theme]) })),
             hubs: this.hubs.map(hub => {
                 const [color, accent] = this.seat(hub.domain);
                 const { age, nova } = this.clusters.get(hub.domain);
@@ -657,11 +919,60 @@ export class Scene {
                 };
             }),
             glows: this.glows(active),
-            dots: [...this.entries.values()].filter(entry => entry.item.kind === 'technology' && entry.alpha > .02)
-                .map(({ position, alpha, color, pixels }) => ({
-                    point: position, alpha: Math.min(1, alpha), color, size: pixels ?? 10,
+            dots: [...this.entries.values()]
+                .filter(entry => ['technology', 'unnamed'].includes(entry.item.kind) && entry.alpha > .02)
+                .map(({ item, position, alpha, fog, color, tint, pixels }) => ({
+                    point: position, alpha: Math.min(1, alpha * fog), color: this.level && tint ? tint : color,
+                    size: (pixels ?? 10) * (item.kind === 'unnamed' ? .5 : 1),
                 })),
         };
+    }
+
+    /** Far out every technology is a star, brighter with more connections, and every hub a small sun. */
+    flares(active) {
+        const { far, light, time } = this;
+        if (far <= .02) return [];
+
+        return [...this.entries.values()].filter(entry => entry.alpha > .05).flatMap(entry => {
+            const { item, position, alpha, tint, color, pixels, screen, goal } = entry;
+
+            if (item.kind === 'domain') {
+                return [[...position, (pixels ?? 60) * 4.6, ...color, alpha * far * (light ? .25 : .5)]];
+            }
+
+            if (item.kind !== 'technology') return [];
+
+            const weight = Math.min(item.uses.length, 10) / 10;
+            const blink = .82 + .18 * Math.sin(time * (.9 + weight) + goal[0] * 5);
+            const chosen = item.id === active || item.id === this.view.focus;
+            const near = clamp(this.goal.distance / (screen?.[2] ?? this.goal.distance), .6, 1.7);
+
+            return [[...position, (26 + 46 * weight) * (chosen ? 1.7 : 1) * near, ...tint,
+                alpha * far * blink * (light ? .7 : .55 + .45 * weight)]];
+        });
+    }
+
+    /** Repositories without artwork are solids: clear crystals, or closed safes for private ones. */
+    solids(active) {
+        const { back } = this.axes;
+        const toward = ({ position }) => position.reduce((sum, value, axis) => sum + value * back[axis], 0);
+
+        return [...this.entries.values()]
+            .filter(({ item, alpha, pixels }) => pixels && alpha > .02 &&
+                (item.kind === 'unnamed' || this.isCrystal(item)))
+            .sort((left, right) => toward(left) - toward(right))
+            .map(({ item, position, alpha, fog, color, pixels, scale, orbit }) => {
+                const seed = orbit?.angle ?? 0;
+                const named = item.kind === 'repository';
+
+                return {
+                    center: position, size: pixels * (this.hover === item.id ? .72 : .58) / scale, seed,
+                    angles: [this.time * .35 + seed * 3, item.sealed ? .32 :
+                        named ? .1 * Math.sin(this.time * .4 + seed) : .42 * Math.sin(seed * 5) + .12],
+                    tint: named ? color : null, sealed: Boolean(item.sealed),
+                    alpha: Math.min(1, alpha * fog * (active && active !== item.id ? 1.4 : 1)),
+                };
+            });
     }
 
     line(link, active) {
@@ -672,34 +983,40 @@ export class Scene {
         // Ends can be moved by pixels, so lines meet the edge of a label instead of its center.
         const start = link.offset ? shift(from, link.offset[0], link.offset[1]) : from.position;
         const end = link.offset ? shift(to, link.offset[2], link.offset[3]) : to.position;
-        const [first, second] = this.controls(link, start, end);
+        const [first, second] = this.controls(link, start, end, (from.half + to.half) * .37 % 1);
         const touched = link.from === active || link.to === active;
+        const everything = this.view.role === 'all' || this.view.form === 'field';
+        const phase = (from.half + to.half) * .37 % 1;
         const span = Math.hypot(...start.map((value, axis) => value - end[axis]));
         let alpha = Math.min(from.alpha, to.alpha);
 
         if (this.view.form === 'capabilities' && !this.view.focus) {
-            alpha *= active ? .5 : this.view.role === 'all' ? .42 : .62;
+            alpha *= active ? .5 : everything ? .42 : .62;
         }
 
         if (active) alpha = touched ? Math.max(alpha, .3) * 1.5 : alpha * .3;
+        if (link.arc && !active) alpha *= link.arc === 'high' ? this.wide * .26 : everything ? .8 : 1.5;
+        if (!active) alpha *= Math.min(from.fog, to.fog);
         if (link.color && this.view.form === 'field') {
             alpha *= 1 + 1.1 * this.waveLight(to.item.domain, span * .6);
         }
 
         const role = link.role && rgb(ROLE_COLORS[link.role][this.theme]);
-        const color = role ?? this.entries.get(link.color)?.color;
+        // Without a choice, the color of the layer says more than the kind of connection.
+        const color = link.arc && !active && everything ? from.tint : role ?? this.entries.get(link.color)?.color;
+        const pulses = Math.max(1, Math.round(span / 5));
+        const straight = link.offset ? span * from.scale * 1.06 : link.arc ? pulses * 5 * from.scale : 1;
 
         return {
             start, first, second, end, alpha: Math.min(alpha, 1.6),
             startColor: color ?? from.color, endColor: color ?? to.color,
-            width: touched && link.offset ? link.width * 1.35 : link.width, phase: (from.half + to.half) * .37 % 1,
-            pulses: Math.max(1, Math.round(span / 5)), style: STYLES[link.role] ?? 0,
-            length: link.offset ? span * from.scale * 1.06 : 1, lit: !link.offset || touched ? 1 : 0,
+            width: touched && link.role ? link.width * 1.35 : link.width, phase, pulses,
+            style: STYLES[link.role] ?? 0, length: straight, lit: !link.role || touched ? 1 : 0,
         };
     }
 
     /** Curve a connection: an S between hubs, arcs in the field and level tangents in flat formations. */
-    controls(link, start, end) {
+    controls(link, start, end, phase) {
         const way = end.map((value, axis) => value - start[axis]);
         const field = this.view.form === 'field';
 
@@ -709,6 +1026,16 @@ export class Scene {
                 [end[0] - way[0] * .36 + way[2] * .36, end[1], end[2] - way[2] * .36 - way[0] * .36],
             ];
         }
+
+        // Far out, connections rise from their nebula and fall towards the project, or meet in the core.
+        if (link.arc === 'high') {
+            const rise = 1.6 + 2.4 * Math.abs(phase - .5);
+
+            return [[start[0] * .6 + end[0] * .1, start[1] * .5 + rise, start[2] * .6 + end[2] * .1],
+                [end[0] - way[0] * .2, end[1] + rise * .8, end[2] - way[2] * .2]];
+        }
+
+        if (link.arc) return [start.map(value => value * .5), end.map(value => value * 1.25)];
 
         if (!link.bow) {
             return [[start[0] + way[0] / 2, start[1], start[2]], [end[0] - way[0] / 2, end[1], end[2]]];
@@ -728,13 +1055,13 @@ export class Scene {
         const { light, view } = this;
         const add = (point, size, color, alpha) => result.push([...point, size, ...color, alpha]);
 
-        for (const [id, { item, position, alpha, pixels, color, mode }] of this.entries) {
+        for (const [id, { item, position, alpha, pixels, color, tint, mode }] of this.entries) {
             if (alpha <= .02 || item.kind === 'heading') continue;
 
             const hot = id === active || id === view.focus;
 
             if (item.kind === 'technology') {
-                const shade = item.personal ? (light ? [0, .5, .42] : [.35, .95, .78]) :
+                const shade = this.far > .5 ? tint : item.personal ? (light ? [0, .5, .42] : [.35, .95, .78]) :
                     item.uses.length ? [.62, .74, 1].map(value => light ? value * .5 : value) : [.4, .45, .55];
                 add(position, (pixels ?? 10) * 1.6, shade, alpha * 1.3);
                 if (hot) add(position, 60, color, .5);
@@ -752,6 +1079,7 @@ export class Scene {
         }
 
         if (view.form === 'field' && this.mix > .5) this.moons(add);
+        if (this.far > .05) this.trails(add);
 
         return result;
     }
@@ -763,7 +1091,14 @@ export class Scene {
         for (const owner of this.model.owners) {
             const { satellites } = owner;
             const entry = this.entries.get(owner.id);
-            if (entry.alpha < .3 || !satellites.length || this.entries.get(satellites[0].id).active) continue;
+            if (entry.alpha < .3 || !satellites.length || this.entries.get(satellites[0].id).active ||
+                (this.far > .5 && this.wide < .5)) continue;
+
+            const disc = this.wide > .5 && this.discs.get(owner.id);
+            if (disc) {
+                this.distantMoons(add, entry, disc, satellites.length);
+                continue;
+            }
 
             const radius = (entry.pixels ?? 60) * .66 / entry.scale;
 
@@ -774,6 +1109,42 @@ export class Scene {
                 add(entry.position.map((value, axis) => value + right[axis] * x + up[axis] * y), 11,
                     entry.color.map(value => value * .5 + (this.light ? 0 : .5)), entry.alpha * 1.2);
             });
+        }
+    }
+
+    /** From far away members are lights on the disc of their project, with a short tail behind them. */
+    distantMoons(add, entry, disc, count) {
+        const plane = discPlane(disc.tilt, disc.turn);
+        const color = entry.color.map(value => value * .6 + (this.light ? 0 : .4));
+
+        for (let index = 0; index < count; index += 1) {
+            for (let tail = 0; tail < 4; tail += 1) {
+                const angle = index * GOLDEN - Math.sign(disc.spin) * tail * .11;
+
+                add(discPoint(entry.position, plane, angle, memberRadius(disc.radius, index, count)),
+                    10 - tail * 1.8, color, entry.alpha * (1.1 - tail * .28));
+            }
+        }
+    }
+
+    /** A trail of light shows which way a package or a named repository travels. */
+    trails(add) {
+        for (const { item, orbit, alpha, pixels, scale, color } of this.entries.values()) {
+            if (!orbit || alpha <= .05 || item.kind === 'unnamed') continue;
+
+            const { disc, radius, angle } = orbit;
+            const [steps, gap] = item.kind === 'repository' ? [16, .016] : [9, .05];
+            const center = this.entries.get(disc.around).position;
+            const plane = discPlane(disc.tilt, disc.turn);
+            const size = pixels ?? 20;
+
+            for (let step = 1; step <= steps; step += 1) {
+                const behind = angle - Math.sign(disc.spin) * (step * gap + size * .3 / scale / radius);
+                const rest = 1 - step / (steps + 1);
+
+                add(discPoint(center, plane, behind, radius * this.far), size * (.28 + .32 * rest), color,
+                    alpha * this.far * rest * rest * (this.light ? .5 : .7));
+            }
         }
     }
 }

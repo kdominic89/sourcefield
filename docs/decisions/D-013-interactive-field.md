@@ -93,7 +93,11 @@ during a change of formation or when browsers remove WebGL2.
 
 - [Model](../../runtime/model.js)
 - [Layout](../../runtime/scene-layout.js)
+- [Layout of the zoomed out field](../../runtime/scene-depth.js)
+- [Camera](../../runtime/scene-camera.js)
 - [Renderers](../../runtime/scene-renderer.js)
+- [Shaders](../../runtime/scene-shaders.js)
+- [Shapes](../../runtime/scene-shapes.js)
 - [Layout tests](../../tests/scene.test.mjs)
 - [Browser checks](../../tests/integration/scene.mjs)
 

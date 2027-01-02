@@ -33,6 +33,7 @@ pub use release_lines::{
     RELEASE_POLICY_SOURCE, ReleaseLine, ReleaseLines, ReleaseVersion, normalized_version,
     release_repository, restore_release_policies, stable_version,
 };
+mod repositories;
 mod repository_captions;
 mod retention;
 mod surface_labels;
@@ -51,6 +52,9 @@ pub use registry::{
     publication_owner, publication_repository, render_package_readme_prepared,
     render_project_readme, restore_account_cache, restore_package_cache, usable_observation,
     valid_package_id,
+};
+pub use repositories::{
+    ContainerImage, IMAGE_SOURCE, ImageVersions, RepositoryConfig, image_path, image_version,
 };
 pub use repository_captions::{RepositoryCaptionConfig, RepositoryCaptionSource};
 pub use retention::{HistoryLimitReached, HistoryRetention, thin_history};

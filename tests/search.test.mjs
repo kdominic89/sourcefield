@@ -41,7 +41,11 @@ test('members that the field does not draw can still be found', () => {
     const member = { kind: 'package', name: 'Hidden', label: '@kit/hidden' };
     const owner = { ...project('Kit'), members: [member], satellites: [] };
 
-    const entries = searchEntries({ owners: [owner], families: [], technologies: [], domains: [], interests: [] });
+    const repository = { kind: 'repository', name: 'lint', label: 'lint', text: 'Checks files' };
+
+    const entries = searchEntries({ owners: [owner], families: [], repositories: [repository], technologies: [],
+        domains: [], interests: [] });
 
     assert.equal(findEntries(entries, [], '@kit/hid')[0], member);
+    assert.equal(findEntries(entries, [], 'checks files')[0], repository);
 });

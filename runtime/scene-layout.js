@@ -7,66 +7,16 @@
 /** Place one model in three formations. Pure geometry, so it runs without a browser. */
 
 import { LAYERS, SIDES } from './model.js';
+import { FOCAL, TURN, basis, clamp, fit, project } from './scene-camera.js';
+import { depthLevel, placeGalaxies, placeNebulae } from './scene-depth.js';
 
-const TURN = Math.PI * 2;
-const FOCAL = 1 / Math.tan(15 * Math.PI / 180);
 const UNIT = 1 / 70;
 /** Families above this size use two sides or two rings. */
 const LARGE = 12;
 /** Least distance in pixels between entries of a ring that show their names. */
 const NAME_ROOM = 48;
-
-export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-
-/** Return the right, up and backward directions of a camera. */
-export function basis({ yaw, pitch }) {
-    const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
-
-    return { right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp], back: [sy * cp, sp, cy * cp] };
-}
-
-const dot = (left, right) => left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
-
-/** Project a point to pixels. The result is x, y, pixels per unit and depth. */
-export function project(point, camera, axes, { width, height }) {
-    const offset = point.map((value, axis) => value - camera.target[axis]);
-    const depth = camera.distance - dot(offset, axes.back);
-    const scale = FOCAL * height / 2 / Math.max(depth, .1);
-
-    return [width / 2 + dot(offset, axes.right) * scale, height / 2 - dot(offset, axes.up) * scale, scale, depth];
-}
-
-/** Move a camera until all boxes fill the free part of the stage. */
-function fit(boxes, yaw, pitch, free, size) {
-    const camera = { target: [0, 0, 0], yaw, pitch, distance: 30 };
-    if (!boxes.length) return camera;
-
-    const axes = basis(camera);
-    const width = Math.max(1, size.width - free.left - free.right);
-    const height = Math.max(1, size.height - free.top - free.bottom);
-
-    for (let pass = 0; pass < 26; pass += 1) {
-        let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity];
-
-        for (const box of boxes) {
-            const [x, y] = project(box.point, camera, axes, size);
-            left = Math.min(left, x - box.left);
-            right = Math.max(right, x + box.right);
-            top = Math.min(top, y - box.top);
-            bottom = Math.max(bottom, y + box.bottom);
-        }
-
-        const scale = FOCAL * size.height / 2 / camera.distance;
-        const excess = Math.max((right - left) / width, (bottom - top) / height);
-        const x = ((left + right) / 2 - (free.left + width / 2)) / scale;
-        const y = ((top + bottom) / 2 - (free.top + height / 2)) / scale;
-
-        camera.target = camera.target.map((value, axis) => value + axes.right[axis] * x - axes.up[axis] * y);
-        camera.distance = clamp(camera.distance * (1 + (excess - 1) * .7), 3, 400);
-    }
-
-    return camera;
-}
+/** Rows below this height in pixels use smaller artwork. */
+const TIGHT = 25;
 
 /** Split a large family by its two groups, or into equal halves. */
 function halves(members) {
@@ -86,10 +36,16 @@ class Plan {
         this.items = new Map();
         this.boxes = [];
         this.hubs = [];
+        this.discs = [];
+        this.clouds = [];
+        this.level = depthLevel(view, model);
+        this.repositories = model.repositories.filter(entry => this.shows(entry.domain));
         this.owners = model.owners.filter(owner => this.shows(owner.domain));
         this.narrow = view.width < 720 || (view.width <= 860 && view.height > view.width);
         this.rows = this.narrow || view.width <
             [1000, 1240, 1440][Math.min(2, this.owners.filter(owner => owner.satellites.length > LARGE).length)];
+        this.scale = iconScale(this);
+        this.artwork = this.scale;
     }
 
     shows(domain) {
@@ -116,11 +72,10 @@ class Plan {
 }
 
 /** Shrink artwork with the free area, so rings never collide in small windows. */
-function iconScale(plan) {
-    const { width, height, insets } = plan.view;
+function iconScale({ view: { width, height, insets }, narrow }) {
     const free = height - insets.top - insets.bottom;
 
-    return plan.narrow ? clamp(Math.min(width / 390, free / 440), .7, 1.4) :
+    return narrow ? clamp(Math.min(width / 390, free / 440), .7, 1.4) :
         clamp(Math.min(width / 1400, free / 570), .56, 1.2);
 }
 
@@ -135,9 +90,10 @@ function placeField(plan) {
     const radius = narrow ? 3.1 : 4.25;
     const gap = narrow ? 4.15 : 5.85;
     const stretch = narrow ? clamp((view.width - 130) / free * 2.25, 1.35, 2.7) : 1.1;
-    const artwork = iconScale(plan) * Math.min(1, 2 / Math.max(narrow ? lines : columns, narrow ? 1 : 2 * lines - 1));
+    const artwork = plan.scale * Math.min(1, 2 / Math.max(narrow ? lines : columns, narrow ? 1 : 2 * lines - 1));
     const rings = [];
 
+    plan.artwork = artwork;
     domains.forEach((domain, index) => {
         const inLine = Math.min(columns, domains.length - Math.floor(index / columns) * columns);
         const center = [(index % columns - (inLine - 1) / 2) * 2 * gap, 0,
@@ -150,7 +106,7 @@ function placeField(plan) {
         const start = organization ? Math.PI / 2 + (count % 2 || !narrow ? 0 : Math.PI / count) :
             !narrow && domains.length > 1 ? facing : Math.PI / 2;
 
-        plan.hubs.push({ id: domain.id, domain: domain.domain, center, radius });
+        plan.hubs.push({ id: domain.id, domain: domain.domain, center, radius, tilt: [0, 0] });
         plan.place(domain.id, center, artwork * (narrow ? 66 : 124));
         rings.push({ owners, count });
 
@@ -183,9 +139,22 @@ function placeField(plan) {
     }
 }
 
+/** Repositories without a place in the ring follow the last project of their owner. */
+function withRepositories({ owners, repositories }) {
+    const result = [...owners];
+
+    for (const entry of repositories) {
+        const last = result.findLastIndex(({ domain }) => domain === entry.domain);
+        result.splice(last < 0 ? result.length : last + 1, 0, entry);
+    }
+
+    return result;
+}
+
 /** One row per project for phones and small windows. Many packages wrap onto further lines. */
 function placeRows(plan, free) {
-    const { owners, view } = plan;
+    const { view } = plan;
+    const owners = withRepositories(plan);
     const available = view.height - free.top - free.bottom;
     const lines = (owner, most) => clamp(Math.ceil(owner.satellites.length / 9), 1, most);
     const share = (owner, most) => Math.max(1, lines(owner, most) * .55);
@@ -211,7 +180,8 @@ function placeRows(plan, free) {
         const step = Math.min(19.5, 176 / Math.max(1, perLine));
         const middle = y - own / 2;
 
-        plan.place(owner.id, [-165 * UNIT, middle * UNIT, 0], Math.min(34, height), 'right');
+        plan.place(owner.id, [-165 * UNIT, middle * UNIT, 0],
+            owner.kind === 'repository' ? Math.min(25, height * .72) : Math.min(34, height), 'right');
         members.forEach((member, position) => plan.place(member.id, [
             (8 + position % perLine * step) * UNIT,
             (middle + ((count - 1) / 2 - Math.floor(position / perLine)) * gap) * UNIT, 0,
@@ -267,7 +237,7 @@ function spreadColumns(plan, stacks) {
     const edges = stacks.map(stack => {
         const own = stack.blocks.flatMap(({ owner }) =>
             [owner.id, `heading:${owner.id}`, ...owner.satellites.map(entry => entry.id)])
-            .filter(id => plan.items.has(id));
+            .concat(stack.late.map(entry => entry.id)).filter(id => plan.items.has(id));
         const middle = plan.items.get(stack.blocks[0].owner.id).point[0] * scale;
         const left = Math.max(...stack.blocks.map(({ owner }) => {
             const { size, mode } = plan.items.get(owner.id);
@@ -298,39 +268,75 @@ function spreadColumns(plan, stacks) {
     });
 }
 
-/** Split blocks into columns that read from top to bottom and then to the right, with the lowest possible height. */
+/** Split blocks into columns that read from top to bottom and then to the right, as even as their order allows. */
 function readingColumns(blocks, count) {
-    const split = limit => {
-        const columns = [[]];
-        let height = 0;
+    const sums = [0];
+    for (const { height } of blocks) sums.push(sums.at(-1) + height);
 
-        blocks.forEach((block, index) => {
-            const open = count - columns.length;
-            const full = height + block.height > limit || blocks.length - index === open;
+    // High powers punish tall columns most, and still even out the others.
+    const cost = (from, to) => (sums[to] - sums[from]) ** 4;
+    let best = blocks.map((_, from) => ({ cost: cost(from, blocks.length), ends: [blocks.length] }));
 
-            if (full && open && columns.at(-1).length) {
-                columns.push([]);
-                height = 0;
+    for (let columns = 2; columns <= count; columns += 1) {
+        best = blocks.map((_, from) => {
+            let found = best[from];
+
+            for (let to = from + 1; to < blocks.length; to += 1) {
+                const sum = cost(from, to) + best[to].cost;
+                if (sum < found.cost) found = { cost: sum, ends: [to, ...best[to].ends] };
             }
 
-            columns.at(-1).push(block);
-            height += block.height;
+            return found;
         });
-
-        return columns;
-    };
-    const heightOf = column => column.reduce((sum, block) => sum + block.height, 0);
-    let low = Math.max(0, ...blocks.map(block => block.height));
-    let high = heightOf(blocks);
-
-    while (high - low > .25) {
-        const middle = (low + high) / 2;
-
-        if (Math.max(...split(middle).map(heightOf)) <= middle) high = middle;
-        else low = middle;
     }
 
-    return split(high);
+    return (best[0]?.ends ?? []).map((end, index, ends) => blocks.slice(ends[index - 1] ?? 0, end));
+}
+
+/** Distribute all projects over columns for one height of a row in pixels. */
+function stackColumns({ others, sides, tallest, lanes, late, line }, pixels) {
+    // Low windows use smaller artwork, so no name ends up below the next entry.
+    const tight = pixels < TIGHT;
+    const blocks = others.map(owner => {
+        const count = owner.satellites.length;
+
+        return { owner, height: count ? Math.max(count + 1.5, clamp((tight ? 126 : 146) / pixels, 4, 8)) :
+            clamp((tight ? 36 : 48) / pixels, 1.6, 2.8) };
+    });
+    const plain = Math.max(sides.length ? 0 : 1, Math.min(lanes - sides.length, blocks.length));
+    const stacks = Array.from({ length: plain + sides.length }, (_, index) => ({
+        height: index < sides.length ? tallest : 0, wide: index < sides.length, blocks: [], late: [],
+    }));
+    const lowest = candidates => candidates.reduce((left, right) => right.height < left.height ? right : left);
+
+    for (const block of blocks.toSorted((left, right) => right.height - left.height)) {
+        const stack = lowest(stacks.filter(candidate => !candidate.wide || !block.owner.satellites.length));
+        stack.blocks.push(block);
+        stack.height += block.height;
+    }
+
+    // Balance decides only what stands below the largest family. The columns themselves keep the order.
+    for (const wide of sides.length ? [true, false] : [false]) {
+        const group = stacks.filter(stack => stack.wide === wide);
+        const members = new Set(group.flatMap(stack => stack.blocks));
+        const columns = readingColumns(blocks.filter(block => members.has(block)), group.length);
+
+        group.forEach((stack, index) => {
+            stack.blocks = columns[index] ?? [];
+            stack.height = stack.blocks.reduce((sum, block) => sum + block.height, wide ? tallest : 0);
+        });
+    }
+
+    // The lower line only adds height if the columns above it leave none.
+    const above = Math.max(0, ...stacks.slice(0, late.length).map(stack => stack.height));
+    const lower = Math.ceil(late.length / stacks.length);
+
+    late.forEach((entry, index) => stacks[index % stacks.length].late.push(entry));
+
+    return {
+        stacks, tight, lower,
+        top: Math.max(...stacks.map(stack => stack.height), late.length ? above + lower * line / pixels : 0),
+    };
 }
 
 /** Balanced columns. The largest family stands between two sides of its own packages. */
@@ -343,51 +349,39 @@ function placeColumns(plan, free) {
     const tallest = large ? Math.max(...sides.map(side => side.length)) + 2 : 0;
     const others = owners.filter(owner => owner !== large);
     const lanes = large ? 5 : 4;
+    const line = clamp(view.height * .056, 38, 50);
+    const late = plan.model.domains.flatMap(({ domain }) =>
+        plan.repositories.filter(entry => entry.domain === domain));
     // Labels keep their size while rows shrink, so low windows reserve more rows for them.
     const demand = others.reduce((sum, owner) => sum + (count(owner) ? count(owner) + 1.5 : 2), 0) + 2 * tallest;
     const rough = Math.max(1, demand / Math.min(lanes, others.length + 2 * sides.length || 1));
-    const pixels = clamp(available / rough * (large ? .84 : 1), 14, 37);
-    const blocks = others.map(owner => ({
-        owner, height: count(owner) ? Math.max(count(owner) + 1.5, clamp(124 / pixels, 4, 7)) :
-            clamp(42 / pixels, 2, 2.8),
-    }));
-    const plain = Math.min(lanes - sides.length, blocks.length);
-    const stacks = Array.from({ length: plain + sides.length }, (_, index) => ({
-        height: index < sides.length ? tallest : 0, wide: index < sides.length, blocks: [],
-    }));
-    const lowest = candidates => candidates.reduce((left, right) => right.height < left.height ? right : left);
+    const parts = { others, sides, tallest, lanes, late, line };
+    let pixels = clamp(available / rough * (large ? .84 : 1), 14, 37);
+    let columns = stackColumns(parts, pixels);
 
-    for (const block of [...blocks].sort((left, right) => right.height - left.height)) {
-        const stack = lowest(stacks.filter(candidate => !candidate.wide || !count(block.owner)));
-        stack.blocks.push(block);
-        stack.height += block.height;
+    // Names need the same pixels in every window, so the rows are measured again with their real height.
+    for (let pass = 1; pass < 5; pass += 1) {
+        const next = clamp(available / columns.top, 14, 37);
+        if (Math.abs(next - pixels) < .2) break;
+
+        pixels = next;
+        columns = stackColumns(parts, pixels);
     }
 
-    // Balance decides only what stands below the largest family. The columns themselves keep the order.
-    for (const wide of large ? [true, false] : [false]) {
-        const group = stacks.filter(stack => stack.wide === wide);
-        const members = new Set(group.flatMap(stack => stack.blocks));
-        const columns = readingColumns(blocks.filter(block => members.has(block)), group.length);
-
-        group.forEach((stack, index) => {
-            stack.blocks = columns[index] ?? [];
-            stack.height = stack.blocks.reduce((sum, block) => sum + block.height, wide ? tallest : 0);
-        });
-    }
-
+    const { stacks, top, tight, lower } = columns;
     const row = 37;
-    const top = Math.max(...stacks.map(stack => stack.height));
-    const wideTop = Math.max(0, ...stacks.filter(stack => stack.wide).map(stack => stack.height));
     const column = clamp((view.width - free.left - free.right) / available * top * row /
         (stacks.length - (large ? .3 : 0)) * (large ? 1 : .94), large ? 270 : 300, 460);
     const small = view.width < 1100;
+    const compact = small || tight;
     const gap = large ? clamp(2300 / pixels, 92, 124) : 104;
     const lane = index => (index - (stacks.length - 1) / 2 + (large ? (index ? -.15 : .15) : 0)) * column;
-    const member = Math.min(small ? 23 : 32, large ? Math.max(17, available / top * 1.2) : 32);
+    const size = small ? 23 : tight ? 22 : 32;
+    const member = large ? Math.min(size, Math.max(17, available / top * 1.2)) : size;
 
     if (large) {
         const x = (lane(0) + lane(1)) / 2;
-        const level = (top / 2 - (top - wideTop) / 2 - tallest / 2) * row;
+        const level = (top / 2 - tallest / 2) * row;
 
         plan.place(large.id, [x * UNIT, level * UNIT, 0], small ? 56 : 84);
         plan.place(`heading:${large.id}`, [x * UNIT, (level + (tallest / 2 - .3) * row) * UNIT, 0], 2);
@@ -403,16 +397,16 @@ function placeColumns(plan, free) {
     }
 
     stacks.forEach((stack, index) => {
-        let y = stack.wide ? (top - wideTop) / 2 + tallest : (top - stack.height) / 2;
+        let y = stack.wide ? tallest : 0;
         const x = lane(index) - 84;
 
         for (const { owner, height } of stack.blocks) {
             const middle = y + height / 2;
             const members = owner.satellites;
-            const size = members.length ? (small ? 44 : 62) : (small ? 36 : 48);
+            const artwork = members.length ? (compact ? 44 : 62) : (compact ? 34 : 48);
             const at = offset => [(x + gap) * UNIT, (top / 2 - middle + offset) * row * UNIT, 0];
 
-            plan.place(owner.id, [x * UNIT, (top / 2 - middle) * row * UNIT, 0], size,
+            plan.place(owner.id, [x * UNIT, (top / 2 - middle) * row * UNIT, 0], artwork,
                 members.length ? 'below' : 'right');
             if (members.length) plan.place(`heading:${owner.id}`, at(members.length / 2), member, 'right');
 
@@ -420,15 +414,30 @@ function placeColumns(plan, free) {
                 plan.place(entry.id, at((members.length - 1) / 2 - position - .5), member, 'right'));
             y += height;
         }
+
+        stack.late.forEach((entry, position) => plan.place(entry.id, [
+            x * UNIT, (-top / 2 + (lower - position - .5) * line / pixels) * row * UNIT, 0,
+        ], compact ? 25 : 31, 'right'));
     });
 
     plan.fit(free);
 
-    if (limitNames(plan) && !large && stacks.length > 1) {
-        spreadColumns(plan, stacks);
+    const filled = stacks.filter(stack => stack.blocks.length);
+
+    if (limitNames(plan) && !large && filled.length > 1) {
+        spreadColumns(plan, filled);
         plan.fit(free);
         limitNames(plan);
     }
+}
+
+/** Technologies that a role and the owner filter leave visible. */
+function shownTechnologies({ model, view }, role) {
+    const everything = role === 'all' && view.domain === null;
+
+    return model.technologies.filter(technology => role === 'personal' ? technology.personal :
+        everything || technology.links.some(link =>
+            (view.domain === null || link.owner.domain === view.domain) && (role === 'all' || link.role === role)));
 }
 
 /** Projects in the middle and technologies on two arcs, grouped by layer. */
@@ -442,21 +451,24 @@ function placeCapabilities(plan, free) {
     const width = Math.max(200, view.width - box.left - box.right);
     const height = Math.max(120, view.height - box.top - box.bottom);
     const role = single ? 'all' : view.role;
-    const shown = technology => phone && single ? technology === single :
-        role === 'personal' ? technology.personal :
-            technology.links.some(link => plan.shows(link.owner.domain) && (role === 'all' || link.role === role)) ||
-            (role === 'all' && view.domain === null);
-    const spacing = phone ? .6 : 1.7;
+    const shown = phone && single ? [single] : shownTechnologies(plan, role);
     const sides = (phone ? [SIDES.flat()] : SIDES).map(layers => layers
-        .map(layer => [layer, model.technologies.filter(item => item.layer === layer && shown(item))])
+        .map(layer => [layer, shown.filter(item => item.layer === layer)])
         .filter(([, items]) => items.length));
-    const length = groups => groups.reduce((sum, [, items]) => sum + items.length + spacing, 0);
-    const count = Math.max(1, ...sides.map(length));
+    const length = (groups, spacing) => groups.reduce((sum, [, items]) => sum + items.length + spacing, 0);
+    const rows = spacing => Math.max(1, ...sides.map(groups => length(groups, spacing)));
+    // Low windows alternate neighbors between two columns. A heading then stands beside the last name above it.
+    const dense = !phone && height / rows(1.7) < 15.5;
+    const air = phone ? .6 : dense ? 1.5 : .7;
+    const spacing = phone ? air : 1 + air;
+    const count = rows(spacing);
     const lineHeight = phone ? 22 : 25;
     const row = Math.min(lineHeight, height / count);
     const pill = Math.min(46, height / Math.max(1, owners.length));
-    // Low windows alternate neighbors between two columns, so labels keep their distance.
-    const zigzag = !phone && row < 15.5 ? Math.min(126, width * .135) : 0;
+    // The inner column starts behind the longest name of the outer one.
+    const zigzag = groups => !dense ? 0 : Math.min(width * .17, Math.max(Math.min(126, width * .135),
+        30 + 2 * Math.max(0, ...groups.flatMap(([, items]) =>
+            items.filter((_, position) => position % 2 === 0).map(item => view.labels.get(item.id) ?? 40)))));
     const half = Math.min(width / 2 - 132, 500);
     const bend = phone ? 14 : Math.min(70, half * .16);
 
@@ -473,9 +485,10 @@ function placeCapabilities(plan, free) {
     sides.forEach((groups, side) => {
         const direction = side ? 1 : -1;
         const mode = side ? 'right' : 'left';
-        let y = (length(groups) - (phone ? .6 : .7) - 1) / 2;
+        const inset = zigzag(groups);
+        let y = (length(groups, spacing) - air - 1) / 2;
         const at = shift => [(phone ? 98 - width / 2 :
-            direction * (half - bend * (Math.abs(y) / (count / 2)) ** 2 - shift * zigzag)) * UNIT, y * row * UNIT, 0];
+            direction * (half - bend * (Math.abs(y) / (count / 2)) ** 2 - shift * inset)) * UNIT, y * row * UNIT, 0];
 
         for (const [layer, items] of groups) {
             if (!phone) {
@@ -487,7 +500,7 @@ function placeCapabilities(plan, free) {
                 plan.place(item.id, at((position + 1) % 2), 7 + Math.min(item.uses.length, 10) * .5, mode);
                 y -= 1;
             });
-            y -= phone ? .6 : .7;
+            y -= air;
         }
     });
 
@@ -498,10 +511,17 @@ function placeCapabilities(plan, free) {
     plan.fit(box);
 }
 
+/** A repository has no place in the normal field, so it opens above the ring of its owner. */
+function outside({ hubs }, { domain }) {
+    const hub = hubs.find(candidate => candidate.domain === domain);
+
+    return hub ? [hub.center[0], 3, hub.center[2] - hub.radius] : [0, 3, 0];
+}
+
 /** Fly to one owner and open its satellites in a ring beside the details. */
 function focusOwner(plan, owner) {
     const { view, narrow } = plan;
-    const item = plan.items.get(owner.id) ?? { point: view.points.get(owner.id) ?? [0, 0, 0] };
+    const item = plan.items.get(owner.id) ?? { point: view.points.get(owner.id) ?? outside(plan, owner) };
     const box = { ...view.insets, ...view.panel };
     const width = view.width - box.left - box.right;
     const height = view.height - box.top - box.bottom;
@@ -553,7 +573,7 @@ function highlight(plan, entry) {
     for (const [id, item] of plan.items) if (!near.has(id)) item.dim = .16;
 
     const covered = view.panel.right > view.insets.right || view.panel.bottom > view.insets.bottom;
-    if (view.form === 'capabilities' || !covered) return;
+    if (view.form === 'capabilities' || plan.level || !covered) return;
 
     const domain = entry.kind === 'domain';
     const air = domain && !narrow ? 28 : 0;
@@ -593,7 +613,7 @@ function connect(plan, focused) {
         }
     }
 
-    if (view.form !== 'capabilities' || focused) return links;
+    if (focused || (view.form !== 'capabilities' && plan.level < 2)) return links;
 
     const single = model.byId.get(view.focus)?.kind === 'technology';
 
@@ -602,6 +622,14 @@ function connect(plan, focused) {
 
         for (const link of technology.links) {
             if (!single && !['all', 'personal', link.role].includes(plan.role)) continue;
+
+            if (plan.level) {
+                add(technology.id, link.owner.id, {
+                    role: link.role, width: view.form === 'field' ? 1.1 : 1.25, bow: 0,
+                    arc: view.form === 'field' ? 'high' : 'core',
+                });
+                continue;
+            }
 
             const twins = technology.links.filter(other => other.owner === link.owner);
             const offset = (twins.indexOf(link) - (twins.length - 1) / 2) * 5;
@@ -626,11 +654,19 @@ export function layoutScene(model, view) {
     const plan = new Plan(model, { panel: {}, points: new Map(), ...view });
     const { insets } = plan.view;
     const free = { ...insets, top: insets.top + (plan.narrow ? 6 : 40) };
+    const arranged = plan.owners.length + plan.repositories.length > 0;
 
-    if (view.form === 'field') placeField(plan);
-    else if (view.form === 'capabilities') placeCapabilities(plan, free);
+    if (view.form === 'field') {
+        placeField(plan);
+        // The role filter belongs to the capabilities, so the field always shows all technologies.
+        if (plan.level) placeGalaxies(plan, shownTechnologies(plan, 'all'));
+        plan.role = 'all';
+    } else if (plan.level) {
+        plan.role = view.focus ? 'all' : view.role;
+        placeNebulae(plan, shownTechnologies(plan, plan.role));
+    } else if (view.form === 'capabilities') placeCapabilities(plan, free);
     else if (plan.rows) placeRows(plan, free);
-    else if (plan.owners.length) placeColumns(plan, free);
+    else if (arranged) placeColumns(plan, free);
     else plan.fit(free);
 
     const entry = model.byId.get(view.focus);
@@ -643,9 +679,11 @@ export function layoutScene(model, view) {
 
     return {
         items: plan.items, camera: plan.camera, hubs: plan.hubs, links: connect(plan, focused),
-        minimumHeight: plan.minimumHeight, focused, pill: plan.pill,
-        rows: plan.rows, compact: plan.narrow || iconScale(plan) < .9,
+        discs: plan.discs, clouds: plan.clouds, level: plan.level, minimumHeight: plan.minimumHeight, focused,
+        pill: plan.pill, rows: plan.rows, compact: plan.narrow || plan.scale < .9,
     };
 }
 
-export const HEADINGS = LAYERS.map(([name], index) => ({ id: `layer:${index}`, kind: 'heading', name }));
+export const HEADINGS = LAYERS.map(([name], index) => ({
+    id: `layer:${index}`, kind: 'heading', layer: index, name,
+}));

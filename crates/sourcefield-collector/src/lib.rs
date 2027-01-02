@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod diagnostics;
+mod images;
 mod providers;
 mod release_policy;
 mod releases;
@@ -47,6 +48,7 @@ const GITHUB_GRAPHQL: &str = "https://api.github.com/graphql";
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 const NUGET_INDEX: &str = "https://api.nuget.org/v3/index.json";
+const IMAGE_REGISTRY: &str = "https://ghcr.io";
 
 #[derive(Debug, Error)]
 /// Bounded errors; upstream response bodies are never retained.
@@ -103,6 +105,7 @@ pub struct Collector {
     github_api: String,
     graphql_api: String,
     nuget_api: String,
+    image_registry: String,
 }
 
 impl Collector {
@@ -137,6 +140,7 @@ impl Collector {
             github_api: GITHUB_API.into(),
             graphql_api: GITHUB_GRAPHQL.into(),
             nuget_api: NUGET_INDEX.into(),
+            image_registry: IMAGE_REGISTRY.into(),
         })
     }
 
@@ -322,6 +326,7 @@ impl Collector {
             }
         }
 
+        self.collect_image_versions(config, &mut snapshot).await;
         self.collect_release_lines(config, &mut snapshot).await;
 
         // NuGet's search head can be a prerelease or a different major. Select all
@@ -1406,6 +1411,7 @@ fn record_status(snapshot: &mut Snapshot, source: &str, status: DataStatus) {
 
 #[cfg(test)]
 mod tests {
+    mod images;
     mod releases;
 
     use super::*;

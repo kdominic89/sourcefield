@@ -175,6 +175,16 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredProfile,
         publications.push(publication(group, &owner.id));
     }
 
+    let mut repositories = Vec::with_capacity(file.repositories.len());
+
+    for entry in file.repositories {
+        let owner = find_owner(&domains, entry.get_ref().owner.as_ref(), &entry, &source)?;
+        let mut repository = source.repository(entry, &names(owner, &collection))?;
+
+        repository.domain.clone_from(&owner.id);
+        repositories.push(repository);
+    }
+
     let mut distributions = file.distributions;
 
     if let [owner] = domains.as_slice() {
@@ -224,6 +234,7 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredProfile,
             technologies: Vec::new(),
             projects,
             publications,
+            repositories,
             interests: file.interests,
             learning: file.learning,
         },

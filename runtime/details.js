@@ -28,7 +28,7 @@ export function destinationLabel(provider) {
 }
 
 const KINDS = {
-    project: 'Project', component: 'Component', technology: 'Technology', domain: 'Namespace', interest: 'Interest',
+    project: 'Project', repository: 'Repository', component: 'Component', technology: 'Technology', domain: 'Namespace', interest: 'Interest',
 };
 
 /** Name the kind of an entry above its title. */
@@ -124,6 +124,23 @@ function projectDetails(view, project) {
     ];
 }
 
+/** A repository names its container image without a version if its registry has not answered yet. */
+function repositoryDetails(view, { image, usedBy }) {
+    const command = image && `docker pull ${image.name}${image.version ? `:${image.version}` : ''}`;
+
+    return [
+        image && [h('h3', {}, 'Container image'), snippet(command)],
+        usedBy.length > 0 && [h('h3', {}, 'Used by'), h('ul', {}, usedBy.map(owner => entryRow(view, owner)))],
+    ];
+}
+
+/** Show a command with a button that copies it. */
+function snippet(text) {
+    return h('div', { class: 'snippet' }, h('code', {}, text), h('button', {
+        type: 'button', class: 'round', data: { copy: text }, 'aria-label': 'Copy command', title: 'Copy command',
+    }, glyph('copy')));
+}
+
 /** Show only the connections authored for this package, while projects summarize all of their packages. */
 function roleLists(technologies, item, extra = []) {
     const member = item.kind === 'package';
@@ -180,10 +197,7 @@ function packageDetails(view, member) {
             h('li', {}, `${number(metric.value)} ${metric.kind} (${metric.period})`))),
         steps.length > 0 && [h('h3', {}, 'Install'), steps.map(({ version, lines, file }) => [
             h('small', { class: 'target' }, [versionTarget(version), file].filter(Boolean).join(' / ')),
-            h('div', { class: 'snippet' }, h('code', {}, lines.join('\n')), h('button', {
-                type: 'button', class: 'round', data: { copy: lines.join('\n') },
-                'aria-label': 'Copy command', title: 'Copy command',
-            }, glyph('copy'))),
+            snippet(lines.join('\n')),
         ])],
         (member.rows ?? member.versions).length > 0 && [h('h3', {}, 'Versions'),
             h('ul', { class: 'channels' }, member.versions.map(version => h('li', {}, versionRow(version))),
@@ -221,7 +235,7 @@ function domainDetails(view, domain) {
 
 const CONTENT = {
     package: packageDetails, technology: technologyDetails, domain: domainDetails,
-    component: (view, item) => [partOf(view, item)], interest: () => [],
+    repository: repositoryDetails, component: (view, item) => [partOf(view, item)], interest: () => [],
 };
 
 /**

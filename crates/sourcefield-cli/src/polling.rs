@@ -84,6 +84,7 @@ pub(super) fn unchanged(current: &Snapshot, prior: &Snapshot) -> bool {
         private_repository_count,
         packages,
         release_lines,
+        image_versions,
         warnings,
     } = current;
 
@@ -99,6 +100,7 @@ pub(super) fn unchanged(current: &Snapshot, prior: &Snapshot) -> bool {
         && private_repository_count == &prior.private_repository_count
         && packages == &prior.packages
         && release_lines == &prior.release_lines
+        && image_versions == &prior.image_versions
         && warnings == &prior.warnings
         && observations.len() == prior.observations.len()
         && observations

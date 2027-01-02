@@ -61,6 +61,8 @@ pub(super) struct OrganizationFile {
     pub(super) distributions: Vec<Distribution>,
     #[serde(default)]
     pub(super) technologies: BTreeMap<Spanned<String>, TechnologyEntry>,
+    #[serde(default)]
+    pub(super) order: OrderEntry,
 }
 
 #[derive(Debug, Deserialize)]
@@ -332,8 +334,15 @@ pub(super) struct TechnologyEntry {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct OrderEntry {
+    /// Applies to every view and to the README image. A profile names an organization as a whole.
     #[serde(default)]
     pub(super) projects: Vec<Spanned<String>>,
+    /// Deviating order of the release lines: projects, package groups or distributions.
+    #[serde(default)]
+    pub(super) release_lines: Vec<Spanned<String>>,
+    /// Technologies that lead their group, which is alphabetical otherwise.
+    #[serde(default)]
+    pub(super) technologies: Vec<Spanned<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -68,6 +68,22 @@ function validFeatured(state) {
         featured.every(id => projects.has(id));
 }
 
+/** Kinds of entries that each list of the display order may name. */
+const ORDERED = {
+    projects: ['project'], release_lines: ['project', 'publication', 'section'], technologies: ['technology'],
+};
+
+/** Every entry of the display order is named once. A section without public rows is absent from the snapshot. */
+function validOrder(state) {
+    const order = state.presentation?.order ?? {};
+    const known = new Set(state.nodes.map(node => node?.id));
+
+    return typeof order === 'object' && Object.entries(order).every(([name, ids]) =>
+        Object.hasOwn(ORDERED, name) && Array.isArray(ids) && new Set(ids).size === ids.length &&
+        ids.every(id => isText(id) && ORDERED[name].includes(id.split(':')[0]) &&
+            (id.startsWith('section:') || known.has(id))));
+}
+
 /** Only technology relationships carry a purpose, always as one short line. */
 function validPurpose(edge) {
     if (edge.purpose === undefined) return true;
@@ -95,7 +111,7 @@ function validatePresentation(state) {
         (handle != null && (!isText(handle) || !handle.isWellFormed())) ||
         (presentation?.publication_layout !== undefined &&
             !['legacy', 'compact', 'detailed'].includes(presentation.publication_layout)) ||
-        !validFeatured(state) ||
+        !validFeatured(state) || !validOrder(state) ||
         !optionalList(presentation?.main_stack, isText) ||
         !optionalList(presentation?.supporting_stack, isText) ||
         !optionalList(presentation?.platforms, isText) ||

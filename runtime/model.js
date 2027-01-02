@@ -159,11 +159,33 @@ function technologyLinks(edges, owners) {
 }
 
 /**
+ * Sort by the first position in each list of IDs. Unlisted entries follow in their present order.
+ * @param {object[]} entries Entries to sort.
+ * @param {(entry: object) => string[]} idsOf IDs under which a list can name an entry.
+ * @param {...string[]} lists Lists of graph IDs, the most important one first.
+ * @returns {object[]} Sorted copy.
+ */
+function arrange(entries, idsOf, ...lists) {
+    const ranks = lists.map(list => new Map(list.map((id, index) => [id, index])));
+    const keys = new Map(entries.map(entry => [entry, ranks.map(rank =>
+        Math.min(...idsOf(entry).map(id => rank.get(id) ?? rank.size)))]));
+
+    return entries.toSorted((left, right) => {
+        const [first, second] = [keys.get(left), keys.get(right)];
+        const index = first.findIndex((value, position) => value !== second[position]);
+
+        return index < 0 ? 0 : first[index] - second[index];
+    });
+}
+
+/**
  * Build the scene model.
  * @param {object} state Snapshot that passed the browser's validation.
+ * @param {object} [order] Display order, by default the one of the snapshot.
  * @returns {object} Domains, owners of satellites in list order, package families, technologies and a lookup by ID.
  */
-export function buildModel(state) {
+export function buildModel(state, order = state.presentation?.order) {
+    const { projects: sequence = [], release_lines: lines = [], technologies: leads = [] } = order ?? {};
     const edges = outgoing(state.edges);
     const byId = new Map(state.nodes.map(node => [node.id, node]));
     const entry = node => ({
@@ -173,26 +195,26 @@ export function buildModel(state) {
     const nodes = kind => state.nodes.filter(node => node.kind === kind).map(entry);
     const linked = (id, kind) => (edges.get(id) ?? []).filter(edge => edge.kind === kind)
         .map(edge => entry(byId.get(edge.to)));
-    const domains = nodes('domain').sort((left, right) =>
-        (left.scope === 'organization') - (right.scope === 'organization'));
-    const projects = nodes('project').map(project => ({
+    const projects = arrange(nodes('project'), project => [project.id], sequence).map(project => ({
         ...project, components: linked(project.id, 'component'), packages: [], sections: [],
     }));
+    const scopes = [...new Set(projects.map(project => `domain:${project.domain}`))];
+    const domains = arrange(nodes('domain'), domain => [domain.id], sequence.length ? scopes : [])
+        .sort((left, right) => (left.scope === 'organization') - (right.scope === 'organization'));
     const targets = new Map(projects.map(project => [project.id, { owner: project }]));
     const facts = new Map((state.packages ?? []).map(fact => [fact.id.toLowerCase(), fact]));
     const unowned = [];
-    const families = [];
+    const unsorted = [];
     const aliases = [];
-    const leading = new Map();
 
     for (const publication of nodes('publication')) {
         const project = familyProject(publication, projects);
         const owner = project ?? { ...publication, components: [], packages: [], sections: [] };
         const icons = publication.family_info?.package_icons ?? {};
-        const lines = releaseLines(state, publication.url ?? owner.url);
+        const releases = releaseLines(state, publication.url ?? owner.url);
         const iconOf = id => Object.hasOwn(icons, id) ? icons[id] : null;
         const packages = linked(publication.id, 'publishes').map(member =>
-            familyPackage(member, member.icon ?? iconOf(member.label), lines, facts));
+            familyPackage(member, member.icon ?? iconOf(member.label), releases, facts));
         const known = new Set(packages.map(member => member.label.toLowerCase()));
         const planned = (publication.family_info?.planned ?? []).filter(plan => !known.has(plan.id.toLowerCase()))
             .map(plan => plannedPackage(plan, iconOf(plan.id), owner));
@@ -204,19 +226,18 @@ export function buildModel(state) {
         if (!project) unowned.push(owner);
         else aliases.push([publication.id, project]);
 
-        families.push({
+        unsorted.push({
             id: publication.id, provider: 'nuget', name: owner.name, icon: owner.icon, text: publication.text,
-            domain: owner.domain, owner, packages: [...packages, ...planned], lines,
+            domain: owner.domain, owner, packages: [...packages, ...planned], lines: releases,
                 badges: publication.family_info?.badges ?? [],
         });
-        if (!leading.has(owner.domain)) leading.set(owner.domain, owner);
     }
 
     for (const section of state.sections ?? []) {
         const owner = section.project ? targets.get(`project:${section.project}`)?.owner ?? null : null;
         const packages = sectionPackages(section, owner?.icon ?? null);
 
-        families.push({
+        unsorted.push({
             id: `section:${section.id}`, provider: section.provider, name: section.label, icon: owner?.icon ?? null,
             text: owner?.text ?? '', domain: section.domain, owner, packages, lines: [], badges: [],
         });
@@ -226,9 +247,11 @@ export function buildModel(state) {
         owner.packages.push(...packages);
     }
 
+    const families = arrange(unsorted, ({ id, owner }) => owner ? [id, owner.id] : [id], lines, sequence);
+
     for (const family of families) family.downloads = sumDownloads(family.packages);
 
-    const owners = listOrder([...projects, ...unowned], domains, leading);
+    const owners = [...projects, ...unowned];
     let remaining = MAX_SATELLITES;
 
     for (const owner of owners) {
@@ -249,7 +272,7 @@ export function buildModel(state) {
     const personal = new Set(domains.filter(domain => domain.scope !== 'organization')
         .flatMap(domain => edges.get(domain.id) ?? [])
         .filter(edge => edge.kind === 'affinity').map(edge => edge.to));
-    const technologies = nodes('technology').map(technology => {
+    const technologies = arrange(nodes('technology').map(technology => {
         const links = technologyLinks(edges.get(technology.id) ?? [], targets);
         const uses = [...new Set(links.map(link => link.owner.id))];
         const layer = LAYERS.findIndex(([, tags]) => tags.includes(technology.tags?.[0]));
@@ -257,7 +280,8 @@ export function buildModel(state) {
         return {
             ...technology, links, uses, personal: personal.has(technology.id), layer: layer < 0 ? TOOLING : layer,
         };
-    }).sort((left, right) => left.layer - right.layer || left.name.localeCompare(right.name, 'en'));
+    }).sort((left, right) => left.name.localeCompare(right.name, 'en')), item => [item.id], leads)
+        .sort((left, right) => left.layer - right.layer);
 
     const interests = nodes('interest');
     const lookup = new Map([
@@ -269,31 +293,4 @@ export function buildModel(state) {
         domains, owners, families, technologies, interests, byId: lookup,
         downloads: sumDownloads(families.flatMap(family => family.packages)),
     };
-}
-
-/** Order the owners of one domain from the top, so each keeps its side of the hub in the README artwork. */
-export function ringOrder(entries, domain) {
-    const owners = entries.filter(owner => owner.domain === domain.domain);
-    if (domain.scope !== 'organization') return owners;
-
-    const turn = Math.PI * 2;
-    const angle = owner =>
-        (Math.atan2(domain.y - owner.y, owner.x - domain.x) - Math.PI / 2 + 2 * turn + .2) % turn;
-
-    return owners.sort((left, right) => angle(left) - angle(right));
-}
-
-/**
- * Keep the profile order, but let each organization fill its places clockwise around its ring.
- * The project with the first package family leads.
- */
-function listOrder(owners, domains, leading) {
-    const next = new Map(domains.filter(domain => domain.scope === 'organization').map(domain => {
-        const ring = ringOrder(owners, domain).reverse();
-        const start = Math.max(0, ring.indexOf(leading.get(domain.domain)));
-
-        return [domain.domain, [...ring.slice(start), ...ring.slice(0, start)].values()];
-    }));
-
-    return owners.map(owner => next.get(owner.domain)?.next().value ?? owner);
 }

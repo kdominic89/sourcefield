@@ -44,7 +44,9 @@ pub enum ConfigError {
 /// Parsing rejects invalid public text and references. A file in the current format with imports
 /// is complete only together with them, so it needs [`crate::load_profile`] instead.
 pub fn load_config(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
-    let (config, _) = crate::load_profile(path)?.resolve(&mut [])?;
+    let (mut config, _) = crate::load_profile(path)?.resolve(&mut [])?;
+
+    crate::organizations::place_remaining(&mut config, &Default::default())?;
 
     Ok(config)
 }

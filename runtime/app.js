@@ -102,8 +102,8 @@ async function fetchPublished() {
 }
 
 /** Everything that can fail runs before anything on the page is replaced. */
-function prepareModel(state) {
-    const model = buildModel(state);
+function prepareModel(state, order = state.presentation?.order) {
+    const model = buildModel(state, order);
     for (const definition of Object.values(state.icons ?? {})) drawIcon(definition, 'dark', 'none');
 
     return model;
@@ -293,7 +293,8 @@ function withPresentArtwork(state) {
  */
 function showState(source, choice = null) {
     const state = choice ? withPresentArtwork(source) : source;
-    const model = choice ? prepareModel(state) : app.publishedModel;
+    const model = choice ? prepareModel(state, state.presentation?.order ?? app.published.presentation?.order) :
+        app.publishedModel;
 
     app.state = state;
     app.archive = choice?.value ?? '';

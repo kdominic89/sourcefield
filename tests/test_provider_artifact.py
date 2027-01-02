@@ -14,7 +14,7 @@ from support import ROOT, temporary_workspace
 import validate_artifact as validator
 from sourcefield_tools import captures
 from sourcefield_tools.distributions import validate_destination, validate_section_readme
-from sourcefield_tools.observations import validate_projection_inputs, validate_snapshot
+from sourcefield_tools.observations import release_rank, validate_projection_inputs, validate_snapshot
 
 
 def section() -> dict:
@@ -311,6 +311,26 @@ class DistributionChecks(unittest.TestCase):
         }.items():
             with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
                 validator.validate_technology_links(config, changed)
+
+    def test_display_order(self):
+        """The published order is the configured one and names only existing entries."""
+        # Arrange
+        ids = {"project:one", "project:two", "technology:rust"}
+        order = {"projects": ["project:two", "project:one"], "release_lines": ["section:npm"]}
+
+        # Act
+        validator.validate_order(order, order, ids)
+        validator.validate_order({}, {}, ids)
+
+        # Assert
+        for name, changed, expected in (
+            ("missing", {}, order),
+            ("changed", dict(order, projects=["project:one", "project:two"]), order),
+            ("repeated", {"projects": ["project:one"] * 2}, {"projects": ["project:one"] * 2}),
+            ("unknown", {"projects": ["project:absent"]}, {"projects": ["project:absent"]}),
+        ):
+            with self.subTest(name), self.assertRaises((AssertionError, SystemExit)):
+                validator.validate_order(changed, expected, ids)
 
     def test_archived_links(self):
         """Archived technologies may lead to any public site, everything else only to its publication."""
@@ -704,6 +724,28 @@ def projected(*cases: tuple[str, str, str | None, dict], group: str = "", author
     validate_projection_inputs(config, state, snapshot)
 
     return [section["rows"][0] for section in state["sections"]]
+
+
+class SectionOrder(unittest.TestCase):
+    """Provider sections follow the display order instead of their declaration."""
+
+    def test_sections(self):
+        """Release lines decide first, then the projects."""
+        for order, expected in (
+            ({}, ["npm", "go"]),
+            ({"projects": ["project:b", "project:a"]}, ["go", "npm"]),
+            ({"projects": ["project:b", "project:a"], "release_lines": ["section:npm"]}, ["npm", "go"]),
+        ):
+            with self.subTest(order=order):
+                # Arrange
+                config = {"presentation": {"order": order}}
+                bindings = [{"id": "npm", "project": "a"}, {"id": "go", "project": "b"}]
+
+                # Act
+                result = sorted(bindings, key=lambda binding: release_rank(config, binding))
+
+                # Assert
+                self.assertEqual([binding["id"] for binding in result], expected)
 
 
 def signed_listing() -> dict:

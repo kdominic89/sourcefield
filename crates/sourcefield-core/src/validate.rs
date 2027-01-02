@@ -568,6 +568,9 @@ fn validate_configuration(
     crate::connections::validate_featured(&config.presentation.featured, |id| {
         !resolved || ids.contains(id)
     })?;
+    crate::connections::validate_order(&config.presentation.order, |id| {
+        !resolved || ids.contains(id)
+    })?;
 
     crate::surface_labels::validate_surface_labels(config)?;
 

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::files::{HubEntry, LayoutEntry, OrderEntry, PlaceEntry, Point, SlotEntry};
+use super::order::Order;
 use super::origins::{Origin, Recorder};
 use super::source::Source;
 use crate::{Config, ConfigError, ConnectionControls, OrganizationManifest, ProfileVariant};
@@ -10,7 +11,7 @@ use crate::{Config, ConfigError, ConnectionControls, OrganizationManifest, Profi
 /// Display order and places, which are written independently of each other.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Layout {
-    order: Vec<Named<()>>,
+    order: Order,
     hubs: Vec<Named<HubEntry>>,
     projects: Vec<Named<PlaceEntry>>,
     groups: BTreeMap<String, Point>,
@@ -32,20 +33,13 @@ struct Member {
     /// Position among the projects of the profile itself.
     own: Option<usize>,
     at: Option<Point>,
+    in_readme: bool,
 }
 
 impl Layout {
     pub(super) fn read(order: OrderEntry, entry: LayoutEntry, source: &Source<'_>) -> Self {
         Self {
-            order: order
-                .projects
-                .into_iter()
-                .map(|name| Named {
-                    line: source.line(name.span()),
-                    id: name.into_inner(),
-                    value: (),
-                })
-                .collect(),
+            order: Order::read(order, source),
             hubs: entry
                 .hubs
                 .into_iter()
@@ -79,6 +73,7 @@ impl Layout {
         organizations: &[OrganizationManifest],
         record: &mut Recorder,
     ) -> Result<(), ConfigError> {
+        config.presentation.order = self.order.resolve(config, organizations)?;
         let members = self.members(config, fixed, organizations)?;
 
         self.hubs(config, organizations)?;
@@ -98,7 +93,8 @@ impl Layout {
                 .map(|item| &item.value);
             let fixed = adjusted.and_then(|item| item.at).or(member.at);
             let slot = match (fixed, hub) {
-                (None, Some(hub)) => {
+                // The places belong to the README image, so only projects shown there take one.
+                (None, Some(hub)) if member.in_readme => {
                     let position = taken.entry(&member.owner).or_default();
                     *position += 1;
                     hub.slots.get(*position - 1)
@@ -106,7 +102,7 @@ impl Layout {
                 _ => None,
             };
 
-            place(config, member, fixed, slot, hub, adjusted, record)?;
+            place(config, member, fixed, slot, hub, adjusted, record);
         }
 
         for (id, at) in &self.groups {
@@ -123,7 +119,7 @@ impl Layout {
         Ok(())
     }
 
-    /// Named projects lead. The others follow in the order of their files, own projects first.
+    /// Every project in display order.
     fn members(
         &self,
         config: &Config,
@@ -137,6 +133,7 @@ impl Layout {
                 at: fixed.get(&id).copied(),
                 owner: project.domain.clone(),
                 own: Some(index),
+                in_readme: project.show_in_readme,
                 id,
             }
         });
@@ -146,6 +143,7 @@ impl Layout {
                 owner: organization.id.clone(),
                 own: None,
                 at: None,
+                in_readme: project.show_in_readme,
             })
         });
         let mut members: Vec<_> = own.chain(imported).collect();
@@ -160,21 +158,7 @@ impl Layout {
             }
         }
 
-        for (place, name) in self.order.iter().enumerate() {
-            let found = members
-                .iter()
-                .position(|member| names(variant, &name.id, &member.id))
-                .ok_or_else(|| unknown("project", name))?;
-
-            if found < place {
-                return Err(ConfigError::Authored {
-                    line: name.line,
-                    message: format!("project \"{}\" appears twice in the order", name.id),
-                });
-            }
-
-            members[place..=found].rotate_right(1);
-        }
+        members.sort_by_key(|member| config.presentation.order.project_rank(&member.id));
 
         Ok(members)
     }
@@ -258,7 +242,7 @@ fn place(
     hub: Option<&HubEntry>,
     adjusted: Option<&PlaceEntry>,
     record: &mut Recorder,
-) -> Result<(), ConfigError> {
+) {
     let key = format!("project:{}", member.id);
     let path = format!("layout.{}", member.id);
     let at = record.optional(&format!("{path}.at"), fixed, || slot.map(|slot| slot.at));
@@ -284,16 +268,20 @@ fn place(
     if let Some(index) = member.own {
         let project = &mut config.projects[index];
 
-        project.anchor = at.ok_or_else(|| {
-            crate::ValidationError::InvalidValue(format!(
-                "project \"{}\" has no free place; add one to [[layout.hubs]] or write `at`",
-                member.id
-            ))
-        })?;
+        project.anchor = at.unwrap_or_else(|| {
+            config.layout.unplaced.push(member.id.clone());
+
+            // Composition measures from the owner once every other position is known.
+            config
+                .domains
+                .iter()
+                .find(|domain| domain.id == member.owner)
+                .map_or([0.0; 2], |domain| domain.anchor)
+        });
         project.radius = size;
         project.weight = weight.unwrap_or(project.weight);
 
-        return Ok(());
+        return;
     }
 
     if let Some(at) = at {
@@ -307,8 +295,6 @@ fn place(
     if let Some(weight) = weight {
         config.layout.weights.insert(key, weight);
     }
-
-    Ok(())
 }
 
 fn unknown<T>(kind: &str, name: &Named<T>) -> ConfigError {

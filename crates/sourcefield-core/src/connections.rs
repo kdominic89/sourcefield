@@ -174,6 +174,37 @@ pub(crate) fn validate_featured(
     }
 }
 
+/// Every entry of the display order is a distinct graph ID of a suitable kind.
+pub(crate) fn validate_order(
+    order: &crate::DisplayOrder,
+    known: impl Fn(&str) -> bool,
+) -> Result<(), ValidationError> {
+    for (ids, kinds) in [
+        (&order.projects, &["project:"][..]),
+        (
+            &order.release_lines,
+            &["project:", "publication:", "section:"],
+        ),
+        (&order.technologies, &["technology:"]),
+    ] {
+        let mut seen = BTreeSet::new();
+
+        for id in ids {
+            // A section without any public row is absent from the graph.
+            if !kinds.iter().any(|kind| id.starts_with(kind))
+                || !seen.insert(id)
+                || !(id.starts_with("section:") || known(id))
+            {
+                return Err(ValidationError::InvalidValue(format!(
+                    "invalid entry in the display order: {id}"
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Repeat the checks on a detached state, which has no configuration to consult.
 pub(crate) fn validate_state_connections(state: &ProfileState) -> Result<(), ValidationError> {
     validate_featured(&state.presentation.featured, |id| {
@@ -181,6 +212,9 @@ pub(crate) fn validate_state_connections(state: &ProfileState) -> Result<(), Val
             .nodes
             .iter()
             .any(|node| node.kind == NodeKind::Project && node.id == id)
+    })?;
+    validate_order(&state.presentation.order, |id| {
+        state.nodes.iter().any(|node| node.id == id)
     })?;
 
     for edge in &state.edges {

@@ -148,11 +148,10 @@ impl<'a> Footprint<'a> {
                 .all(|label| label.left >= 0.0 && label.right <= width)
     }
 
-    /// Check an automatic project against one reserved node in its owning region.
-    pub(crate) fn clears(&self, other: &Self, project_gap: f32) -> bool {
+    /// Check an automatic project against one reserved node and the distance that it demands.
+    pub(crate) fn clears(&self, other: &Self, gap: f32) -> bool {
         let dx = self.disk.x - other.disk.x;
         let dy = self.disk.y - other.disk.y;
-        let gap = if other.disk.project { project_gap } else { 0.0 };
 
         dx.hypot(dy) >= self.disk.radius + other.disk.radius + gap
             && self.labels().all(|label| {
@@ -161,8 +160,60 @@ impl<'a> Footprint<'a> {
             && other.labels().all(|label| !label.intersects(&self.disk))
     }
 
+    /// The whole area of an entry with the text below its title.
+    pub(crate) fn room(&self, width: f32, stack: &[String]) -> Room {
+        let scale = width / 1800.0;
+        let [half, text] = if self.disk.project {
+            // Summaries wrap at a fixed width, but the stack stays on one monospaced line.
+            let stack = stack.join(" / ").chars().count() as f32 * 8.4 / 2.0;
+
+            [stack.max(130.0) * scale, 82.0 * scale]
+        } else {
+            [0.0, 46.0 * scale]
+        };
+        let half = half.max(self.disk.radius) + 8.0 * scale;
+
+        Room {
+            left: self.title.left.min(self.disk.x - half),
+            right: self.title.right.max(self.disk.x + half),
+            top: self.disk.y - self.disk.radius - 16.0 * scale,
+            bottom: self.bottom() + text,
+        }
+    }
+
     fn labels(&self) -> impl Iterator<Item = &LabelBox<'a>> {
         std::iter::once(&self.title).chain(&self.prefix)
+    }
+}
+
+/// Area that an automatically placed project leaves to others.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Room {
+    left: f32,
+    right: f32,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+}
+
+impl Room {
+    pub(crate) fn at(self, [x, y]: [f32; 2]) -> Self {
+        Self {
+            left: self.left + x,
+            right: self.right + x,
+            top: self.top + y,
+            bottom: self.bottom + y,
+        }
+    }
+
+    pub(crate) fn fits_width(&self, width: f32) -> bool {
+        self.left >= 0.0 && self.right <= width
+    }
+
+    pub(crate) fn clears(&self, other: &Self) -> bool {
+        self.right <= other.left
+            || self.left >= other.right
+            || self.bottom <= other.top
+            || self.top >= other.bottom
     }
 }
 
@@ -193,6 +244,7 @@ pub(crate) fn validate_surface_labels(config: &Config) -> Result<(), ValidationE
     let projects = config
         .projects
         .iter()
+        .filter(|project| !config.layout.unplaced.contains(&project.id))
         .map(|project| Footprint::project(config, project));
 
     for footprint in hubs.chain(projects) {

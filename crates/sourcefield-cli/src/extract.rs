@@ -573,6 +573,7 @@ fn split_with_lookup(
     });
 
     let manifest = OrganizationManifest {
+        order: Default::default(),
         icon: domain
             .icon
             .as_ref()

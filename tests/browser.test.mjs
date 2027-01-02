@@ -369,10 +369,19 @@ function connectedState() {
     state.edges = [{
         from: 'technology:sql', to: 'project:kit', kind: 'targets', weight: 0.35, purpose: 'Supported <server>',
     }, { from: 'technology:sql', to: 'project:kit', kind: 'integrates', weight: 0.35 }];
-    state.presentation = { featured: ['project:kit'] };
+    state.presentation = {
+        featured: ['project:kit'],
+        order: { projects: ['project:kit'], release_lines: ['section:hidden'], technologies: ['technology:sql'] },
+    };
 
     return state;
 }
+
+test('the browser accepts an order that names a section without public rows', async () => {
+    const harness = await browserHarness();
+
+    assert.doesNotThrow(() => harness.evaluate('validateState')(connectedState()));
+});
 
 for (const [name, tamper] of [
     ['purpose on ownership', state => { state.edges[0].kind = 'contains'; }],
@@ -381,6 +390,10 @@ for (const [name, tamper] of [
     ['long purpose', state => { state.edges[0].purpose = 'x'.repeat(81); }],
     ['unknown featured project', state => { state.presentation.featured = ['project:absent']; }],
     ['featured domain', state => { state.presentation.featured = ['domain:one']; }],
+    ['unknown project in the order', state => { state.presentation.order.projects = ['project:absent']; }],
+    ['repeated project in the order', state => { state.presentation.order.projects.push('project:kit'); }],
+    ['technology among the projects', state => { state.presentation.order.projects = ['technology:sql']; }],
+    ['unknown list in the order', state => { state.presentation.order.domains = ['domain:one']; }],
     ['repeated featured project', state => { state.presentation.featured.push('project:kit'); }],
 ]) {
     test(`the browser rejects ${name}`, async () => {

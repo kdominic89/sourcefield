@@ -891,6 +891,9 @@ pub struct PresentationConfig {
     /// Leading projects as complete graph IDs, in display order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub featured: Vec<String>,
+    /// Resolved display order, which no view derives from coordinates.
+    #[serde(default, skip_serializing_if = "DisplayOrder::is_empty")]
+    pub order: DisplayOrder,
     /// Primary technology labels in authored display order.
     #[serde(default)]
     pub main_stack: Vec<String>,
@@ -909,6 +912,58 @@ pub struct PresentationConfig {
     /// User-approved hardware descriptions in display order.
     #[serde(default)]
     pub hardware: Vec<HardwareConfig>,
+}
+
+/// Display order as complete graph IDs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayOrder {
+    /// Every configured project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+    /// Projects, publications and sections that lead the release lines. The others follow the
+    /// order of the projects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_lines: Vec<String>,
+    /// Technologies that lead their group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub technologies: Vec<String>,
+}
+
+impl DisplayOrder {
+    /// Omit the field from profiles in the earlier format, so their hashes stay the same.
+    pub fn is_empty(&self) -> bool {
+        self.projects.is_empty() && self.release_lines.is_empty() && self.technologies.is_empty()
+    }
+
+    /// Sort key of a project. Unknown projects come last.
+    pub(crate) fn project_rank(&self, id: &str) -> usize {
+        rank(&self.projects, &[format!("project:{id}")])
+    }
+
+    /// Sort key of a publication, which shares its ID with the project that it belongs to.
+    pub(crate) fn publication_rank(&self, id: &str) -> (usize, usize) {
+        self.release_rank(&[format!("publication:{id}"), format!("project:{id}")])
+    }
+
+    /// Sort key of a provider section and the project that it belongs to.
+    pub(crate) fn section_rank(&self, id: &str, project: Option<&str>) -> (usize, usize) {
+        let mut ids = vec![format!("section:{id}")];
+        ids.extend(project.map(|project| format!("project:{project}")));
+
+        self.release_rank(&ids)
+    }
+
+    fn release_rank(&self, ids: &[String]) -> (usize, usize) {
+        (rank(&self.release_lines, ids), rank(&self.projects, ids))
+    }
+}
+
+fn rank(order: &[String], ids: &[String]) -> usize {
+    order
+        .iter()
+        .position(|entry| ids.contains(entry))
+        .unwrap_or(order.len())
 }
 
 /// User-supplied private hardware description.
@@ -998,6 +1053,9 @@ pub struct LayoutConfig {
     /// Explicit centers keyed by fully scoped graph node identifiers.
     #[serde(default)]
     pub overrides: std::collections::BTreeMap<String, [f32; 2]>,
+    /// Projects that still need a free place, in display order. Composition places them.
+    #[serde(skip)]
+    pub(crate) unplaced: Vec<String>,
 }
 
 /// A canonical organization source selected by the consumer.

@@ -273,6 +273,9 @@ pub(crate) fn project_sections(
         });
     }
 
+    let order = &config.presentation.order;
+    result.sort_by_key(|section| order.section_rank(&section.id, section.project.as_deref()));
+
     Ok(result)
 }
 

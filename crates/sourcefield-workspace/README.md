@@ -69,7 +69,7 @@ The destination must be new and outside the source. It contains:
 | Missing profile variant | Explicit command variant | No inference from current observations |
 | Org maintainer username/role | Maintainer object | Same identity/role; GitHub URL derived from recorded validated handle |
 | Unversioned history index | `schema_version = 3` | References, counts, hashes and timestamps unchanged and checked |
-| Config `version = 1` | `schema_version = 1` | All TOML values preserved apart from explicit field mappings |
+| Config `version = 1` | `schema_version = 1` | All TOML values preserved apart from explicit field mappings; `sourcefield config upgrade` then writes version 3 |
 | Known legacy package labels | Explicit label configuration | Records the previous renderer rules |
 | Observed snapshots | `schema_version = 1` | No fresh observations or fabricated historical values |
 | Runtime/assets | Exact original bytes | Matching recovery copies retained |

@@ -5,7 +5,7 @@
 Authored TOML and explicit organization imports are validated into one shared configuration.
 A refresh resolves each remote import once to a commit, collects approved account and publication observations
 and records their provenance. A replay reads captured inputs without refreshing them. Stable layout
-assignments and authored overrides feed the graph, SVG, README and browser projections.
+assignments and configured places feed the graph, SVG, README and browser projections.
 
 The CLI prepares every output inside one candidate transaction. Runtime files, current state,
 observations, imported facts, history and explicitly selected README changes are validated before
@@ -22,6 +22,9 @@ push or deploy. Consumer automation publishes an already validated candidate.
   The orbital module validates authored curve handles and derives radial endpoints. Family
   discovery happens before publication layout so new releases and retained plans share one
   measured canvas. The renderer reuses a borrowed family index across all three SVG variants.
+  The authoring module reads the files that people write, fills in everything that follows from them
+  and records where each value comes from. The resolved configuration has no such gaps, so no other
+  module knows the file format. `catalog.toml` lists the known technologies.
 - `sourcefield-collector`: scoped public collection and bounded discovery.
   Its release policy reader admits literal branch targets without evaluating build logic.
   Authenticated reads check public visibility and repository identity on both sides of
@@ -103,15 +106,16 @@ replay have distinct provenance. Tokens are process inputs and never persisted w
 ## Version boundaries
 
 CLI release versions, configuration schema versions and generated state schema versions serve
-different contracts. Configuration and snapshot readers support schemas 1 and 2. State and history
+different contracts. People write configuration schema 3, and only `config upgrade` reads 1 and 2.
+Recorded resolved configurations and snapshots use schemas 1 and 2. State and history
 readers support 3 and 4, and one history can contain both. Lines of the history file have a format
 version of their own. Earlier formats require the migration tool. Unknown schemas fail before promotion.
 The release lock binds CLI, browser runtime, workflow source and artifact digests to one source commit.
 
 ## Technology connections
 
-Technology relationships are graph edges with one of three roles. Plain references and authored
-connections produce the same edges, and a connection can add a purpose or point at a NuGet package.
+Technology relationships are graph edges with one of three roles. An entry can add a purpose or
+point at a NuGet package.
 The core resolves package scopes after discovery and drops those without a published package. SVG
 routes ignore added edges. The browser shows all three roles in the details. The Python reader
 compares every authored role and purpose with the edges.

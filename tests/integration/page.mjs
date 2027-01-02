@@ -503,6 +503,8 @@ async function checkEmptySections(context, base, state) {
         presentation: { publication_layout: state.presentation?.publication_layout },
         edges: state.edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)),
     } }));
+    // Changes of recorded days would fill the activity section.
+    await page.route('**/history.jsonl', route => route.fulfill({ body: '' }));
     await page.goto(base);
     await page.waitForSelector('.dock:not([inert])');
 

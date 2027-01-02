@@ -5,6 +5,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod documentation;
+
 const PROFILE: &str = r#"schema_version = 3
 
 [profile]

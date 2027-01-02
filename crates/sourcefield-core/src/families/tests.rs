@@ -400,35 +400,6 @@ fn pending_id_must_not_appear_in_detached_observations() {
 }
 
 #[test]
-fn family_documentation_parses_as_an_organization_publication() {
-    // Arrange
-    let example = include_str!("../../../../docs/families.md")
-        .split_once("## Legacy NuGet families")
-        .unwrap()
-        .1
-        .split_once("```toml\n")
-        .unwrap()
-        .1
-        .split_once("```")
-        .unwrap()
-        .0;
-    let header = include_str!("../../fixtures/earlier/organization.toml")
-        .split_once("[[publications]]")
-        .unwrap()
-        .0;
-
-    // Act
-    let manifest = crate::parse_organization(&format!("{header}{example}")).unwrap();
-
-    // Assert
-    let family = manifest.publications[0].family_info.as_ref().unwrap();
-
-    assert_eq!(family.planned[0].id, "Example.Database.Sqlite");
-    assert_eq!(family.badges.len(), 2);
-    assert_eq!(family.icon_references().count(), 2);
-}
-
-#[test]
 fn a_planned_only_family_has_no_download_total() {
     // Arrange
     let mut config = mixed_family();

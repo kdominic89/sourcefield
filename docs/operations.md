@@ -1,20 +1,34 @@
 # Generation, migration and recovery
 
-## Rolling out layered icons and package families
+## Upgrade to version 0.4.0
 
-Upgrade each importer to a matching generator and runtime before publishing a shared manifest
-with new fields. Pin the previous manifest revision while staging the upgrade. A canonical
-manifest is limited to 1 MiB, with up to 32 selected imports and 8 MiB across their raw inputs,
-including icon files. One organization can use up to 256 icon files.
-Use a clean checkout so ignored runtime files from a previous installation cannot conflict with
-generated ownership. Check local previews in both layouts with `--offline`, then repeat with
-`--offline --locked` and compare the resulting assets. Use `--strict-live` to refresh remote
-imports and confirm newly released packages.
+Version 0.4.0 reads only configuration with `schema_version = 3` and keeps the history in one file.
 
-Enable [release lines](families.md#release-lines) in the shared manifest only after both
-consumers can read the field. Refresh each consumer once to populate the new evidence.
-A locked replay keeps its previously recorded inputs. Old captures cannot supply the new
-policy, so preview the change with a fresh capture or explicit offline fixture.
+1. Keep the previous revision of the repository with its lock, workflow, configuration, captures,
+   output and history. A rollback restores all of it together, because earlier versions cannot read
+   the new files.
+2. Start with an organization that other profiles import. Profiles on earlier versions cannot read
+   its new file, so let them import the previous commit with `ref` until they are upgraded.
+3. Install the matching CLI and browser files, then
+   [convert the configuration](#convert-earlier-configuration-files).
+4. Select the release and its workflow in the [lock](distribution.md).
+5. Generate with `--offline`, repeat with `--offline --locked` and compare the files. A profile with
+   an import from another repository needs a live refresh instead, after the organization has
+   published its new file. Its last capture still contains the earlier format.
+6. Check scripts, tests and instructions of your own that read the configuration, `index.json`,
+   `timeline.json` or single states of the history.
+
+The first run converts the history. The order of projects on the page and in the README can change,
+because both now use the [configured order](configuration.md#order).
+
+## Shared organizations
+
+Upgrade every profile before its organization uses fields of a newer version. An organization file
+is limited to 1 MiB. A profile can import up to 32 organizations with 8 MiB together, including
+icons. One organization can use up to 256 icon files.
+
+A project needs the [policy file](families.md#release-lines) before its release lines appear. Without
+it, set `release_lines = false` or the refresh reports a missing source.
 
 If a refresh reports `github:release-policy:owner/repository=Missing`, check public visibility,
 the exact repository name, access to the default branch's policy and each active branch's
@@ -30,34 +44,16 @@ back to the highest listed prerelease on that major. Cached versions can fill a 
 observation only when its owner, active major and targets still match. Without a usable
 policy the ordinary package view remains available with a missing source status.
 
-After upgrading from 0.2.0, run a live refresh to collect prereleases. Offline generation uses
-the captured line evidence. A package head alone cannot reconstruct the registry history.
-Version 0.2.0 rejects prerelease entries in line maps, including those in history archives.
+Never edit the recorded history to bypass validation.
 
-Keep the previous consumer revision, pins, captures and history together. Older readers reject
-unknown fields in configurations and stored states. A rollback must restore a compatible set
-including the shared manifest revision. Never edit generated archives to bypass validation.
+An error in a local organization file names the import and the line. Remote and replayed files give a
+general error. Messages never contain text of the file.
 
-A syntax error in a local organization manifest identifies the import and, when available, the
-line and column. Remote and replayed inputs keep a generic error. Diagnostics omit manifest text.
+A placement error names the project. A radius must be finite and
+between 1 and 200 inclusive. If a label cannot fit even in the middle column, shorten its
+name or prefix. If no place is free, check the occupied positions and sizes instead.
 
-For imported projects, check the project ID in the placement error. A radius must be finite and
-between 1 and 200 inclusive. If a label cannot fit even in the middle column, shorten its surface
-label or prefix. If the grid has no free slot, check the occupied positions and radii instead.
-
-## Upgrade to distribution sections
-
-1. Save a complete consumer revision including its lock, workflow, manifests, configuration,
-   assets, history and browser runtime. Pin any moving import to a compatible source for rollback.
-2. Upgrade the generator and runtime together. Upgrade readers before a shared manifest starts
-   emitting schema 2. Profiles on 0.2.0 can upgrade directly or via 0.2.1 using compatible inputs.
-   Refresh online for missing prerelease evidence. Existing schema 1 configuration remains valid.
-3. Add [sections](providers.md) with schema 2. A capture with distribution observations uses
-   snapshot 2. A projected state with sections uses schema 4. The history keeps
-   the schema of every recorded state. Verify the current view,
-   navigate both kinds of state and run validation and locked replay before publishing.
-4. On rollback restore the complete previous revision and its import bindings. A 0.2.x generator
-   cannot replay a schema 2 distribution configuration or open a history with both kinds.
+## Recovery from a failed source
 
 Permissive online recovery requires a matching observation younger than 36 hours at the time
 of refresh. HTTP `max-age` governs response freshness. A shorter provider deadline or an
@@ -218,8 +214,8 @@ Remote organization imports fail closed independently of observation collection.
 must resolve and load every required remote import successfully, even without `--strict-live`.
 A dated GitHub/NuGet observation fallback does not authorize stale imported configuration or silently
 remove a failed organization. The error identifies the failed import. `--offline` uses available captured
-remote imports, including their icons, without network access; absent required captures fail. `--offline --locked` additionally
-checks the recorded authored inputs, capture digests and generator identity before replay. Neither mode
+remote imports, including their icons, without network access; absent required captures fail.
+`--offline --locked` additionally checks the recorded authored inputs, capture digests and generator identity before replay. Neither mode
 fabricates missing import content or treats a remote failure as permission to replace configuration.
 
 The first online run with a remote import downloads each icon file with one request. Later runs
@@ -256,13 +252,18 @@ Notes name the intended differences: a technology that several owners use become
 page and the README table share one order. Icons that packages derive from their project get new
 names but keep their drawing.
 
+The command takes over what the earlier file says, even where it could now be left out. Shorten the
+result afterwards, for example with [places](configuration.md#places-in-the-readme-image) instead of
+single positions, and compare the output.
+
 Run a live refresh afterwards. Saved output belongs to the earlier format and cannot be replayed.
 
 ## One-time migration
 
 Use `sourcefield migrate --source OLD --destination NEW --variant personal` or `organization`.
 The destination is a new migration directory containing `output/` and recovery material. The source
-remains unchanged. Inventory current state,
+remains unchanged. Afterwards [convert the configuration](#convert-earlier-configuration-files) in
+`output/`, because this command writes version 1. Inventory current state,
 source snapshots, history indexes and archives first. Review the report and per-file digests against
 semantic facts, timestamps, identities, maintainer information and reference coverage. Already
 converted inputs must remain identifiable; unknown formats are errors, not guessed conversions.
@@ -278,42 +279,6 @@ intervening prose fail with a diagnostic. Already marked sections remain unchang
 generation requires one complete pair per section. The two ranges may appear in either order,
 but must be disjoint. A nested or crossed pair stops generation before any README is replaced.
 
-## Updating repository captions
-
-Caption wording and count source belong in profile configuration or the owning canonical organization
-manifest; see [repository captions](configuration.md#repository-captions) for the typed fields and
-count semantics. Configure an imported organization once in its manifest so both profile variants
-receive the same definition. A selected-project caption counts approved visible project entries;
-an owner caption uses available owner observations and the existing private publication authorization.
-Missing observations remain unknown, including every organization's private owner total.
-
-Repository captions are supported starting with `v0.1.2`; `v0.1.1` cannot parse the fields. When
-upgrading an older consumer, select a supporting release, adopt its matched CLI/runtime and workflow
-pin, and regenerate.
-Upgrade every importer before publishing new fields to a shared canonical manifest; an old consumer
-tracking `main` rejects them. For the personal and organization pair, first upgrade the personal
-consumer while the canonical manifest remains compatible. Then upgrade the organization consumer and
-publish its caption setting; the personal consumer adopts it on its next normal refresh.
-
-Subsequent caption edits use the same supported generator: update the owned configuration, then run
-the normal refresh or offline preview. They need neither another generator release nor a new
-consumer installation or pin.
-
-For a rollback to `v0.1.1`, restore a complete compatible profile revision: authored configuration,
-captured imports, generated output, history and matching CLI/runtime and workflow pins. The older
-parser rejects `Node.repository_caption` in states and history too. Generation loads existing history
-before publishing, even with `--no-history`, so it cannot rewrite a newer history in place. Repinning
-only the CLI/runtime or removing only authored caption fields is insufficient. Before a live refresh,
-replace any remote import tracking an incompatible `main` manifest with a compatible revision.
-
-Normal generation resolves current local canonical content; a live refresh fetches the configured
-remote ref, while an offline preview uses its captured remote content. A pinned canonical commit
-requires an explicit ref change before its newer content can be selected. Authored profile edits
-invalidate the previous generation record. Regenerate to adopt edited canonical content into a new
-record; validation and locked replay consume the captured definition without consulting newer source
-manifests. Offline preview cannot authorize new private observations. Preserve the current capture
-and history through the existing transaction and generation rules.
-
 ## Organization extraction
 
 Use `sourcefield extract-organization --config PATH --organization ID --destination NEWDIR`
@@ -321,17 +286,15 @@ to extract one organization into canonical content. Add `--assets PATH` when its
 and layout are outside the default `assets` directory; this path is relative to `--root`, as for
 `generate`. The destination must be new. Extraction reads local manifests and existing remote captures
 offline, validates the complete composition, and emits `profile.toml` and `organization.toml` with an
-`icons` directory while retaining consumer-owned positions, radii and weights.
+`icons` directory. The profile keeps its positions, sizes and weights.
 
 Only the selected organization becomes the new local `organization.toml` import. Other imports
-retain their order, source declarations and shared technology bindings. Retained relative local
-paths are rebased to the original live files from the new profile directory; those files are not
+retain their order and sources. Retained relative local paths are rebased to the original live files from the new profile directory; those files are not
 copied or frozen. Subsequent canonical changes remain visible to normal generation. Remote
 repository/ref declarations and their captured commit, repository identity, digest and manifest bytes
 are preserved. Extracting an already imported organization retains its complete canonical manifest,
-including local IDs and definitions that no project currently uses. Inline extraction copies its
-optional repository-caption source and labels into that manifest; unrelated inline domains retain
-their own settings. There is no consumer-side copy of the extracted organization's caption policy.
+including definitions that no project currently uses. Extracting an owner of the profile moves its
+caption and the icons that it uses. Other owners keep their own settings.
 
 The export also includes `<assets>/import-capture.json` and `<assets>/layout.json` as owned generated
 inputs. Use the same `--assets` value for subsequent generation in `NEWDIR`. These files preserve

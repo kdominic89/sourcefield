@@ -80,7 +80,7 @@ enum Command {
         #[arg(long)]
         adopt_existing: bool,
     },
-    /// Separate canonical organization facts while retaining approved layout overrides.
+    /// Move one organization into its own file while the profile keeps its places.
     ExtractOrganization {
         #[arg(long)]
         config: PathBuf,
@@ -114,7 +114,7 @@ enum Command {
         #[arg(long)]
         abandoned_lock_token: Option<String>,
     },
-    /// Inspect the configuration.
+    /// Inspect or convert the configuration.
     Config {
         #[command(subcommand)]
         command: ConfigCommand,

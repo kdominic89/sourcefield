@@ -4,7 +4,8 @@
 
 Upgrade each importer to a matching generator and runtime before publishing a shared manifest
 with new fields. Pin the previous manifest revision while staging the upgrade. A canonical
-manifest is limited to 1 MiB, with up to 32 selected imports and 8 MiB across their raw inputs.
+manifest is limited to 1 MiB, with up to 32 selected imports and 8 MiB across their raw inputs,
+including icon files. One organization can use up to 256 icon files.
 Use a clean checkout so ignored runtime files from a previous installation cannot conflict with
 generated ownership. Check local previews in both layouts with `--offline`, then repeat with
 `--offline --locked` and compare the resulting assets. Use `--strict-live` to refresh remote
@@ -217,9 +218,13 @@ Remote organization imports fail closed independently of observation collection.
 must resolve and load every required remote import successfully, even without `--strict-live`.
 A dated GitHub/NuGet observation fallback does not authorize stale imported configuration or silently
 remove a failed organization. The error identifies the failed import. `--offline` uses available captured
-remote imports without network access; absent required captures fail. `--offline --locked` additionally
+remote imports, including their icons, without network access; absent required captures fail. `--offline --locked` additionally
 checks the recorded authored inputs, capture digests and generator identity before replay. Neither mode
 fabricates missing import content or treats a remote failure as permission to replace configuration.
+
+The first online run with a remote import downloads each icon file with one request. Later runs
+download only changed icons. Without a token GitHub allows few requests per hour, so set one for
+the first run of an organization with many icons.
 
 ## HTTPS trust on Linux
 

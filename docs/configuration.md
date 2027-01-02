@@ -25,9 +25,13 @@ id = "example-labs"
 source = { kind = "remote", repository = "example-labs/.github", ref = "main", path = "config/organization.toml" }
 ```
 
-A refresh resolves the ref to one commit and fetches the manifest at that commit. The contents API's
-file SHA is a blob identity, not the source commit. Captured provenance preserves repository, path,
-requested ref, resolved commit and digest. Local inputs remain explicitly local; they cannot claim
+A refresh resolves the ref to one commit and fetches the manifest at that commit. For a manifest
+with `schema_version = 3`, one more request lists the files of the same commit to find icons. Only icons that are new or
+changed since the last generation are downloaded. The others come from the capture. An `icons`
+directory belongs beside the manifest, so `config/organization.toml` uses `config/icons/`.
+
+The contents API's file SHA is a blob identity, not the source commit. Captured provenance preserves
+repository, path, requested ref, resolved commit and digest, and a digest for every icon. Local inputs remain explicitly local; they cannot claim
 remote provenance. Import order defines organization presentation order.
 
 Stable graph identities qualify projects as `project:example-labs/database`. Manual geometry uses

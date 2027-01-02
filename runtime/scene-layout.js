@@ -6,7 +6,7 @@
 
 /** Place one model in three formations. Pure geometry, so it runs without a browser. */
 
-import { LAYERS, SIDES, ringOrder } from './model.js';
+import { LAYERS, SIDES } from './model.js';
 
 const TURN = Math.PI * 2;
 const FOCAL = 1 / Math.tan(15 * Math.PI / 180);
@@ -124,7 +124,7 @@ function iconScale(plan) {
         clamp(Math.min(width / 1400, free / 570), .56, 1.2);
 }
 
-/** Hubs with their projects on a ring. More than two hubs continue in further rows. */
+/** Hubs with their projects clockwise on a ring. More than two hubs continue in further rows. */
 function placeField(plan) {
     const { model, view, narrow } = plan;
     const domains = model.domains.filter(domain => plan.shows(domain.domain));
@@ -142,7 +142,7 @@ function placeField(plan) {
         const inLine = Math.min(columns, domains.length - Math.floor(index / columns) * columns);
         const center = [(index % columns - (inLine - 1) / 2) * 2 * gap, 0,
             (Math.floor(index / columns) - (lines - 1) / 2) * 2 * gap];
-        const owners = ringOrder(model.owners, domain);
+        const owners = model.owners.filter(owner => owner.domain === domain.domain);
         const count = owners.length;
         const organization = domain.scope === 'organization';
         const facing = Math.PI / count + Math.round((count / 2 - 1) / 2) * TURN / count;
@@ -155,7 +155,7 @@ function placeField(plan) {
         rings.push({ owners, count });
 
         owners.forEach((owner, position) => {
-            const base = start + position / count * TURN;
+            const base = (start - position / count * TURN + 2 * TURN) % TURN;
             const angle = !narrow && index && Math.abs(base - Math.PI) < .2 ? base + .08 : base;
             const depth = Math.sin(angle);
             const spread = narrow ? Math.sign(depth) * Math.abs(depth) ** .7 : depth;
@@ -298,6 +298,41 @@ function spreadColumns(plan, stacks) {
     });
 }
 
+/** Split blocks into columns that read from top to bottom and then to the right, with the lowest possible height. */
+function readingColumns(blocks, count) {
+    const split = limit => {
+        const columns = [[]];
+        let height = 0;
+
+        blocks.forEach((block, index) => {
+            const open = count - columns.length;
+            const full = height + block.height > limit || blocks.length - index === open;
+
+            if (full && open && columns.at(-1).length) {
+                columns.push([]);
+                height = 0;
+            }
+
+            columns.at(-1).push(block);
+            height += block.height;
+        });
+
+        return columns;
+    };
+    const heightOf = column => column.reduce((sum, block) => sum + block.height, 0);
+    let low = Math.max(0, ...blocks.map(block => block.height));
+    let high = heightOf(blocks);
+
+    while (high - low > .25) {
+        const middle = (low + high) / 2;
+
+        if (Math.max(...split(middle).map(heightOf)) <= middle) high = middle;
+        else low = middle;
+    }
+
+    return split(high);
+}
+
 /** Balanced columns. The largest family stands between two sides of its own packages. */
 function placeColumns(plan, free) {
     const { owners, view } = plan;
@@ -326,6 +361,18 @@ function placeColumns(plan, free) {
         const stack = lowest(stacks.filter(candidate => !candidate.wide || !count(block.owner)));
         stack.blocks.push(block);
         stack.height += block.height;
+    }
+
+    // Balance decides only what stands below the largest family. The columns themselves keep the order.
+    for (const wide of large ? [true, false] : [false]) {
+        const group = stacks.filter(stack => stack.wide === wide);
+        const members = new Set(group.flatMap(stack => stack.blocks));
+        const columns = readingColumns(blocks.filter(block => members.has(block)), group.length);
+
+        group.forEach((stack, index) => {
+            stack.blocks = columns[index] ?? [];
+            stack.height = stack.blocks.reduce((sum, block) => sum + block.height, wide ? tallest : 0);
+        });
     }
 
     const row = 37;
@@ -358,8 +405,6 @@ function placeColumns(plan, free) {
     stacks.forEach((stack, index) => {
         let y = stack.wide ? (top - wideTop) / 2 + tallest : (top - stack.height) / 2;
         const x = lane(index) - 84;
-
-        stack.blocks.sort((left, right) => owners.indexOf(left.owner) - owners.indexOf(right.owner));
 
         for (const { owner, height } of stack.blocks) {
             const middle = y + height / 2;

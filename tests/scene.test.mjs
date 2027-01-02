@@ -3,6 +3,7 @@ import test from 'node:test';
 import { drawIcon, nodeAccent, resolveIcon } from '../runtime/icons.js';
 import { MAX_FAMILY, MAX_SATELLITES, buildModel } from '../runtime/model.js';
 import { svgDocument } from './support/svg-document.mjs';
+import { arrangeProjects } from '../runtime/projects.js';
 import { layoutScene, project, basis } from '../runtime/scene-layout.js';
 
 globalThis.document = svgDocument;
@@ -97,10 +98,11 @@ test('large families stay bounded while every package remains reachable by ID', 
     assert.ok(model.byId.has('package:npm:p19-59'));
 });
 
-test('organization projects keep their side of the hub in the README artwork', () => {
+test('the field lists projects clockwise from the top, whatever their coordinates are', () => {
     const state = fixture();
-    state.nodes = [state.nodes[0], ...[['left', 700, 500], ['top', 900, 300], ['right', 1100, 500], ['bottom', 900, 700]]
-        .map(([name, x, y]) => ({ id: name, kind: 'project', domain: 'labs', label: name, x, y }))];
+    state.nodes = [state.nodes[0], ...['second', 'fourth', 'first', 'third']
+        .map(name => ({ id: `project:${name}`, kind: 'project', domain: 'labs', label: name, x: 700, y: 500 }))];
+    state.presentation = { order: { projects: ['first', 'second', 'third', 'fourth'].map(name => `project:${name}`) } };
     state.edges = [];
     state.sections = [];
     const model = buildModel(state);
@@ -113,29 +115,85 @@ test('organization projects keep their side of the hub in the README artwork', (
 
     const place = id => project(plan.items.get(id).point, plan.camera, basis(plan.camera), size);
     const [x, y] = place('domain:labs');
-    assert.ok(place('left')[0] < x - 100 && place('right')[0] > x + 100);
-    assert.ok(place('top')[1] < y - 100 && place('bottom')[1] > y + 100);
+    assert.ok(place('project:first')[1] < y - 100 && place('project:third')[1] > y + 100);
+    assert.ok(place('project:second')[0] > x + 100 && place('project:fourth')[0] < x - 100);
 });
 
-for (const form of ['systems', 'capabilities']) test(`${form} lists an organization clockwise from its first package family`, () => {
+/** Two owners whose projects alternate in the order, against their IDs and coordinates. */
+function mixed() {
     const state = fixture();
-    const entry = (name, domain, x, y) => ({ id: `project:${name}`, kind: 'project', domain, label: name, x, y });
-    state.nodes = [...state.nodes.filter(node => node.kind === 'domain'),
-        entry('first', 'me', 1, 1), entry('bottom', 'labs', 900, 700), entry('left', 'labs', 700, 500),
-        entry('right', 'labs', 1100, 500), entry('top', 'labs', 900, 300), entry('last', 'me', 1, 1),
-        { id: 'publication:right', kind: 'publication', domain: 'labs', label: 'right', x: 1, y: 1 }];
+    const projects = [['a', 'labs'], ['b', 'me'], ['c', 'labs'], ['d', 'me'], ['e', 'labs']];
+
+    state.nodes = state.nodes.filter(node => node.kind === 'domain');
     state.edges = [];
     state.sections = [];
-    const model = buildModel(state);
-
-    const plan = layoutScene(model, {
-        form, focus: null, domain: null, role: 'all', width: 900, height: 800, labels: new Map(),
-        insets: { left: 20, right: 20, top: 150, bottom: 140, dock: 120 },
+    projects.forEach(([name, domain], index) => {
+        state.nodes.push(
+            { id: `project:${name}`, kind: 'project', domain, label: name, x: 100 * index, y: 100 * index },
+            { id: `publication:${name}`, kind: 'publication', domain, label: name, x: 1, y: 1 },
+            { id: `package:${name}`, kind: 'package', domain, label: name, x: 1, y: 1 });
+        state.edges.push({ from: `publication:${name}`, to: `package:${name}`, kind: 'publishes' });
     });
+    state.presentation = { order: { projects: ['e', 'd', 'a', 'b', 'c'].map(name => `project:${name}`) } };
 
-    const names = model.owners.map(owner => owner.name)
-        .sort((left, right) => plan.items.get(`project:${right}`).point[1] - plan.items.get(`project:${left}`).point[1]);
-    assert.deepEqual(names, ['first', 'right', 'bottom', 'left', 'top', 'last']);
+    return state;
+}
+
+const names = entries => entries.map(entry => entry.name).join('');
+
+for (const [form, width] of [['systems', 900], ['systems', 1440], ['capabilities', 1440]]) {
+    test(`${form} follows a mixed order at a width of ${width} pixels`, () => {
+        const model = buildModel(mixed());
+
+        const plan = layoutScene(model, {
+            form, focus: null, domain: null, role: 'all', width, height: 800, labels: new Map(),
+            insets: { left: 20, right: 20, top: 150, bottom: 140, dock: 120 },
+        });
+
+        // Columns read from top to bottom, then to the right.
+        const shown = model.owners.toSorted((left, right) => {
+            const [first, second] = [left, right].map(owner => plan.items.get(owner.id).point);
+            return Math.abs(first[0] - second[0]) > .01 ? first[0] - second[0] : second[1] - first[1];
+        });
+        assert.equal(names(shown), 'edabc');
+    });
+}
+
+test('project cards and release lines follow a mixed order', () => {
+    const state = mixed();
+
+    const same = buildModel(state);
+    state.presentation.order.release_lines = ['publication:c', 'project:b'];
+    const own = buildModel(state);
+
+    assert.equal(names(arrangeProjects(same.owners, {}).list), 'edabc');
+    assert.equal(names(same.families), 'edabc');
+    assert.equal(names(own.owners), 'edabc');
+    assert.equal(names(own.families), 'cbeda');
+});
+
+test('projects outside the order stand at the end', () => {
+    const state = mixed();
+    state.presentation.order.projects = ['project:c'];
+
+    assert.equal(names(buildModel(state).owners), 'cabde');
+});
+
+test('an earlier state without an order can follow the published one', () => {
+    const { presentation: { order }, ...state } = mixed();
+
+    assert.equal(names(buildModel(state).owners), 'abcde');
+    assert.equal(names(buildModel(state, order).owners), 'edabc');
+});
+
+test('named technologies lead their group', () => {
+    const state = fixture();
+    for (const label of ['Ada', 'Zig']) {
+        state.nodes.push({ id: `technology:${label}`, kind: 'technology', label, tags: ['language'], x: 1, y: 1 });
+    }
+    state.presentation = { order: { technologies: ['technology:odd', 'technology:Zig'] } };
+
+    assert.deepEqual(buildModel(state).technologies.map(technology => technology.name), ['Zig', 'Ada', 'Rust', 'SQL', 'Odd']);
 });
 
 test('technologies keep the order of their groups and are alphabetical inside', () => {

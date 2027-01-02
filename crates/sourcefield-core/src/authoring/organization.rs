@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::files::OrganizationFile;
+use super::order::Order;
 use super::origins::{EffectiveValue, Origin};
 use super::projects::Owner;
 use super::source::{IconFiles, Source};
@@ -74,7 +75,9 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredOrganiza
         .collect();
     let settings = technologies::Settings::read(file.technologies, &mut source);
     let technologies = settings.for_organization(&id, &readme, &mut source)?;
-    let manifest = OrganizationManifest {
+    let order = Order::read(file.order, &source);
+    let mut manifest = OrganizationManifest {
+        order: Default::default(),
         schema_version: if file.distributions.is_empty() { 1 } else { 2 },
         distributions: file.distributions,
         icon,
@@ -92,6 +95,7 @@ pub(super) fn read(text: &str, files: &dyn IconFiles) -> Result<AuthoredOrganiza
         publications,
     };
 
+    order.arrange(&mut manifest)?;
     crate::organizations::validate_manifest(&manifest)?;
 
     Ok(AuthoredOrganization {

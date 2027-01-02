@@ -315,6 +315,15 @@ def _binding(binding: dict, observations: dict, section: dict | None) -> None:
         _row(row, binding, member, observations.get(pair))
 
 
+def release_rank(config: dict, binding: dict) -> list[int]:
+    """Position among the release lines, then among the projects. Unlisted providers come last."""
+    order = config.get("presentation", {}).get("order", {})
+    ids = {f'section:{binding["id"]}', f'project:{binding.get("project")}'}
+
+    return [next((index for index, entry in enumerate(entries) if entry in ids), len(entries))
+            for entries in (order.get("release_lines", []), order.get("projects", []))]
+
+
 def validate_projection_inputs(config: dict, state: dict, snapshot: dict) -> None:
     """Require the original policy fingerprint even for a correctly rehashed replay envelope."""
     bindings = {binding["id"]: binding for binding in config.get("distributions", []) if binding["enabled"]}
@@ -330,7 +339,8 @@ def validate_projection_inputs(config: dict, state: dict, snapshot: dict) -> Non
         observations[key][item["name"], item["selector"]] = item
 
     sections = {section["id"]: section for section in state.get("sections", [])}
-    require(list(sections) == [key for key in bindings if key in sections], "configured provider inventory differs")
+    expected = sorted((key for key in bindings if key in sections), key=lambda key: release_rank(config, bindings[key]))
+    require(list(sections) == expected, "configured provider inventory differs")
     for key, binding in bindings.items():
         _binding(binding, observations[key], sections.get(key))
 

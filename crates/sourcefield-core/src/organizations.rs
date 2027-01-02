@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::surface_labels::Footprint;
+use crate::surface_labels::{Footprint, Room};
 use crate::{
     ComponentConfig, Config, DomainConfig, PackageConfig, ProjectConfig, PublicationConfig,
     TechnologyConfig, ValidationError, Visibility, validate_config,
@@ -25,6 +25,10 @@ pub type LayoutAssignments = BTreeMap<String, [f32; 2]>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrganizationManifest {
+    /// Order that applies in every consumer, as organization-local graph IDs. Only the format that
+    /// people write can set it. The projects are already sorted, so their list stays empty.
+    #[serde(skip)]
+    pub order: crate::DisplayOrder,
     /// Organization-owned source bindings with local project references.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub distributions: Vec<crate::Distribution>,
@@ -208,7 +212,7 @@ pub(crate) fn validate_manifest(manifest: &OrganizationManifest) -> Result<(), c
 /// Compose selected organization facts and stable geometry without mutating inputs.
 ///
 /// Previous assignments retain existing project positions. New projects take the first free
-/// slot in stable ID order. Authored overrides win; stale overrides fail rather than silently
+/// slot in display order, or in stable ID order without one. Authored overrides win; stale overrides fail rather than silently
 /// hiding a rename or removal. Removed generated assignments are deliberately discarded.
 pub fn compose_organizations(
     base: &Config,
@@ -246,7 +250,9 @@ pub fn compose_organizations(
             ));
         }
 
+        place_remaining(&mut config, previous)?;
         apply_overrides(&mut config, &mut assignments)?;
+        arrange(&mut config);
         validate_config(&config)?;
 
         return Ok((config, assignments));
@@ -261,6 +267,7 @@ pub fn compose_organizations(
     let mut field_bottom = config
         .projects
         .iter()
+        .filter(|item| !config.layout.unplaced.contains(&item.id))
         .map(|item| item.anchor[1] + 150.0)
         .chain(config.domains.iter().map(|item| item.anchor[1] + 150.0))
         .fold(280.0_f32, f32::max);
@@ -268,6 +275,7 @@ pub fn compose_organizations(
     let mut occupied_bottom = config
         .projects
         .iter()
+        .filter(|item| !config.layout.unplaced.contains(&item.id))
         .map(|project| Footprint::project(&config, project).bottom())
         .chain(
             config
@@ -375,7 +383,7 @@ pub fn compose_organizations(
 
         // Empty organizations still own visible domain geometry and must reserve their region.
         field_bottom = field_bottom.max(domain_anchor[1] + 160.0);
-        assignments.insert(domain_key, domain_anchor);
+        assignments.insert(domain_key.clone(), domain_anchor);
         config.domains.push(DomainConfig {
             icon: organization
                 .icon
@@ -529,8 +537,19 @@ pub fn compose_organizations(
         let domain = config.domains.last().expect("composed domain");
         let mut occupied = Vec::with_capacity(organization.projects.len() + 1);
         let mut pending = Vec::new();
+        let mut established = Vec::new();
 
-        occupied.push(Footprint::hub(&config, domain));
+        occupied.push((Footprint::hub(&config, domain), 0.0));
+
+        for item in &config.domains[..config.domains.len() - 1] {
+            occupied.push((Footprint::hub(&config, item), DOMAIN_GAP));
+        }
+
+        for project in &config.projects[..first] {
+            if !config.layout.unplaced.contains(&project.id) {
+                occupied.push((Footprint::project(&config, project), PROJECT_GAP));
+            }
+        }
 
         // Reserve established slots first, including projects ordered after new arrivals.
         for project in &config.projects[first..] {
@@ -538,32 +557,65 @@ pub fn compose_organizations(
 
             let key = format!("project:{}", project.id);
             let shape = Footprint::project(&config, project);
+            let rank = config.presentation.order.project_rank(&project.id);
 
-            if base.layout.overrides.contains_key(&key) || previous.contains_key(&key) {
-                occupied.push(shape);
+            if base.layout.overrides.contains_key(&key) {
+                occupied.push((shape, PROJECT_GAP));
+            } else if previous.contains_key(&key) {
+                established.push((rank, key, shape));
             } else {
-                pending.push((key, shape));
+                pending.push((rank, key, shape));
             }
         }
 
-        pending.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        // An authored place can take the earlier position of an automatically placed project.
+        for (rank, key, shape) in established {
+            if clear(&shape, &occupied) {
+                occupied.push((shape, PROJECT_GAP));
+            } else {
+                pending.push((rank, key, shape));
+            }
+        }
 
-        for (key, shape) in pending {
+        // Around an authored hub, a free place nearby fits better than the grid of a new region.
+        let around = base.layout.overrides.contains_key(&domain_key)
+            && !config.presentation.order.is_empty();
+        let mut deferred = Vec::new();
+
+        if around {
+            deferred.extend(
+                pending
+                    .drain(..)
+                    .filter_map(|(_, key, _)| key.strip_prefix("project:").map(str::to_owned)),
+            );
+        }
+
+        pending.sort_unstable_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+
+        for (_, key, shape) in pending {
             let anchor = free_slot(&key, config.render.width, start_y + 210.0, shape, &occupied)?;
 
-            occupied.push(shape.at(anchor));
+            occupied.push((shape.at(anchor), PROJECT_GAP));
             assignments.insert(key, anchor);
         }
 
-        for shape in occupied {
+        for (shape, _) in occupied {
             occupied_bottom = occupied_bottom.max(shape.bottom());
         }
 
         for project in &mut config.projects[first..] {
             let key = format!("project:{}", project.id);
+
+            if deferred.contains(&project.id) {
+                project.anchor = domain_anchor;
+                continue;
+            }
+
             project.anchor = *assignments.entry(key).or_insert(project.anchor);
             field_bottom = field_bottom.max(project.anchor[1] + 160.0);
         }
+
+        config.layout.unplaced.extend(deferred);
     }
 
     if config.profile.variant == crate::ProfileVariant::Organization {
@@ -576,6 +628,10 @@ pub fn compose_organizations(
         if let Some(organization) = organizations.first() {
             config.profile.maintainer = organization.maintainer.clone();
         }
+    }
+
+    if let Some(bottom) = place_remaining(&mut config, previous)? {
+        field_bottom = field_bottom.max(bottom + 160.0);
     }
 
     let mut group_y = field_bottom.max(occupied_bottom) + 160.0;
@@ -656,6 +712,7 @@ pub fn compose_organizations(
     apply_overrides(&mut config, &mut assignments)?;
     validate_project_collisions(&config, organizations)?;
     validate_cross_domain_collisions(&config)?;
+    arrange(&mut config);
     // The approved separator is 115 pixels below the last package center: 51 to
     // the version baseline plus a 64-pixel gap. Footer blocks differ by variant.
     let package_padding = match config.profile.variant {
@@ -694,13 +751,167 @@ pub fn compose_organizations(
     Ok((config, assignments))
 }
 
+/// Follow the display order, which also decides the sequence of package cards in the README.
+fn arrange(config: &mut Config) {
+    let order = &config.presentation.order;
+
+    config
+        .projects
+        .sort_by_key(|project| order.project_rank(&project.id));
+    config
+        .publications
+        .sort_by_key(|group| order.publication_rank(&group.id));
+}
+
+/// Give projects beyond the authored places a free one, or the one that they already had.
+///
+/// Returns the lowest center among them. Everything else must already have its final position.
+pub(crate) fn place_remaining(
+    config: &mut Config,
+    previous: &LayoutAssignments,
+) -> Result<Option<f32>, ValidationError> {
+    let unplaced = std::mem::take(&mut config.layout.unplaced);
+    let width = config.render.width as f32;
+    let mut places = BTreeMap::new();
+    let mut pending = Vec::new();
+    let mut occupied = config
+        .domains
+        .iter()
+        .map(|domain| (Footprint::hub(config, domain), DOMAIN_GAP))
+        .collect::<Vec<_>>();
+    let mut rooms = occupied
+        .iter()
+        .map(|(shape, _)| shape.room(width, &[]))
+        .collect::<Vec<_>>();
+
+    for project in &config.projects {
+        let shape = Footprint::project(config, project);
+
+        if unplaced.contains(&project.id) {
+            pending.push((project, shape));
+        } else {
+            rooms.push(shape.room(width, &project.display_stack));
+            occupied.push((shape, PROJECT_GAP));
+        }
+    }
+
+    // Projects outside the README image must not take the best places from visible ones.
+    pending.sort_by_key(|(project, _)| {
+        let rank = config.presentation.order.project_rank(&project.id);
+
+        (!project.show_in_readme, rank)
+    });
+    pending.retain(|(project, shape)| {
+        let Some(anchor) = previous.get(&format!("project:{}", project.id)) else {
+            return true;
+        };
+        let shape = shape.at(*anchor);
+
+        if !shape.fits_width(width) || !clear(&shape, &occupied) {
+            return true;
+        }
+
+        rooms.push(shape.room(width, &project.display_stack));
+        occupied.push((shape, PROJECT_GAP));
+        places.insert(project.id.clone(), *anchor);
+
+        false
+    });
+
+    for (project, shape) in pending {
+        let hub = config
+            .domains
+            .iter()
+            .find(|domain| domain.id == project.domain)
+            .map(|domain| domain.anchor)
+            .ok_or_else(|| ValidationError::UnknownDomain {
+                owner: project.id.clone(),
+                domain: project.domain.clone(),
+            })?;
+        // Connections run between a hub and its projects, so that area stays free.
+        let inner = config
+            .projects
+            .iter()
+            .filter(|other| other.domain == project.domain && !unplaced.contains(&other.id))
+            .map(|other| (other.anchor[0] - hub[0]).hypot(other.anchor[1] - hub[1]))
+            .fold(f32::INFINITY, f32::min);
+        let inner = if inner.is_finite() { inner } else { 0.0 };
+        let room = shape.at([0.0; 2]).room(width, &project.display_stack);
+        let anchor =
+            nearest_place(hub, inner, width, shape, room, &occupied, &rooms).ok_or_else(|| {
+                ValidationError::InvalidValue(format!("no free place for project:{}", project.id))
+            })?;
+
+        rooms.push(room.at(anchor));
+        occupied.push((shape.at(anchor), PROJECT_GAP));
+        places.insert(project.id.clone(), anchor);
+    }
+
+    for project in &mut config.projects {
+        if let Some(anchor) = places.get(&project.id) {
+            project.anchor = *anchor;
+        }
+    }
+
+    let lowest = places.values().map(|anchor| anchor[1]).reduce(f32::max);
+
+    if let Some(lowest) = lowest {
+        config.render.height = config.render.height.max((lowest + 180.0).ceil() as u32);
+    }
+
+    Ok(lowest)
+}
+
+/// Find the free grid position closest to the hub, but not closer than its other projects.
+fn nearest_place(
+    hub: [f32; 2],
+    inner: f32,
+    width: f32,
+    shape: Footprint<'_>,
+    room: Room,
+    occupied: &[(Footprint<'_>, f32)],
+    rooms: &[Room],
+) -> Option<[f32; 2]> {
+    const STEP: f32 = 20.0;
+
+    // The header of the artwork begins above the highest entry.
+    let top = rooms.iter().map(|room| room.top).fold(hub[1], f32::min) - room.top;
+    // Below everything else there is always space.
+    let bottom = rooms.iter().map(|room| room.bottom).fold(hub[1], f32::max) - room.top + STEP;
+    let distance = |[x, y]: [f32; 2]| (x - hub[0]).hypot(y - hub[1]);
+    let rows = ((bottom - top) / STEP).ceil() as usize + 1;
+    let columns = (width / STEP) as usize + 1;
+
+    (0..rows)
+        .flat_map(|row| {
+            (0..columns).map(move |column| [column as f32 * STEP, (top + row as f32 * STEP).ceil()])
+        })
+        .filter(|anchor| {
+            let room = room.at(*anchor);
+
+            distance(*anchor) >= inner
+                && room.fits_width(width)
+                && shape.at(*anchor).fits_width(width)
+                && rooms.iter().all(|other| room.clears(other))
+                && clear(&shape.at(*anchor), occupied)
+        })
+        .min_by(|left, right| distance(*left).total_cmp(&distance(*right)))
+}
+
+/// Whether a shape keeps the distance that each reserved one demands.
+fn clear(shape: &Footprint<'_>, occupied: &[(Footprint<'_>, f32)]) -> bool {
+    occupied
+        .iter()
+        .all(|(other, gap)| shape.clears(other, *gap))
+}
+
 /// Locate a deterministic nonoverlapping project slot, leaving room for its title.
 fn free_slot(
     key: &str,
     width: u32,
     top: f32,
     shape: Footprint<'_>,
-    occupied: &[Footprint<'_>],
+    occupied: &[(Footprint<'_>, f32)],
 ) -> Result<[f32; 2], ValidationError> {
     // Every row shares the same columns. Only the center allows the full canvas width.
     let width = width as f32;
@@ -721,10 +932,7 @@ fn free_slot(
             let anchor = [x, top + row as f32 * 240.0];
             let candidate = shape.at(anchor);
 
-            if occupied
-                .iter()
-                .all(|other| candidate.clears(other, PROJECT_GAP))
-            {
+            if clear(&candidate, occupied) {
                 return Ok(anchor);
             }
         }

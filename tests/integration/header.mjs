@@ -102,7 +102,9 @@ async function searchFor(page, node, form) {
     await page.locator('#search input').fill(node.label);
     await page.locator('#search-hits [role="option"]').filter({ hasText: node.label }).first().click();
     await page.waitForSelector('.detail-panel.is-open');
-    assert.ok((await page.locator('#detail-title').textContent()).includes(node.surface_label ?? node.label));
+    // Packages open with their full name, everything else with the short one.
+    const name = node.kind === 'package' ? node.label : node.surface_label ?? node.label;
+    assert.ok((await page.locator('#detail-title').textContent()).includes(name));
     if (node.kind === 'technology') {
         assert.equal(await page.locator(`button[data-form="${form}"]`).getAttribute('aria-pressed'), 'true');
     }

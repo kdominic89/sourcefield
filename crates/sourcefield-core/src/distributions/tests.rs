@@ -687,6 +687,38 @@ fn summary_project_and_counters_reach_the_section() {
 }
 
 #[test]
+fn sections_follow_the_display_order() {
+    // Arrange
+    let (mut config, mut snapshot) = fixture();
+    let mut second = config.distributions[0].clone();
+    second.id = "second".into();
+    for member in &mut second.members {
+        member.name = format!("{}-second", member.name);
+    }
+    config.distributions.push(second);
+    snapshot.observations.clear();
+    let ids = |config: &crate::Config| {
+        let state = build_state(config, &snapshot, DATE).unwrap();
+
+        state
+            .sections
+            .iter()
+            .map(|section| section.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let first = config.distributions[0].id.clone();
+
+    // Act
+    let declared = ids(&config);
+    config.presentation.order.release_lines = vec!["section:second".into()];
+    let ordered = ids(&config);
+
+    // Assert
+    assert_eq!(declared, [first.clone(), "second".into()]);
+    assert_eq!(ordered, ["second".into(), first]);
+}
+
+#[test]
 fn unused_section_fields_are_absent_from_the_state() {
     // Arrange
     let (config, snapshot) = fixture();

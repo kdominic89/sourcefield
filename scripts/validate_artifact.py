@@ -318,6 +318,20 @@ def validate_connections(config: dict[str, Any], edges: list[dict[str, Any]], no
         fail("state technology relationships differ from configuration")
 
 
+def validate_order(order: dict[str, Any], expected: dict[str, Any], ids: set[str]) -> None:
+    """Require the configured display order, whose entries exist unless a section has no public row."""
+    if order != expected:
+        fail("state display order differs from configuration")
+
+    for name, entries in order.items():
+        if len(entries) != len(set(entries)):
+            fail(f"display order repeats an entry: {name}")
+
+        for entry in entries:
+            if entry not in ids and not entry.startswith("section:"):
+                fail(f"display order names an unknown entry: {entry}")
+
+
 def validate_technology_links(config: dict[str, Any], nodes: list[dict[str, Any]]) -> None:
     """Require every technology to lead exactly where the configuration says."""
     expected = {f"technology:{item['id']}": item.get("url") for item in config.get("technologies", [])}
@@ -396,6 +410,8 @@ def validate_state(root: Path, config: dict[str, Any], assets: Path | None = Non
 
     if presentation.get("featured", []) != authored.get("featured", []):
         fail("state featured projects differ from configuration")
+
+    validate_order(presentation.get("order", {}), authored.get("order", {}), id_set)
 
     if presentation.get("hardware", []) != authored.get("hardware", []):
         fail("state hardware differs from configuration")

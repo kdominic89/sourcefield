@@ -42,14 +42,10 @@ export function arrangeProjects(projects, { domain = null, query = '', order = '
 
     const leads = featured.map(id => list.find(project => project.id === id)).filter(Boolean);
     const rest = list.filter(project => !leads.includes(project));
-    const large = !text && domain === null && list.length >= MIN_FOR_LEADS ? Math.min(leads.length, MAX_LEADS) : 0;
+    let large = !text && domain === null && list.length >= MIN_FOR_LEADS ? Math.min(leads.length, MAX_LEADS) : 0;
 
     // A third large card fills the row when the last one would otherwise hold a single project.
-    if (large === 2 && leads.length === 2 && rest.length % ROW === 1) {
-        const third = rest.reduce((most, project) => project.packages.length > most.packages.length ? project : most);
-
-        return { list: [...leads, third, ...rest.filter(project => project !== third)], leads: 3 };
-    }
+    if (large === 2 && leads.length === 2 && rest.length % ROW === 1) large = 3;
 
     return { list: [...leads, ...rest], leads: large };
 }

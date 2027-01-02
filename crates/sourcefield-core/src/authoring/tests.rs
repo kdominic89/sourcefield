@@ -44,7 +44,7 @@ built = [{ with = ["typescript"] }]
 supports = [{ with = ["vs-code"], readme = true }]
 
 [order]
-projects = ["example-labs/database", "editor-theme"]
+projects = ["example-labs", "editor-theme"]
 
 [[layout.hubs]]
 id = "personal"
@@ -87,6 +87,9 @@ known = [
   { id = "Example.Database.MySql", name = "MySql", badge = "mysql" },
   { id = "Example.Database.Next", name = "Next", summary = "Later", planned = true },
 ]
+
+[order]
+projects = ["database"]
 
 [technologies]
 example-driver = { label = "Example Driver", category = "framework" }
@@ -145,7 +148,7 @@ fn projects_need_only_what_cannot_be_derived() {
     let manifest = organization(ORGANIZATION).unwrap();
 
     // Assert
-    let project = &manifest.projects[1];
+    let project = &manifest.projects[0];
     assert_eq!(manifest.owner, "example-labs");
     assert_eq!(project.label, "Example.Database");
     assert_eq!(project.surface_label, "Database");
@@ -153,8 +156,8 @@ fn projects_need_only_what_cannot_be_derived() {
     assert_eq!(project.repository.as_deref(), Some("example-labs/database"));
     assert_eq!(project.implemented_with, ["rust", "example-driver"]);
     assert_eq!(project.icon.as_deref(), Some("database"));
-    assert_eq!(manifest.projects[0].visibility, Visibility::PrivateAbstract);
-    assert_eq!(manifest.projects[0].icon, None);
+    assert_eq!(manifest.projects[1].visibility, Visibility::PrivateAbstract);
+    assert_eq!(manifest.projects[1].icon, None);
 }
 
 #[test]
@@ -324,11 +327,9 @@ fn a_name_in_two_organizations_is_one_technology() {
 fn order_decides_who_gets_which_place() {
     // Act
     let (config, _) = resolved(PROFILE, ORGANIZATION).unwrap();
-    let swapped = PROFILE.replace(
-        r#"["example-labs/database", "editor-theme"]"#,
-        r#"["agent-tools", "example-labs/adapter"]"#,
-    );
-    let (swapped, _) = resolved(&swapped, ORGANIZATION).unwrap();
+    let swapped = PROFILE.replace(r#"["example-labs", "editor-theme"]"#, r#"["agent-tools"]"#);
+    let organization = ORGANIZATION.replace(r#"["database"]"#, r#"["adapter"]"#);
+    let (swapped, _) = resolved(&swapped, &organization).unwrap();
 
     // Assert
     let at = |config: &Config, id: &str| {
@@ -388,14 +389,15 @@ fn relationships_keep_role_purpose_and_readme_route() {
     let (config, _) = resolved(PROFILE, ORGANIZATION).unwrap();
 
     // Assert
-    let tools = &config.projects[0];
+    let find = |id: &str| config.projects.iter().find(|item| item.id == id).unwrap();
+    let tools = find("agent-tools");
     assert_eq!(tools.implemented_with, ["rust"]);
     assert_eq!(tools.connections.len(), 3);
     assert_eq!(tools.connections[1].purpose, "Scripts");
     assert_eq!(tools.connections[2].role, ConnectionRole::Integrates);
     assert!(tools.integrates.is_empty());
 
-    let theme = &config.projects[1];
+    let theme = find("editor-theme");
     assert_eq!(theme.targets, ["vs-code"]);
     assert!(theme.connections.is_empty());
 }
@@ -508,19 +510,417 @@ fn a_broken_icon_file_is_named() {
     assert!(error.starts_with("icons/database.svg: "), "{error}");
 }
 
+/// Generate with the places of an earlier run.
+fn composed(
+    profile: &str,
+    text: &str,
+    previous: &LayoutAssignments,
+) -> Result<(Config, LayoutAssignments), ConfigError> {
+    let mut organizations = [organization(text)?];
+    let (config, _) = parse_profile(profile, &NoIconFiles)?.resolve(&mut organizations)?;
+
+    Ok(compose_organizations(&config, &organizations, previous)?)
+}
+
+fn anchor(config: &Config, id: &str) -> [f32; 2] {
+    let project = config.projects.iter().find(|project| project.id == id);
+
+    project.unwrap().anchor
+}
+
 #[test]
-fn a_project_without_a_place_is_reported() {
+fn projects_beyond_the_places_get_a_free_one_and_keep_it() {
     // Arrange
-    let profile = PROFILE.replace("slots = [{ at = [200, 400] }, { at = [200, 800] }]", "");
+    let profile = PROFILE
+        .replace(", { at = [200, 800] }]", "]")
+        .replace(", { at = [1300, 950] }]", "]");
+    let added = "[[projects]]\nid = \"added\"\nsummary = \"Another project\"\n\n";
+    let grown = profile.replace("[order]", &format!("{added}[order]"));
+    let more = ORGANIZATION.replace("[technologies]", &format!("{added}[technologies]"));
 
     // Act
-    let error = message(resolved(&profile, ORGANIZATION));
+    let (first, layout) = composed(&profile, ORGANIZATION, &LayoutAssignments::new()).unwrap();
+    let (second, repeated) = composed(&grown, &more, &layout).unwrap();
 
     // Assert
+    assert_eq!(anchor(&first, "editor-theme"), [200.0, 400.0]);
+    for id in ["agent-tools", "example-labs/adapter"] {
+        assert_eq!(anchor(&first, id), anchor(&second, id), "{id}");
+        assert_eq!(layout[&format!("project:{id}")], anchor(&first, id));
+    }
+
+    // Each stays with its own hub, outside the ring of the other projects.
+    let distance = |id: &str, hub: [f32; 2]| {
+        let [x, y] = anchor(&first, id);
+
+        (x - hub[0]).hypot(y - hub[1])
+    };
+    let (own, imported) = ([450.0, 600.0], [1300.0, 600.0]);
+    assert!(distance("agent-tools", own) < distance("agent-tools", imported));
+    assert!(distance("example-labs/adapter", imported) < distance("example-labs/adapter", own));
     assert!(
-        error.contains("\"editor-theme\" has no free place"),
-        "{error}"
+        distance("example-labs/adapter", imported) >= distance("example-labs/database", imported)
     );
+
+    let places: std::collections::BTreeSet<_> = second
+        .projects
+        .iter()
+        .map(|project| project.anchor.map(f32::to_bits))
+        .collect();
+    assert_eq!(places.len(), 6);
+    assert_eq!(composed(&grown, &more, &repeated).unwrap().1, repeated);
+}
+
+#[test]
+fn projects_outside_the_readme_leave_their_place_to_others() {
+    // Arrange
+    let profile = PROFILE.replace(
+        "summary = \"A color theme\"",
+        "summary = \"A color theme\"\nshow_in_readme = false",
+    );
+    let organization = ORGANIZATION.replace(
+        "summary = \"A database\"",
+        "summary = \"A database\"\nshow_in_readme = false",
+    );
+    let limited = profile.replace(", { at = [200, 800] }]", "]");
+    let waiting = "[[projects]]\nid = \"waiting\"\nsummary = \"Another project\"\n\n";
+    let limited = limited.replace("[order]", &format!("{waiting}[order]"));
+
+    // Act
+    let (config, _) = composed(&profile, &organization, &LayoutAssignments::new()).unwrap();
+    let (limited, _) = composed(&limited, &organization, &LayoutAssignments::new()).unwrap();
+
+    // Assert
+    assert_eq!(anchor(&config, "agent-tools"), [200.0, 400.0]);
+    assert_eq!(anchor(&config, "example-labs/adapter"), [1300.0, 300.0]);
+    let curves = &config.presentation.curves;
+    assert!(curves.contains_key("project:example-labs/adapter"));
+    assert!(!curves.contains_key("project:example-labs/database"));
+
+    // The nearest free place goes to the visible project, although the hidden one is listed first.
+    let hub = [450.0, 600.0];
+    let distance = |id: &str| {
+        let [x, y] = anchor(&limited, id);
+
+        (x - hub[0]).hypot(y - hub[1])
+    };
+    assert!(distance("waiting") <= distance("editor-theme"));
+}
+
+#[test]
+fn an_automatic_place_gives_way_to_a_written_one() {
+    // Arrange
+    let profile = PROFILE
+        .replace(", { at = [200, 800] }]", "]")
+        .replace(", { at = [1300, 950] }]", "]");
+    let (first, layout) = composed(&profile, ORGANIZATION, &LayoutAssignments::new()).unwrap();
+    let [own, imported] =
+        ["agent-tools", "example-labs/adapter"].map(|id| (id, anchor(&first, id)));
+    let taken = profile
+        .replace(
+            "summary = \"A color theme\"",
+            &format!("summary = \"A color theme\"\nat = {:?}", own.1),
+        )
+        .replace("at = [1300, 300]", &format!("at = {:?}", imported.1));
+    // Without a slot of its own, the named project would move up.
+    let taken = taken.replace("slots = [{ at = [200, 400] }]", "");
+
+    // Act
+    let (second, _) = composed(&taken, ORGANIZATION, &layout).unwrap();
+
+    // Assert
+    assert_eq!(anchor(&second, "editor-theme"), own.1);
+    assert_eq!(anchor(&second, "example-labs/database"), imported.1);
+    assert_ne!(anchor(&second, own.0), own.1);
+    assert_ne!(anchor(&second, imported.0), imported.1);
+}
+
+#[test]
+fn the_order_lists_every_project_and_single_views_can_differ() {
+    // Arrange
+    let profile = PROFILE.replace(
+        "[order]",
+        "[order]\nrelease_lines = [\"editor-theme\", \"example-labs\"]\n\
+         technologies = [\"vs-code\", \"mysql\", \"rust\"]",
+    );
+    let unordered = ORGANIZATION.replace("projects = [\"database\"]", "");
+
+    // Act
+    let (config, _) = resolved(&profile, ORGANIZATION).unwrap();
+    let without = PROFILE.replace(r#"projects = ["example-labs", "editor-theme"]"#, "");
+    let (without, _) = resolved(&without, &unordered).unwrap();
+
+    // Assert
+    let order = &config.presentation.order;
+    assert_eq!(
+        order.projects,
+        [
+            "project:example-labs/database",
+            "project:example-labs/adapter",
+            "project:editor-theme",
+            "project:agent-tools",
+        ]
+    );
+    assert_eq!(
+        order.release_lines,
+        [
+            "project:editor-theme",
+            "project:example-labs/database",
+            "project:example-labs/adapter",
+            "project:agent-tools",
+        ]
+    );
+    assert_eq!(
+        order.technologies,
+        [
+            "technology:vs-code",
+            "technology:example-labs/mysql",
+            "technology:rust",
+        ]
+    );
+    assert_eq!(
+        without.presentation.order.projects,
+        [
+            "project:agent-tools",
+            "project:editor-theme",
+            "project:example-labs/adapter",
+            "project:example-labs/database",
+        ]
+    );
+    assert!(without.presentation.order.release_lines.is_empty());
+}
+
+/// Two different profiles show the same content of an organization without naming any of it.
+#[test]
+fn every_profile_shares_the_order_of_an_organization() {
+    // Arrange
+    let own_profile = r#"schema_version = 3
+[profile]
+variant = "organization"
+username = "example-labs"
+organization = "example-labs"
+headline = "Database tools."
+pages_url = "https://example-labs.github.io/.github/"
+source_url = "https://github.com/example-labs/.github"
+[readme]
+height = 1400
+[[imports]]
+path = "organization.toml"
+"#;
+    let order = |profile: &str, organization: &str| {
+        let (config, _) = resolved(profile, organization).unwrap();
+        let order = config.presentation.order;
+        // A technology that only the organization uses keeps its scope in the graph.
+        let names = |ids: Vec<String>| -> Vec<_> {
+            ids.iter()
+                .filter_map(|id| id.rsplit([':', '/']).next().map(str::to_owned))
+                .collect()
+        };
+        let shared = |ids: Vec<String>| -> Vec<_> {
+            ids.into_iter()
+                .filter_map(|id| Some(id.split_once("example-labs/")?.1.to_owned()))
+                .collect()
+        };
+
+        (
+            shared(order.projects),
+            shared(order.release_lines),
+            names(order.technologies),
+        )
+    };
+    let changed = ORGANIZATION.replace(
+        r#"projects = ["database"]"#,
+        "projects = [\"adapter\"]\nrelease_lines = [\"database\"]\n\
+         technologies = [\"mysql\", \"rust\"]",
+    );
+
+    // Act
+    let before = [PROFILE, own_profile].map(|profile| order(profile, ORGANIZATION));
+    let after = [PROFILE, own_profile].map(|profile| order(profile, &changed));
+
+    // Assert
+    assert_eq!(before[0], before[1]);
+    assert_eq!(before[0].0, ["database", "adapter"]);
+    assert_eq!(after[0], after[1]);
+    assert_eq!(after[0].0, ["adapter", "database"]);
+    assert_eq!(after[0].1, ["database", "adapter"]);
+    assert_eq!(after[0].2, ["mysql", "rust"]);
+}
+
+#[test]
+fn a_profile_can_make_an_exception_for_a_single_project() {
+    // Arrange
+    let order = |names: &str| {
+        let profile = PROFILE.replace(r#"["example-labs", "editor-theme"]"#, names);
+        let (config, _) = resolved(&profile, ORGANIZATION).unwrap();
+        let adapter = config
+            .projects
+            .iter()
+            .find(|project| project.id == "example-labs/adapter")
+            .unwrap();
+
+        (config.presentation.order.projects, adapter.anchor)
+    };
+
+    // Act
+    let (rule, second) = order(r#"["example-labs", "editor-theme"]"#);
+    let (exception, first) = order(r#"["example-labs/adapter", "editor-theme", "example-labs"]"#);
+
+    // Assert
+    assert_eq!(
+        rule,
+        [
+            "project:example-labs/database",
+            "project:example-labs/adapter",
+            "project:editor-theme",
+            "project:agent-tools",
+        ]
+    );
+    assert_eq!(
+        exception,
+        [
+            "project:example-labs/adapter",
+            "project:editor-theme",
+            "project:example-labs/database",
+            "project:agent-tools",
+        ]
+    );
+    assert_eq!((second, first), ([1300.0, 950.0], [1300.0, 300.0]));
+}
+
+#[test]
+fn own_release_lines_keep_the_order_of_the_profile() {
+    // Arrange
+    let organization = ORGANIZATION.replace(
+        r#"projects = ["database"]"#,
+        "projects = [\"database\"]\nrelease_lines = [\"adapter\"]",
+    );
+
+    // Act
+    let (config, _) = resolved(PROFILE, &organization).unwrap();
+
+    // Assert
+    assert_eq!(
+        config.presentation.order.release_lines,
+        [
+            "project:example-labs/adapter",
+            "project:example-labs/database",
+            "project:editor-theme",
+            "project:agent-tools",
+        ]
+    );
+}
+
+#[test]
+fn mistakes_in_the_order_of_an_organization_name_the_line() {
+    for (entry, expected) in [
+        ("projects = [\"absent\"]", "unknown project"),
+        ("release_lines = [\"absent\"]", "unknown release line"),
+        ("technologies = [\"cobol\"]", "unknown technology"),
+        (
+            "projects = [\"adapter\", \"adapter\"]",
+            "appears twice in the order",
+        ),
+    ] {
+        let text = ORGANIZATION.replace("projects = [\"database\"]", entry);
+        let line = text.lines().position(|line| line == entry).unwrap() + 1;
+
+        let error = message(organization(&text));
+
+        assert!(error.contains(expected), "{error}");
+        assert!(error.contains(&format!("line {line}")), "{error}");
+    }
+}
+
+#[test]
+fn mistakes_in_the_order_name_the_line() {
+    for (entry, expected) in [
+        ("release_lines = [\"absent\"]", "unknown release line"),
+        ("technologies = [\"cobol\"]", "unknown technology"),
+        (
+            "technologies = [\"rust\", \"rust\"]",
+            "appears twice in the order",
+        ),
+    ] {
+        let profile = PROFILE.replace("[order]", &format!("[order]\n{entry}"));
+        let line = profile.lines().position(|line| line == entry).unwrap() + 1;
+
+        let error = message(resolved(&profile, ORGANIZATION));
+
+        assert!(error.contains(expected), "{error}");
+        assert!(error.contains(&format!("line {line}")), "{error}");
+    }
+}
+
+#[test]
+fn a_pure_reorder_is_published() {
+    // Arrange
+    let profile = PROFILE.replace(
+        "slots = [{ at = [200, 400] }, { at = [200, 800] }]",
+        "[layout.projects.\"example-labs/database\"]\nat = [1300, 300]\n\
+         [layout.projects.\"example-labs/adapter\"]\nat = [1300, 950]\n\
+         [layout.projects.agent-tools]\nat = [200, 800]\n\
+         [layout.projects.editor-theme]\nat = [200, 400]",
+    );
+    let state = |order: &str| {
+        let profile = profile.replace(r#"["example-labs", "editor-theme"]"#, order);
+        let (config, _) = resolved(&profile, ORGANIZATION).unwrap();
+
+        crate::build_state(&config, &crate::Snapshot::default(), "2026-01-01T00:00:00Z").unwrap()
+    };
+
+    // Act
+    let first = state(r#"["example-labs", "editor-theme"]"#);
+    let same = state(r#"["example-labs", "editor-theme"]"#);
+    let second = state(r#"["editor-theme", "example-labs"]"#);
+
+    // Assert
+    let nodes = |state: &crate::ProfileState| serde_json::to_value(&state.nodes).unwrap();
+    assert_eq!(nodes(&first), nodes(&second));
+    assert_eq!(first.semantic_hash, same.semantic_hash);
+    assert_ne!(first.semantic_hash, second.semantic_hash);
+    assert_eq!(
+        second.presentation.order.projects[0],
+        "project:editor-theme"
+    );
+    crate::validate_state(&second).unwrap();
+}
+
+#[test]
+fn package_cards_in_the_readme_follow_the_order() {
+    // Arrange
+    let packages = "[projects.packages]\nsummary = \"Adapter packages\"\n\
+                    known = [{ id = \"Example.Adapter\", name = \"Adapter\" }]\n\n\
+                    [[projects]]\nid = \"database\"";
+    let organization = ORGANIZATION.replace("[[projects]]\nid = \"database\"", packages);
+    let cards = |order: &str| {
+        let organization = organization.replace(r#"projects = ["database"]"#, order);
+        let (config, _) = resolved(PROFILE, &organization).unwrap();
+        let prepared = crate::prepare_profile(&config, &crate::Snapshot::default()).unwrap();
+        let config = prepared.config();
+        let mut groups: Vec<_> = config.publications.iter().collect();
+        groups.sort_by(|left, right| left.anchor[0].total_cmp(&right.anchor[0]));
+        let ids: Vec<_> = groups.iter().map(|group| group.id.clone()).collect();
+        let text = crate::render_package_readme_prepared(config);
+        let position = |name: &str| text.find(&format!("[{name}]")).unwrap();
+
+        (
+            ids,
+            position("Example.Database") < position("Example.Adapter"),
+        )
+    };
+
+    // Act
+    let named = cards(r#"projects = ["database"]"#);
+    let file = cards("");
+    let single = cards("release_lines = [\"database\"]");
+
+    // Assert
+    let database_first = ["example-labs/database", "example-labs/adapter"].map(String::from);
+    let adapter_first = ["example-labs/adapter", "example-labs/database"].map(String::from);
+    assert_eq!(named, (database_first.to_vec(), true));
+    assert_eq!(file, (adapter_first.to_vec(), false));
+    assert_eq!(single, (database_first.to_vec(), true));
 }
 
 #[test]

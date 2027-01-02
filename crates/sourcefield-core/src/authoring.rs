@@ -13,6 +13,7 @@ use crate::{Config, ConfigError, ValidationError};
 mod catalog;
 mod files;
 mod layout;
+mod order;
 mod organization;
 mod origins;
 mod profile;

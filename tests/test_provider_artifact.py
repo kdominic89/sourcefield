@@ -572,6 +572,41 @@ def generation(root: Path) -> tuple:
 class CaptureChecks(unittest.TestCase):
     """Cover digest, authority and exclusivity independently of the capture timestamp."""
 
+    def icon_capture(self, kind: str) -> tuple[dict, dict]:
+        """Authored import and matching capture with one icon file."""
+        manifest, icon = 'schema_version = 1\nid = "example"\n', "<svg/>"
+        source = {"kind": "local", "path": "organization.toml"}
+        item = {"id": "example", "source": source, "manifest": manifest,
+                "digest": hashlib.sha256(manifest.encode()).hexdigest(),
+                "icons": {"tool": {"digest": hashlib.sha256(icon.encode()).hexdigest(), "text": icon}}}
+        if kind == "remote":
+            source |= {"kind": "remote", "repository": "example-labs/.github"}
+            item |= {"repository": "example-labs/.github", "commit": "a" * 40}
+            item["icons"]["tool"]["blob"] = "b" * 40
+
+        return ({"imports": [{"id": "example", "source": dict(source)}]},
+                {"schema_version": 1, "imports": [item]})
+
+    def test_captured_icons_are_bound_to_their_checksum(self):
+        """A changed drawing or a wrong origin cannot pass as the captured file."""
+        for kind in ("local", "remote"):
+            authored, capture = self.icon_capture(kind)
+            captures._imports(authored, {}, capture)
+            origin = {"blob": "b" * 40} if kind == "local" else {"blob": "main"}
+
+            for change in ({"text": "<svg></svg>"}, {"digest": "0" * 64}, origin):
+                with self.subTest(kind=kind, change=change):
+                    # Arrange
+                    authored, capture = self.icon_capture(kind)
+                    capture["imports"][0]["icons"]["tool"] |= change
+
+                    # Act
+                    with self.assertRaises(AssertionError) as caught:
+                        captures._imports(authored, {}, capture)
+
+                    # Assert
+                    self.assertIn("captured icon mismatch: tool", str(caught.exception))
+
     def test_replay_preserves_source(self):
         """A retained legacy capture may differ from the effective input."""
         # Arrange

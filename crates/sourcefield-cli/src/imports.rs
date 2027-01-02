@@ -1,11 +1,6 @@
 //! Resolve canonical organization manifests with immutable, replayable provenance.
 
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-    time::Duration,
-};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
 use crate::modes::ExecutionMode;
 use anyhow::{Context, Result, bail, ensure};
@@ -15,16 +10,21 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use sourcefield_core::{
-    AuthoredProfile, Config, ConfigError, EffectiveValue, IconDirectory, IconFiles,
-    LayoutAssignments, OrganizationImport, OrganizationSource, compose_organizations,
-    parse_organization_files,
+    AuthoredProfile, Config, ConfigError, EffectiveValue, IconDirectory, LayoutAssignments,
+    OrganizationImport, OrganizationSource, compose_organizations, parse_organization_files,
 };
+
+mod icons;
+
+use icons::{CapturedIcons, CapturingIcons, RemoteOrganization, SavedIcons};
 
 // A canonical catalog with per-package geometry expands when TOML emits nested tables.
 // Keep the original aggregate budget so many small imports cannot multiply peak memory.
 const MANIFEST_LIMIT: usize = 1024 * 1024;
 const TOTAL_MANIFEST_LIMIT: usize = 8 * 1024 * 1024;
 const IMPORT_LIMIT: usize = 32;
+/// A commit identity in text form, with room for a line break.
+const COMMIT_LIMIT: usize = 64;
 const CAPTURE_SCHEMA: u32 = 1;
 const MESSAGE: &str = "invalid canonical organization manifest";
 const GITHUB_API: &str = "https://api.github.com/";
@@ -56,48 +56,8 @@ pub struct CapturedImport {
     /// Captured canonical facts; credentials and HTTP diagnostics are never stored.
     pub manifest: String,
     /// Icon files that the manifest uses, by name relative to its icon directory.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub icons: BTreeMap<String, String>,
-}
-
-/// Serve icon files from a capture instead of the file system.
-struct CapturedIcons<'a>(&'a BTreeMap<String, String>);
-
-impl IconFiles for CapturedIcons<'_> {
-    fn read(&self, name: &str) -> std::io::Result<Option<String>> {
-        Ok(self.0.get(name).cloned())
-    }
-}
-
-/// Remember every icon file that a local manifest uses, so a replay has the same input.
-struct CapturingIcons {
-    directory: IconDirectory,
-    files: RefCell<BTreeMap<String, String>>,
-}
-
-impl IconFiles for CapturingIcons {
-    fn read(&self, name: &str) -> std::io::Result<Option<String>> {
-        let text = self.directory.read(name)?;
-
-        if let Some(text) = &text {
-            self.files
-                .borrow_mut()
-                .insert(name.to_owned(), text.clone());
-        }
-
-        Ok(text)
-    }
-}
-
-/// Fail instead of silently drawing an organization without its icons.
-struct RemoteIcons;
-
-impl IconFiles for RemoteIcons {
-    fn read(&self, _: &str) -> std::io::Result<Option<String>> {
-        Err(std::io::Error::other(
-            "icon files of a remote organization are not available",
-        ))
-    }
+    #[serde(default, skip_serializing_if = "CapturedIcons::is_empty")]
+    pub icons: CapturedIcons,
 }
 
 /// Import execution boundaries supplied by the CLI's staging transaction.
@@ -225,7 +185,7 @@ async fn resolve_at(
                         commit: identity.map(|(_, commit)| commit),
                         digest: digest(&manifest),
                         manifest,
-                        icons: BTreeMap::new(),
+                        icons: CapturedIcons::new(),
                     }
                 }
                 OrganizationSource::Remote { .. } => fetch_remote(
@@ -235,6 +195,8 @@ async fn resolve_at(
                     import,
                     options.token,
                     api,
+                    options.captured,
+                    budget,
                 )
                 .await
                 .with_context(|| {
@@ -254,28 +216,20 @@ async fn resolve_at(
         charge_manifest(&mut budget, &input.manifest)?;
 
         let organization = match &import.source {
-            _ if replayed => {
-                parse_organization_files(&input.manifest, &CapturedIcons(&input.icons))
-            }
-            OrganizationSource::Remote { .. } => {
-                parse_organization_files(&input.manifest, &RemoteIcons)
-            }
-            OrganizationSource::Local { path } => {
-                let icons = CapturingIcons {
-                    directory: IconDirectory::beside(&options.root.join(path)),
-                    files: RefCell::default(),
-                };
+            OrganizationSource::Local { path } if !replayed => {
+                let icons = CapturingIcons::new(IconDirectory::beside(&options.root.join(path)));
                 let organization = parse_organization_files(&input.manifest, &icons);
-                input.icons = icons.files.into_inner();
+                input.icons = icons.into_files();
 
                 organization
             }
+            _ => parse_organization_files(&input.manifest, &SavedIcons(&input.icons)),
         }
         .map_err(|error| manifest_error(import, options.mode, &input.manifest, error))?;
         let manifest = organization.manifest;
 
         for icon in input.icons.values() {
-            charge_manifest(&mut budget, icon)?;
+            charge_manifest(&mut budget, &icon.text)?;
         }
 
         if !replayed
@@ -286,7 +240,7 @@ async fn resolve_at(
                 let path = Path::new(path).with_file_name(format!("icons/{name}.svg"));
                 let path = path.to_str().context("icon path is not UTF-8")?;
 
-                verify_first_party(config, options.root, path, icon)
+                verify_first_party(config, options.root, path, &icon.text)
                     .with_context(|| format!("icon file {path}"))?;
             }
         }
@@ -354,7 +308,7 @@ async fn resolve_at(
     })
 }
 
-/// Report coordinates only for authored input. Parser messages can quote private manifest data.
+/// Report coordinates only. Parser messages can quote private manifest data.
 fn manifest_error(
     import: &OrganizationImport,
     mode: ExecutionMode,
@@ -373,7 +327,15 @@ fn manifest_error(
         };
     }
 
-    anyhow::anyhow!(MESSAGE)
+    match error {
+        ConfigError::Authored { line, .. } => {
+            anyhow::anyhow!("{MESSAGE} for {} at line {line}", import.id)
+        }
+        ConfigError::Icon { file, .. } => {
+            anyhow::anyhow!("{MESSAGE} for {}: invalid icon file {file}", import.id)
+        }
+        _ => anyhow::anyhow!(MESSAGE),
+    }
 }
 
 /// Point at the position without repeating text from the file.
@@ -425,6 +387,10 @@ pub(super) fn validate_capture(capture: &ImportCapture) -> Result<()> {
     for input in &capture.imports {
         ensure!(ids.insert(&input.id), "duplicate captured import ID");
         charge_manifest(&mut budget, &input.manifest)?;
+
+        for icon in input.icons.values() {
+            charge_manifest(&mut budget, &icon.text)?;
+        }
     }
 
     Ok(())
@@ -440,6 +406,10 @@ fn verify_saved(import: &OrganizationImport, saved: &CapturedImport) -> Result<(
         saved.digest == digest(&saved.manifest),
         "captured manifest digest mismatch"
     );
+    icons::verify(
+        &saved.icons,
+        matches!(import.source, OrganizationSource::Remote { .. }),
+    )?;
 
     match &import.source {
         OrganizationSource::Local { .. } => {
@@ -596,12 +566,32 @@ fn git_bytes(root: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// Address a resource of one repository at the GitHub API.
+fn api_url<'a>(
+    api: &str,
+    repository: &str,
+    segments: impl IntoIterator<Item = &'a str>,
+) -> Result<Url> {
+    let mut url = Url::parse(api).context("invalid GitHub API origin")?;
+    url.path_segments_mut()
+        .map_err(|_| anyhow::anyhow!("invalid API origin"))?
+        .push("repos")
+        .extend(repository.split('/'))
+        .extend(segments);
+
+    Ok(url)
+}
+
 /// Resolve a branch once, then fetch content exclusively through the immutable commit.
+///
+/// Icon files that did not change since `captured` are not requested again.
 async fn fetch_remote(
     client: &Client,
     import: &OrganizationImport,
     token: Option<&str>,
     api: &str,
+    captured: Option<&ImportCapture>,
+    mut budget: usize,
 ) -> Result<CapturedImport> {
     let OrganizationSource::Remote {
         repository,
@@ -630,25 +620,27 @@ async fn fetch_remote(
         "invalid remote manifest path"
     );
 
-    let mut commit_url = Url::parse(api).context("invalid GitHub API origin")?;
-    commit_url
-        .path_segments_mut()
-        .map_err(|_| anyhow::anyhow!("invalid API origin"))?
-        .extend(["repos", parts[0], parts[1], "commits", reference]);
+    let commit_url = api_url(api, repository, ["commits", reference])?;
 
     // GitHub's SHA media type omits commit messages, author data, and the potentially large diff.
-    let bytes = request(client, commit_url, token, "application/vnd.github.sha").await?;
+    let bytes = request(
+        client,
+        commit_url,
+        token,
+        "application/vnd.github.sha",
+        COMMIT_LIMIT,
+    )
+    .await?;
     let text = std::str::from_utf8(&bytes).context("commit response is not UTF-8")?;
     let commit = text.trim();
 
     validate_commit(commit, reference)?;
 
-    let mut contents_url = Url::parse(api).context("invalid GitHub API origin")?;
-    contents_url
-        .path_segments_mut()
-        .map_err(|_| anyhow::anyhow!("invalid API origin"))?
-        .extend(["repos", parts[0], parts[1], "contents"])
-        .extend(path.split('/'));
+    let mut contents_url = api_url(
+        api,
+        repository,
+        std::iter::once("contents").chain(path.split('/')),
+    )?;
     contents_url.query_pairs_mut().append_pair("ref", commit);
 
     // The contents API's JSON `sha` is a blob ID, so it must never substitute for commit provenance.
@@ -657,10 +649,27 @@ async fn fetch_remote(
         contents_url,
         token,
         "application/vnd.github.raw+json",
+        MANIFEST_LIMIT,
     )
     .await?;
 
     let manifest = String::from_utf8(bytes).context("organization manifest is not UTF-8")?;
+    charge_manifest(&mut budget, &manifest)?;
+
+    let saved = captured
+        .and_then(|capture| capture.imports.iter().find(|saved| saved.id == import.id))
+        .map(|saved| &saved.icons);
+    let icons = RemoteOrganization {
+        client,
+        token,
+        api,
+        repository,
+        commit,
+        path,
+        manifest: &manifest,
+    }
+    .icons(saved, budget)
+    .await?;
 
     Ok(CapturedImport {
         id: import.id.clone(),
@@ -669,7 +678,7 @@ async fn fetch_remote(
         repository: Some(repository.clone()),
         digest: digest(&manifest),
         manifest,
-        icons: BTreeMap::new(),
+        icons,
     })
 }
 
@@ -679,6 +688,7 @@ async fn request(
     url: Url,
     token: Option<&str>,
     accept: &'static str,
+    limit: usize,
 ) -> Result<Vec<u8>> {
     let mut request = client
         .get(url)
@@ -693,11 +703,6 @@ async fn request(
     let mut response = sourcefield_collector::send_read_request(request)
         .await
         .map_err(|_| anyhow::anyhow!("import transport failed"))?;
-    let limit = if accept == "application/vnd.github.sha" {
-        64
-    } else {
-        MANIFEST_LIMIT
-    };
 
     ensure!(
         response.status().is_success(),
@@ -800,7 +805,7 @@ mod tests {
             repository: Some("example-labs/.github".into()),
             digest: digest(MANIFEST),
             manifest: MANIFEST.into(),
-            icons: BTreeMap::new(),
+            icons: CapturedIcons::new(),
         }
     }
 
@@ -864,7 +869,7 @@ mod tests {
             .unwrap();
 
         // Assert
-        assert_eq!(first.capture.imports[0].icons["tool"], ICON);
+        assert_eq!(first.capture.imports[0].icons["tool"].text, ICON);
         assert!(replay.config.projects[0].icon.is_some());
         assert_eq!(
             serde_json::to_value(&replay.config).unwrap(),
@@ -1013,9 +1018,16 @@ mod tests {
             .build()
             .unwrap();
 
-        let input = fetch_remote(&client, &remote(), Some("test-token"), &api)
-            .await
-            .unwrap();
+        let input = fetch_remote(
+            &client,
+            &remote(),
+            Some("test-token"),
+            &api,
+            None,
+            TOTAL_MANIFEST_LIMIT,
+        )
+        .await
+        .unwrap();
 
         worker.join().unwrap();
         let requests = requests.lock().unwrap();
@@ -1053,6 +1065,363 @@ mod tests {
 
         assert_eq!(result.config.domains[0].id, "example");
         assert_eq!(result.capture.imports[0].digest, digest(MANIFEST));
+    }
+
+    const BLOB: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    const OTHER_BLOB: &str = "fedcba9876543210fedcba9876543210fedcba98";
+    const OTHER_COMMIT: &str = "76543210fedcba9876543210fedcba9876543210";
+    const ICON_MANIFEST: &str = "schema_version = 3\n\n[organization]\nid = \"example\"\n\
+        account = \"example-labs\"\nsummary = \"Tools\"\n\n[[projects]]\nid = \"tool\"\n\
+        summary = \"A tool\"\nbuilt = [{ with = [\"rust\"] }]\n";
+
+    /// A file listing with one icon, an unused icon and a file outside the icon directory.
+    fn listing(mode: &str, blob: &str, truncated: bool) -> String {
+        let entry = |path: &str, mode: &str, sha: &str| {
+            serde_json::json!({
+                "path": path, "mode": mode, "type": "blob", "sha": sha, "size": ICON.len(),
+            })
+        };
+
+        serde_json::json!({
+            "sha": COMMIT,
+            "truncated": truncated,
+            "tree": [
+                {"path": "config/icons", "mode": "040000", "type": "tree", "sha": COMMIT},
+                entry("config/icons/tool.svg", mode, blob),
+                entry("config/icons/unused.svg", "100644", OTHER_BLOB),
+                entry("icons/tool.svg", "100644", OTHER_BLOB),
+            ],
+        })
+        .to_string()
+    }
+
+    /// Resolve an organization with icon files online and return the request lines.
+    async fn online(
+        capture: Option<&ImportCapture>,
+        manifest: &str,
+        responses: Vec<(u16, String)>,
+    ) -> (Result<ResolvedImports>, Vec<String>) {
+        let mut config = config();
+        config.imports.push(remote());
+        let layout = LayoutAssignments::new();
+        let mut policy = options(&layout, capture);
+        policy.mode = ExecutionMode::Refresh(crate::modes::FailurePolicy::Strict);
+        let (commit, files) = responses.split_first().unwrap();
+        let mut all = vec![commit.clone(), (200, manifest.to_owned())];
+        all.extend_from_slice(files);
+        let (api, requests, worker) = server(all);
+
+        let result = resolve_at(&config.into(), policy, &api).await;
+
+        worker.join().unwrap();
+        let requests = requests.lock().unwrap();
+        let lines = requests
+            .iter()
+            .map(|request| request.lines().next().unwrap().to_owned())
+            .collect();
+
+        (result, lines)
+    }
+
+    /// The first online run, which has nothing to reuse.
+    async fn first_run() -> (ResolvedImports, Vec<String>) {
+        let (result, requests) = online(
+            None,
+            ICON_MANIFEST,
+            vec![
+                (200, COMMIT.into()),
+                (200, listing("100644", BLOB, false)),
+                (200, ICON.into()),
+            ],
+        )
+        .await;
+
+        (result.unwrap(), requests)
+    }
+
+    #[tokio::test]
+    async fn remote_icons_come_from_the_resolved_commit() {
+        // Act
+        let (resolved, requests) = first_run().await;
+
+        // Assert
+        assert_eq!(requests.len(), 4, "{requests:?}");
+        assert!(requests[2].contains(&format!("/git/trees/{COMMIT}?recursive=1")));
+        assert!(requests[3].contains(&format!("/git/blobs/{BLOB} ")));
+        let icons = &resolved.capture.imports[0].icons;
+        assert_eq!(icons.keys().collect::<Vec<_>>(), ["tool"]);
+        assert_eq!(icons["tool"].text, ICON);
+        assert_eq!(icons["tool"].digest, digest(ICON));
+        assert_eq!(icons["tool"].blob.as_deref(), Some(BLOB));
+        assert!(resolved.config.icons.contains_key("example/tool"));
+    }
+
+    #[tokio::test]
+    async fn unchanged_remote_icons_need_one_listing_and_no_download() {
+        // Arrange
+        let (first, _) = first_run().await;
+
+        // Act
+        let (second, requests) = online(
+            Some(&first.capture),
+            ICON_MANIFEST,
+            vec![
+                (200, OTHER_COMMIT.into()),
+                (200, listing("100644", BLOB, false)),
+            ],
+        )
+        .await;
+
+        // Assert
+        let second = second.unwrap();
+        assert_eq!(requests.len(), 3, "{requests:?}");
+        assert!(requests[2].contains(OTHER_COMMIT));
+        assert_eq!(
+            serde_json::to_value(&second.config).unwrap(),
+            serde_json::to_value(&first.config).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_changed_remote_icon_is_downloaded_again() {
+        // Arrange
+        let (first, _) = first_run().await;
+        let changed = ICON.replace("r=\"40\"", "r=\"30\"");
+
+        // Act
+        let (second, requests) = online(
+            Some(&first.capture),
+            ICON_MANIFEST,
+            vec![
+                (200, OTHER_COMMIT.into()),
+                (200, listing("100644", OTHER_BLOB, false)),
+                (200, changed.clone()),
+            ],
+        )
+        .await;
+
+        // Assert
+        assert_eq!(requests.len(), 4, "{requests:?}");
+        assert_eq!(
+            second.unwrap().capture.imports[0].icons["tool"].text,
+            changed
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_icons_replay_identically_without_network() {
+        // Arrange
+        let (first, _) = first_run().await;
+        let mut config = config();
+        config.imports.push(remote());
+        let layout = LayoutAssignments::new();
+
+        // Act
+        let replay = resolve_at(
+            &config.into(),
+            options(&layout, Some(&first.capture)),
+            "http://127.0.0.1:1/",
+        )
+        .await
+        .unwrap();
+
+        // Assert
+        assert_eq!(
+            serde_json::to_value(&replay.config).unwrap(),
+            serde_json::to_value(&first.config).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&replay.capture).unwrap(),
+            serde_json::to_value(&first.capture).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_icon_in_the_capture_is_rejected_offline_and_replaced_online() {
+        // Arrange
+        let (mut first, _) = first_run().await;
+        let icon = first.capture.imports[0].icons.get_mut("tool").unwrap();
+        icon.text = icon.text.replace("r=\"40\"", "r=\"30\"");
+
+        // Act
+        let offline = verify_saved(&remote(), &first.capture.imports[0]);
+        let (online, requests) = online(
+            Some(&first.capture),
+            ICON_MANIFEST,
+            vec![
+                (200, COMMIT.into()),
+                (200, listing("100644", BLOB, false)),
+                (200, ICON.into()),
+            ],
+        )
+        .await;
+
+        // Assert
+        let message = offline.unwrap_err().to_string();
+        assert!(message.contains("icon digest mismatch: tool"), "{message}");
+        assert_eq!(requests.len(), 4, "{requests:?}");
+        assert_eq!(online.unwrap().capture.imports[0].icons["tool"].text, ICON);
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_listing_is_rejected() {
+        // Act
+        let (result, _) = online(
+            None,
+            ICON_MANIFEST,
+            vec![(200, COMMIT.into()), (200, listing("100644", BLOB, true))],
+        )
+        .await;
+
+        // Assert
+        let message = format!("{:#}", result.unwrap_err());
+        assert!(message.contains("too many files"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn an_oversized_icon_is_not_requested() {
+        // Arrange
+        let size = format!("\"size\":{}", ICON.len());
+        let large = format!("\"size\":{}", sourcefield_core::MAX_SVG_ICON_BYTES + 1);
+
+        // Act
+        let (result, requests) = online(
+            None,
+            ICON_MANIFEST,
+            vec![
+                (200, COMMIT.into()),
+                (200, listing("100644", BLOB, false).replace(&size, &large)),
+            ],
+        )
+        .await;
+
+        // Assert
+        let message = format!("{:#}", result.unwrap_err());
+        assert_eq!(requests.len(), 3, "{requests:?}");
+        assert!(message.contains("icons/tool.svg"), "{message}");
+        assert!(message.contains("exceeds size limit"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_badge_comes_from_its_subdirectory() {
+        // Arrange
+        let manifest = format!(
+            "{ICON_MANIFEST}\n[projects.packages]\nsummary = \"Packages\"\nknown = [\n\
+             {{ id = \"Example.Tool\", name = \"Tool\", badge = \"mark\" }},\n]\n"
+        );
+        let files = listing("100644", BLOB, false).replace("unused.svg", "badges/mark.svg");
+
+        // Act
+        let (result, requests) = online(
+            None,
+            &manifest,
+            vec![
+                (200, COMMIT.into()),
+                (200, files),
+                (200, ICON.into()),
+                (200, ICON.into()),
+            ],
+        )
+        .await;
+
+        // Assert
+        let resolved = result.unwrap();
+        let icons = &resolved.capture.imports[0].icons;
+        assert_eq!(
+            icons.keys().collect::<Vec<_>>(),
+            ["badges/mark", "tool"],
+            "{requests:?}"
+        );
+        assert_eq!(icons["badges/mark"].blob.as_deref(), Some(OTHER_BLOB));
+    }
+
+    #[tokio::test]
+    async fn captured_icons_have_a_common_size_and_number_limit() {
+        // Arrange
+        let (first, _) = first_run().await;
+        let icon = first.capture.imports[0].icons["tool"].clone();
+        let mut large = first.capture.clone();
+        let mut many = first.capture.imports[0].clone();
+        let mut text = icon.clone();
+        text.text = "a".repeat(MANIFEST_LIMIT);
+
+        for index in 0..9 {
+            large.imports[0]
+                .icons
+                .insert(format!("large-{index}"), text.clone());
+        }
+
+        for index in 0..256 {
+            many.icons.insert(format!("small-{index}"), icon.clone());
+        }
+
+        // Act
+        let size = validate_capture(&large).unwrap_err().to_string();
+        let number = verify_saved(&remote(), &many).unwrap_err().to_string();
+
+        // Assert
+        assert!(size.contains("exceed size limit"), "{size}");
+        assert!(number.contains("too many captured icons"), "{number}");
+    }
+
+    #[tokio::test]
+    async fn an_organization_without_icon_files_needs_only_the_listing() {
+        // Act
+        let (result, requests) = online(
+            None,
+            ICON_MANIFEST,
+            vec![
+                (200, COMMIT.into()),
+                (
+                    200,
+                    listing("100644", BLOB, false).replace("config/", "other/"),
+                ),
+            ],
+        )
+        .await;
+
+        // Assert
+        assert_eq!(requests.len(), 3, "{requests:?}");
+        assert!(result.unwrap().capture.imports[0].icons.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_symbolic_link_does_not_count_as_an_icon_file() {
+        // Arrange
+        let manifest = ICON_MANIFEST.replace("id = \"tool\"", "id = \"tool\"\nicon = \"tool\"");
+
+        // Act
+        let (result, requests) = online(
+            None,
+            &manifest,
+            vec![(200, COMMIT.into()), (200, listing("120000", BLOB, false))],
+        )
+        .await;
+
+        // Assert
+        let message = format!("{:#}", result.unwrap_err());
+        assert_eq!(requests.len(), 3, "{requests:?}");
+        assert!(message.contains("for example at line 10"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_mistake_in_a_remote_icon_names_only_the_file() {
+        // Act
+        let (result, _) = online(
+            None,
+            ICON_MANIFEST,
+            vec![
+                (200, COMMIT.into()),
+                (200, listing("100644", BLOB, false)),
+                (200, "never-expose-icon-body".into()),
+            ],
+        )
+        .await;
+
+        // Assert
+        let message = format!("{:#}", result.unwrap_err());
+        assert!(message.contains("icons/tool.svg"), "{message}");
+        assert!(!message.contains("never-expose-icon-body"), "{message}");
     }
 
     #[tokio::test]
@@ -1226,7 +1595,14 @@ mod tests {
         let (api, _, worker) = server(vec![(200, "a".repeat(MANIFEST_LIMIT + 1))]);
         let client = Client::new();
 
-        let result = request(&client, Url::parse(&api).unwrap(), None, "application/json").await;
+        let result = request(
+            &client,
+            Url::parse(&api).unwrap(),
+            None,
+            "application/json",
+            MANIFEST_LIMIT,
+        )
+        .await;
 
         worker.join().unwrap();
         assert!(result.unwrap_err().to_string().contains("size limit"));
@@ -1237,7 +1613,14 @@ mod tests {
         let (api, _, worker) = server(vec![(403, "SECRET-UPSTREAM-BODY".into())]);
         let client = Client::new();
 
-        let result = request(&client, Url::parse(&api).unwrap(), None, "application/json").await;
+        let result = request(
+            &client,
+            Url::parse(&api).unwrap(),
+            None,
+            "application/json",
+            MANIFEST_LIMIT,
+        )
+        .await;
 
         worker.join().unwrap();
         assert_eq!(
@@ -1411,7 +1794,14 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = request(&client, url, Some("private-credential"), "application/json").await;
+        let result = request(
+            &client,
+            url,
+            Some("private-credential"),
+            "application/json",
+            MANIFEST_LIMIT,
+        )
+        .await;
 
         worker.join().unwrap();
         assert_eq!(
@@ -1454,7 +1844,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = fetch_remote(&client, &remote(), None, &api).await;
+        let result = fetch_remote(&client, &remote(), None, &api, None, TOTAL_MANIFEST_LIMIT).await;
 
         worker.join().unwrap();
         assert!(
@@ -1473,7 +1863,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = fetch_remote(&client, &remote(), None, &api).await;
+        let result = fetch_remote(&client, &remote(), None, &api, None, TOTAL_MANIFEST_LIMIT).await;
 
         worker.join().unwrap();
         assert!(

@@ -91,6 +91,23 @@ def _resolved_distribution(authored: dict, scope: str = "") -> dict:
     return binding
 
 
+def _icons(item: dict) -> int:
+    """Check the captured icon files of one organization and return their size in bytes."""
+    icons = item.get("icons", {})
+    remote = item["source"]["kind"] == "remote"
+    require(len(icons) <= 256, "too many captured icons")
+    size = 0
+    for name, icon in icons.items():
+        raw = icon["text"].encode("utf-8")
+        size += len(raw)
+        require(set(icon) == {"digest", "text"} | ({"blob"} if remote else set())
+                and hashlib.sha256(raw).hexdigest() == icon["digest"]
+                and (not remote or re.fullmatch("[0-9a-fA-F]{40}", icon["blob"])),
+                "captured icon mismatch: " + name)
+
+    return size
+
+
 def _imports(authored: dict, config: dict, capture: dict) -> None:
     """Bind captured manifest bytes to the declared organization and source in import order."""
     imports = authored.get("imports", [])
@@ -101,7 +118,7 @@ def _imports(authored: dict, config: dict, capture: dict) -> None:
     budget = 8 * 1024 * 1024
     for source, item in zip(imports, capture["imports"]):
         raw = item["manifest"].encode("utf-8")
-        budget -= len(raw) + sum(len(icon.encode("utf-8")) for icon in item.get("icons", {}).values())
+        budget -= len(raw) + _icons(item)
         require(budget >= 0 and len(raw) <= 1024 * 1024 and item["id"] == source["id"]
                 and item["source"] == source["source"] and hashlib.sha256(raw).hexdigest() == item["digest"],
                 "organization capture source or digest mismatch")

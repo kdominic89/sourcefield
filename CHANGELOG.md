@@ -11,7 +11,9 @@ records actual publication and its date. Unassigned future changes belong under 
 - Write profiles and organizations in a shorter format, `schema_version = 3`. Names, owners,
   package links, technology labels and release lines follow from the other entries or from a
   built-in catalog of more than 1,700 technologies and can still be set individually.
-- Read icons from SVG files in an `icons` directory beside the configuration.
+- Read icons from SVG files in an `icons` directory beside the configuration. An imported
+  organization brings its icons from the same commit as its content. Unchanged icons are not
+  downloaded again, and a checksum protects each captured icon.
 - Link every technology to its official site in the details. `url` sets a different address.
 - Recognize a technology that a profile and its organizations both use as one technology.
 - List every effective value and its origin with `sourcefield config show`.

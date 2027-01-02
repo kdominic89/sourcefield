@@ -42,6 +42,8 @@ geometry at normal README width. Test an empty site destination and a runtime up
 The browser gate checks the field in every formation: entries inside the stage, separate artwork,
 readable package names and a painted canvas. It also covers dragging, zoom, the owner filter,
 immersive mode, a lost graphics context, one complete supernova and idle frames without drawing.
+On a phone, the hub of a selected owner must stay in the middle of the width while the field turns.
+Text of project cards must stay outside the artwork at every checked width.
 Every page must finish without an error or a content security policy violation. The README artwork
 is checked in its own document, because the page does not embed it.
 

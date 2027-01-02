@@ -26,13 +26,50 @@ export function project(point, camera, axes, { width, height }) {
     const depth = camera.distance - dot(offset, axes.back);
     const scale = FOCAL * height / 2 / Math.max(depth, .1);
 
-    return [width / 2 + dot(offset, axes.right) * scale, height / 2 - dot(offset, axes.up) * scale, scale, depth];
+    const [x, y] = camera.shift;
+
+    return [width / 2 + x + dot(offset, axes.right) * scale, height / 2 + y - dot(offset, axes.up) * scale,
+        scale, depth];
 }
 
-/** Move a camera until all boxes fill the free part of the stage. */
-export function fit(boxes, yaw, pitch, free, size) {
-    const camera = { target: [0, 0, 0], yaw, pitch, distance: 30 };
+/**
+ * Keep a point in the middle of the free width and fit all boxes around it.
+ * The camera turns around this point, so it stays where it is during every rotation.
+ * Names hang below their artwork and the front is larger, so the point stands a little above the middle height.
+ */
+function fitAround(point, boxes, { yaw, pitch }, free, size) {
+    const width = Math.max(1, size.width - free.left - free.right);
+    const height = Math.max(1, size.height - free.top - free.bottom);
+    const shift = [free.left + width / 2 - size.width / 2, free.top + height / 2 - size.height / 2];
+    const camera = { target: [...point], yaw, pitch, distance: 30, shift };
+    const axes = basis(camera);
+    const middleX = size.width / 2 + shift[0];
+    const middle = free.top + height / 2;
+
+    for (let pass = 0; pass < 26; pass += 1) {
+        let [side, above, below] = [0, -Infinity, -Infinity];
+
+        for (const box of boxes) {
+            const [x, y] = project(box.point, camera, axes, size);
+            side = Math.max(side, middleX - x + box.left, x + box.right - middleX);
+            above = Math.max(above, middle - y + box.top);
+            below = Math.max(below, y + box.bottom - middle);
+        }
+
+        const excess = Math.max(side * 2 / width, (above + below) / height);
+        shift[1] += (above - below) / 2;
+
+        camera.distance = clamp(camera.distance * (1 + (excess - 1) * .7), 3, 400);
+    }
+
+    return camera;
+}
+
+/** Move a camera until all boxes fill the free part of the stage, around a pivot if there is one. */
+export function fit(boxes, yaw, pitch, free, size, pivot = null) {
+    const camera = { target: [0, 0, 0], yaw, pitch, distance: 30, shift: [0, 0] };
     if (!boxes.length) return camera;
+    if (pivot) return fitAround(pivot, boxes, camera, free, size);
 
     const axes = basis(camera);
     const width = Math.max(1, size.width - free.left - free.right);

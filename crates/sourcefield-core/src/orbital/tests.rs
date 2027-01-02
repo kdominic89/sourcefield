@@ -174,3 +174,31 @@ fn custom_radii_require_explicit_hub_artwork() {
 
     assert!(error.to_string().contains("custom radius"));
 }
+
+#[test]
+fn projects_have_the_same_title_on_personal_and_organization_pages() {
+    // Arrange
+    let mut config = profile();
+    let mut project = config.projects[0].clone();
+    project.icon = Some("beacon".into());
+    project.label = "Example.Tables".into();
+    project.surface_label = "Tables".into();
+
+    for variant in [ProfileVariant::Personal, ProfileVariant::Organization] {
+        for prefix in [None, Some("Example.")] {
+            config.profile.variant = variant;
+            project.label_prefix = prefix.map(str::to_owned);
+
+            // Act
+            let (title, shown, style) = project_title(&config, &project);
+
+            // Assert
+            assert_eq!(title, "Tables");
+            assert_eq!(
+                shown,
+                prefix.filter(|_| variant == ProfileVariant::Organization)
+            );
+            assert!(style.is_some(), "the project needs complete artwork");
+        }
+    }
+}

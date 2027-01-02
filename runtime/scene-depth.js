@@ -193,7 +193,7 @@ export function placeGalaxies(plan, technologies) {
     if (!wide) {
         // A phone has no margin beside the stage that a galaxy could reach into.
         plan.fit(freeArea(plan, { top: narrow ? 10 : 52, bottom: 16, side: narrow ? 0 : 30 }),
-            narrow ? .2 : .3, narrow ? .8 : .56);
+            narrow ? .2 : .3, narrow ? .8 : .56, { pivot: [0, 0, 0] });
         return;
     }
 
@@ -217,7 +217,7 @@ export function placeGalaxies(plan, technologies) {
 
     plan.fit({
         ...freeArea(plan, { top: narrow ? 0 : 66, bottom: 14, side: narrow ? 6 : 30 }), ...view.panel,
-    }, .3, narrow ? .86 : .6);
+    }, .3, narrow ? .86 : .6, { pivot: [0, 0, 0] });
 }
 
 /** Gather the projects in the middle and surround them with the nebulae of their technologies. */
@@ -252,7 +252,7 @@ export function placeNebulae(plan, technologies) {
     plan.fit({
         ...freeArea(plan, { top: narrow ? 0 : 44, side: 20 }),
         bottom: Math.max(view.insets.bottom + 42, view.insets.dock + 46), ...view.panel,
-    }, .35, narrow ? .8 : .66);
+    }, .35, narrow ? .8 : .66, { pivot: [0, 0, 0] });
 }
 
 /** Tell how far out a view really is. Details of a project always use the normal picture. */

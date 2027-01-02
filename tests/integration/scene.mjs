@@ -463,6 +463,34 @@ async function checkMobileControls(page) {
     }
 }
 
+/** Choose one owner and turn the field. Its hub stays in the middle of the width, also in immersive mode. */
+async function checkCenter(page, state) {
+    const owners = page.locator('#owners button');
+    const single = !await page.locator('#owners').isVisible();
+    const id = single ? state.nodes.find(node => node.kind === 'domain').domain :
+        await owners.first().getAttribute('data-owner');
+    const hub = `#nodes [data-id="${state.nodes.find(node => node.kind === 'domain' && node.domain === id).id}"] .orb`;
+    const { width, height } = page.viewportSize();
+
+    if (!single) await owners.first().click();
+
+    for (const immersive of [false, true]) {
+        if (immersive) await page.locator('#immersive-button').click();
+        const start = await settledCenter(page, hub);
+        assert.ok(Math.abs(start.x - width / 2) < 2, `the hub stands at ${start.x} of ${width}`);
+
+        await page.mouse.move(width * .2, height * .45);
+        await page.mouse.down();
+        await page.mouse.move(width * .8, height * .45, { steps: 4 });
+        await page.mouse.up();
+        const end = await settledCenter(page, hub);
+        assert.ok(Math.hypot(end.x - start.x, end.y - start.y) < 2, `the hub moves from ${start.x} to ${end.x}`);
+    }
+
+    await page.locator('#immersive-button').click();
+    if (!single) await owners.first().click();
+}
+
 /** With reduced motion nothing moves by itself, and a change of formation has no transition. */
 async function checkReducedMotion(browser, base) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
@@ -484,6 +512,7 @@ async function checkReducedMotion(browser, base) {
         await page.locator('button[data-form="field"]').click();
         assert.equal(await idleDraws(page), 0);
         await checkHubs(page, state);
+        await checkCenter(page, state);
 
         const technologies = state.nodes.filter(node => node.kind === 'technology');
         await page.locator('button[data-form="capabilities"]').click();

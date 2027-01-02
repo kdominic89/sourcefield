@@ -163,13 +163,13 @@ pub(crate) fn project_title<'a>(
     let variant = config.profile.variant;
     let style = OrbitalLabel::project(variant, organization);
 
-    // Combined profiles leave the namespace to the domain heading. A standalone brand
-    // without a separate namespace can use the full name on its own line.
-    match (variant, project.label_prefix.as_deref()) {
-        (ProfileVariant::Personal, _) => (&project.surface_label, None, Some(style)),
-        (ProfileVariant::Organization, None) => (&project.label, None, Some(style)),
-        (ProfileVariant::Organization, prefix) => (&project.surface_label, prefix, Some(style)),
-    }
+    // Combined profiles leave the namespace to the domain heading.
+    let prefix = match variant {
+        ProfileVariant::Personal => None,
+        ProfileVariant::Organization => project.label_prefix.as_deref(),
+    };
+
+    (&project.surface_label, prefix, Some(style))
 }
 
 type Point = [f64; 2];

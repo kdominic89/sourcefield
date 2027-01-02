@@ -201,6 +201,7 @@ class WebGLRenderer {
         const shared = {
             uTarget: camera.target, uRight: axes.right, uUp: axes.up, uBack: axes.back,
             uView: [camera.distance, FOCAL, size.width / size.height, size.height],
+            uShift: [camera.shift[0] * 2 / size.width, -camera.shift[1] * 2 / size.height],
             uTime: frame.time, uLight: frame.light ? 1 : 0,
         };
 

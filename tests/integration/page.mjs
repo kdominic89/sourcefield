@@ -478,6 +478,24 @@ async function checkArtwork(page) {
     assert.ok(await image.isVisible());
 }
 
+/** Texts of project cards that reach into the outer ring of their artwork. */
+async function coveredCards(page) {
+    return page.locator('#cards .card').evaluateAll(cards => cards.flatMap(card => {
+        const art = card.querySelector('.art').getBoundingClientRect();
+        const [x, y] = [art.x + art.width / 2, art.y + art.height / 2];
+        const texts = [...card.querySelectorAll('.owner, .card-name button, .card-text, .stack, .facts')];
+
+        return texts.filter(text => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+
+            // The outermost ring of complete artwork has four fifths of its width.
+            return [...range.getClientRects()].some(box => box.width && Math.hypot(
+                Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom)) < art.width * .4);
+        }).map(text => text.textContent);
+    }));
+}
+
 /** No section may be wider than the window, and controls stay above the lowest edge of the page. */
 async function checkWidths(page, state, output) {
     for (const width of [1440, 1024, 720, 390, 320]) {
@@ -485,6 +503,7 @@ async function checkWidths(page, state, output) {
         await page.waitForTimeout(150);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             `overflow at ${width}`);
+        assert.deepEqual(await coveredCards(page), [], `card text under artwork at ${width}`);
         if (width !== 390) continue;
 
         await checkStructure(page, state);

@@ -587,3 +587,95 @@ test('a repository without an icon gets the crystal, and its own icon has no rin
     assert.equal(artworkOf(catalog, { kind: 'project', icon: 'lint' }), catalog.lint);
     assert.equal(artworkOf(catalog, { kind: 'project' }), null);
 });
+
+/** Two owners with seven projects each and names of common lengths. */
+function crowded() {
+    const state = fixture();
+    state.nodes = state.nodes.slice(0, 2);
+    state.edges = [];
+    state.sections = [];
+
+    for (const domain of ['labs', 'me']) {
+        for (let index = 0; index < 7; index++) {
+            state.nodes.push({ id: `project:${domain}-${index}`, kind: 'project', domain, label: `${domain} ${index}`,
+                x: 1, y: 1 });
+        }
+    }
+
+    return buildModel(state);
+}
+
+const LABELS = new Map([...crowded().owners.map(({ id }) => [id, 32]), ['domain:labs', 40], ['domain:me', 40]]);
+const PHONE = { left: 14, right: 14, top: 190, bottom: 240, dock: 230 };
+
+/** Where an entry stands on the stage after the reader turned the field. */
+const turned = (plan, point, yaw, size) => {
+    const camera = { ...plan.camera, yaw: plan.camera.yaw + yaw };
+
+    return project(point, camera, basis(camera), size);
+};
+
+for (const [width, height, insets] of [[1440, 900, { left: 60, right: 20, top: 150, bottom: 110, dock: 90 }],
+    [390, 844, PHONE]]) {
+    test(`the field of ${width} pixels turns around a chosen owner or the middle of both`, () => {
+        const size = { width, height };
+        const middle = (insets.left + width - insets.right) / 2;
+
+        for (const domain of ['labs', 'me', null]) {
+            const plan = layoutScene(crowded(), viewOf(width, height, { domain, insets, labels: LABELS }));
+            const hubs = plan.hubs.map(hub => hub.center);
+            const point = [0, 1, 2].map(axis => hubs.reduce((sum, hub) => sum + hub[axis], 0) / hubs.length);
+            const [x, y] = turned(plan, point, 0, size);
+
+            assert.ok(Math.abs(x - middle) < .5, `${domain}: ${x} instead of ${middle}`);
+            assert.ok(y > insets.top && y < height - insets.bottom);
+            for (const yaw of [1, 2, 3, 4, 5, 6]) {
+                const place = turned(plan, point, yaw, size);
+                assert.ok(Math.hypot(place[0] - x, place[1] - y) < .5, `${domain} moves at ${yaw}`);
+            }
+        }
+    });
+}
+
+/** Areas of the artwork and of the names that the stage shows. */
+function areas(plan, size, { ids = [...plan.items.keys()], named = () => true } = {}) {
+    return ids.map(id => {
+        const { point, size: artwork } = plan.items.get(id);
+        const [x, y, , depth] = turned(plan, point, 0, size);
+        const half = artwork * Math.min(2.2, Math.max(.5, plan.camera.distance / depth)) / 2;
+        const label = LABELS.get(id);
+
+        return { id, boxes: [[x - half, x + half, y - half, y + half],
+            ...(named(id) ? [[x - label, x + label, y + half + 4, y + half + 19]] : [])] };
+    });
+}
+
+/** Pairs of entries that cover each other by more than a hairline. */
+const covered = entries => entries.flatMap((first, index) => entries.slice(index + 1)
+    .filter(second => first.boxes.some(a => second.boxes.some(b =>
+        Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 2 && Math.min(a[3], b[3]) - Math.max(a[2], b[2]) > 2)))
+    .map(second => `${first.id} / ${second.id}`));
+
+test('a phone shows two owners without names or artwork on top of each other', () => {
+    const size = { width: 390, height: 844 };
+
+    for (const domain of [null, 'labs', 'me']) {
+        const plan = layoutScene(crowded(), viewOf(390, 844, { domain, insets: PHONE, labels: LABELS }));
+        assert.deepEqual(covered(areas(plan, size)), []);
+    }
+});
+
+test('an open owner on a phone keeps its projects apart above the details', () => {
+    const size = { width: 390, height: 844 };
+    const plan = layoutScene(crowded(), viewOf(390, 844, {
+        focus: 'domain:me', insets: PHONE, labels: LABELS, panel: { bottom: 480 },
+    }));
+    const ids = [...plan.items.keys()].filter(id => id === 'domain:me' || id.startsWith('project:me'));
+    const entries = areas(plan, size, { ids, named: id => id === 'domain:me' });
+
+    assert.equal(ids.length, 8);
+    assert.deepEqual(covered(entries), []);
+    for (const { id, boxes: [[left, right, , bottom]] } of entries) {
+        assert.ok(left >= 0 && right <= 390 && bottom <= 844 - 480, `${id} leaves the free area`);
+    }
+});

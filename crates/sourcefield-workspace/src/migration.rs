@@ -694,79 +694,10 @@ fn migrate_toml_file(
     table.insert("profile".to_owned(), toml::Value::try_from(&profile)?);
     table.remove("version");
     table.insert("schema_version".to_owned(), toml::Value::Integer(1));
-    migrate_publication_labels(table, &mut mappings)?;
 
     let output = toml::to_string_pretty(&document)?;
 
     Ok((copy_digest(output.as_bytes(), target)?, mappings))
-}
-
-fn migrate_publication_labels(
-    table: &mut toml::map::Map<String, toml::Value>,
-    mappings: &mut Vec<String>,
-) -> Result<()> {
-    let Some(publications) = table.get_mut("publications") else {
-        return Ok(());
-    };
-
-    for publication in publications
-        .as_array_mut()
-        .context("publications must be an array")?
-    {
-        let publication = publication
-            .as_table_mut()
-            .context("publication must be a table")?;
-
-        let label = publication
-            .get("label")
-            .and_then(toml::Value::as_str)
-            .unwrap_or_default();
-
-        let is_safe = label == "Doka.EntityFrameworkCore.SafeMigrations";
-        let is_nested = label == "Doka.EntityFrameworkCore.NestedSet";
-        let prefix = match label {
-            "Doka.EntityFrameworkCore.MySql" => "Doka.EntityFrameworkCore.",
-            "Doka.EntityFrameworkCore.SafeMigrations" => "Doka.EntityFrameworkCore.SafeMigrations.",
-            "Doka.EntityFrameworkCore.NestedSet" => "Doka.",
-            _ => continue,
-        };
-
-        if !publication.contains_key("label_prefix") {
-            publication.insert(
-                "label_prefix".to_owned(),
-                toml::Value::String(prefix.to_owned()),
-            );
-            mappings.push(format!(
-                "publication.label_prefix <- legacy rendering rule {prefix}"
-            ));
-        }
-
-        if is_nested {
-            let overrides = publication
-                .entry("label_overrides")
-                .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
-                .as_table_mut()
-                .context("label_overrides must be a table")?;
-
-            if !overrides.contains_key("Doka.NestedSet") {
-                overrides.insert(
-                    "Doka.NestedSet".to_owned(),
-                    toml::Value::String("Doka.NestedSet".to_owned()),
-                );
-                mappings.push("publication.label_overrides[Doka.NestedSet] <- legacy standalone package label".to_owned());
-            }
-        }
-
-        if is_safe && !publication.contains_key("core_label") {
-            publication.insert(
-                "core_label".to_owned(),
-                toml::Value::String("Core".to_owned()),
-            );
-            mappings.push("publication.core_label <- legacy rendering rule Core".to_owned());
-        }
-    }
-
-    Ok(())
 }
 
 fn validate_history_references(root: &Path, report: &MigrationReport) -> Result<()> {
@@ -1506,62 +1437,28 @@ mod tests {
         );
     }
 
-    /// Both historic consumers used these exact package groups; migration alone knows their legacy labels.
-    fn legacy_package_config(organization: bool) -> String {
-        let maintainer = if organization {
-            "maintainer_username='example'\nmaintainer_role='Maintainer'\n"
-        } else {
-            ""
-        };
-
-        format!(
-            "version=1\n[profile]\nusername='example'\n{maintainer}\n[[publications]]\nid='mysql'\nlabel='Doka.EntityFrameworkCore.MySql'\n[[publications]]\nid='safe-migrations'\nlabel='Doka.EntityFrameworkCore.SafeMigrations'\n[[publications]]\nid='nested-set'\nlabel='Doka.EntityFrameworkCore.NestedSet'\n"
-        )
-    }
-
     #[test]
-    fn personal_legacy_doka_labels_become_explicit_configuration() {
+    fn organization_maintainer_and_authored_package_labels_are_preserved() {
         let root = TestRoot::new();
         let destination = TestRoot::new();
-        fs::write(root.0.join("profile.toml"), legacy_package_config(false)).unwrap();
+        let input = r#"
+version = 1
 
-        migrate_files(
-            &root.0,
-            destination.0.join("converted"),
-            &[PathBuf::from("profile.toml")],
-            ProfileKind::Personal,
-        )
-        .unwrap();
+[profile]
+username = "example"
+maintainer_username = "example"
+maintainer_role = "Maintainer"
 
-        let output: toml::Value = toml::from_str(
-            &fs::read_to_string(destination.0.join("converted/output/profile.toml")).unwrap(),
-        )
-        .unwrap();
-        let groups = output["publications"].as_array().unwrap();
-        assert_eq!(
-            groups[0]["label_prefix"].as_str(),
-            Some("Doka.EntityFrameworkCore.")
-        );
-        assert!(groups[0].get("core_label").is_none());
-        assert_eq!(
-            groups[1]["label_prefix"].as_str(),
-            Some("Doka.EntityFrameworkCore.SafeMigrations.")
-        );
-        assert_eq!(groups[1]["core_label"].as_str(), Some("Core"));
-        assert_eq!(
-            groups[2]["label_overrides"]["Doka.NestedSet"].as_str(),
-            Some("Doka.NestedSet")
-        );
-    }
+[[publications]]
+id = "tables"
+label = "Example.Tables"
+label_prefix = "Example."
+label_overrides = { "Example.Tables" = "Authored label" }
 
-    #[test]
-    fn organization_legacy_labels_and_authored_override_are_preserved() {
-        let root = TestRoot::new();
-        let destination = TestRoot::new();
-        let input = format!(
-            "{}label_prefix='custom.'\n[publications.label_overrides]\n'Doka.NestedSet'='Authored label'\n",
-            legacy_package_config(true)
-        );
+[[publications]]
+id = "plain"
+label = "Example.Plain"
+"#;
         fs::write(root.0.join("profile.toml"), input).unwrap();
 
         migrate_files(
@@ -1576,30 +1473,12 @@ mod tests {
             &fs::read_to_string(destination.0.join("converted/output/profile.toml")).unwrap(),
         )
         .unwrap();
-        let groups = output["publications"].as_array().unwrap();
+        let source: toml::Value = toml::from_str(input).unwrap();
         assert_eq!(
             output["profile"]["maintainer"]["username"].as_str(),
             Some("example")
         );
-        assert_eq!(groups[1]["core_label"].as_str(), Some("Core"));
-        assert_eq!(groups[2]["label_prefix"].as_str(), Some("custom."));
-        assert_eq!(
-            groups[2]["label_overrides"]["Doka.NestedSet"].as_str(),
-            Some("Authored label")
-        );
-    }
-
-    #[test]
-    fn unrelated_package_labels_are_not_reinterpreted_as_doka() {
-        let mut table: toml::Value =
-            toml::from_str("[[publications]]\nid='custom'\nlabel='Example.Core'\n").unwrap();
-        let before = table.clone();
-        let mut mappings = Vec::new();
-
-        migrate_publication_labels(table.as_table_mut().unwrap(), &mut mappings).unwrap();
-
-        assert_eq!(table, before);
-        assert!(mappings.is_empty());
+        assert_eq!(output["publications"], source["publications"]);
     }
 
     #[test]

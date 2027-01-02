@@ -9,10 +9,14 @@ use std::{
 };
 
 use sourcefield_core::{
-    Config, IconDefinition, OrganizationImport, OrganizationManifest, OrganizationSource,
-    ProfileState, Snapshot,
+    AuthoredFiles, Config, IconDefinition, OrganizationImport, OrganizationManifest,
+    OrganizationSource, ProfileState, Snapshot,
 };
 use sourcefield_workspace::OwnershipManifest;
+
+mod support;
+
+use support::{organization_files, read_profile, write, write_profile};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -20,17 +24,18 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new(config: &Config) -> Self {
+        Self::importing(config, &[])
+    }
+
+    /// Write a consumer whose imports are described by the given manifests.
+    fn importing(config: &Config, organizations: &[OrganizationManifest]) -> Self {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "sourcefield-icons-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(root.join("config")).unwrap();
-        fs::write(
-            root.join("config/profile.toml"),
-            toml::to_string(config).unwrap(),
-        )
-        .unwrap();
+        write_profile(&root.join("config/profile.toml"), config, organizations);
         fs::write(
             root.join("config/offline-snapshot.json"),
             serde_json::to_vec(&Snapshot::default()).unwrap(),
@@ -38,6 +43,14 @@ impl Fixture {
         .unwrap();
 
         Self(root)
+    }
+
+    /// Edit the written profile, which is the only way to express a mistake.
+    fn edit(&self, from: &str, to: &str) {
+        let path = self.0.join("config/profile.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{from}");
+        fs::write(path, text.replacen(from, to, 1)).unwrap();
     }
 
     fn command(&self, root: &Path, args: &[&str]) -> Output {
@@ -105,7 +118,10 @@ fn icon() -> IconDefinition {
 }
 
 fn config() -> Config {
-    toml::from_str(include_str!("../../../config/profile.toml")).unwrap()
+    toml::from_str(include_str!(
+        "../../sourcefield-core/fixtures/earlier/profile.toml"
+    ))
+    .unwrap()
 }
 
 fn icons_config() -> Config {
@@ -119,14 +135,59 @@ fn icons_config() -> Config {
 }
 
 fn organization(id: &str) -> OrganizationManifest {
-    let mut organization: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+    let mut organization: OrganizationManifest = toml::from_str(include_str!(
+        "../../sourcefield-core/fixtures/earlier/organization.toml"
+    ))
+    .unwrap();
     organization.id = id.into();
     organization.publications.clear();
     organization.icons.insert("signal".into(), icon());
     organization.projects[0].icon = Some("signal".into());
 
     organization
+}
+
+/// Read the manifest beside an extracted profile.
+fn exported_organization(fixture: &Fixture) -> OrganizationManifest {
+    let (consumer, organizations) = read_profile(&fixture.0.join("extracted/profile.toml"));
+    let position = consumer
+        .imports
+        .iter()
+        .filter_map(|import| match &import.source {
+            OrganizationSource::Local { path } => Some(path),
+            OrganizationSource::Remote { .. } => None,
+        })
+        .position(|path| path == "organization.toml")
+        .unwrap();
+
+    organizations[position].clone()
+}
+
+/// Describe a captured import like the generator would.
+fn captured(id: &str, source: &OrganizationSource, files: &AuthoredFiles) -> serde_json::Value {
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let icons: BTreeMap<_, _> = files
+        .icons
+        .iter()
+        .map(|(name, text)| {
+            let digest = sourcefield_io::sha256_bytes(text.as_bytes());
+
+            (
+                name,
+                serde_json::json!({"digest": digest, "blob": commit, "text": text}),
+            )
+        })
+        .collect();
+
+    serde_json::json!({
+        "id": id,
+        "source": source,
+        "commit": commit,
+        "repository": "example-labs/.github",
+        "digest": sourcefield_io::sha256_bytes(files.text.as_bytes()),
+        "manifest": files.text,
+        "icons": icons,
+    })
 }
 
 #[test]
@@ -217,15 +278,9 @@ fn replay_rejects_tampered_resolved_icon_catalog_without_publication() {
 #[test]
 fn replay_rejects_changed_authored_icon_reference_without_publication() {
     // Arrange
-    let mut config = icons_config();
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&icons_config());
     success(&fixture.generate());
-    config.projects[0].icon = Some("builtin:sourcefield".into());
-    fs::write(
-        fixture.0.join("config/profile.toml"),
-        toml::to_string(&config).unwrap(),
-    )
-    .unwrap();
+    fixture.edit("icon = \"signal\"", "icon = \"builtin:sourcefield\"");
     let before = fixture.published();
 
     // Act
@@ -240,9 +295,8 @@ fn replay_rejects_changed_authored_icon_reference_without_publication() {
 #[test]
 fn generation_rejects_unknown_icon_before_publication() {
     // Arrange
-    let mut config = icons_config();
-    config.projects[0].icon = Some("absent".into());
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&icons_config());
+    fixture.edit("icon = \"signal\"", "icon = \"absent\"");
 
     // Act
     let generated = fixture.generate();
@@ -270,14 +324,14 @@ fn local_import_updates_remain_live_after_extracting_another_organization() {
             },
         })
         .into();
-    let fixture = Fixture::new(&config);
+    let organizations = ["alpha", "beta"].map(organization);
+    let fixture = Fixture::importing(&config, &organizations);
 
     for id in ["alpha", "beta"] {
-        fs::write(
-            fixture.0.join(format!("config/{id}.toml")),
-            toml::to_string(&organization(id)).unwrap(),
-        )
-        .unwrap();
+        write(
+            &fixture.0.join(format!("config/{id}.toml")),
+            &organization_files(&organization(id)),
+        );
     }
 
     success(&fixture.generate());
@@ -314,11 +368,10 @@ fn local_import_updates_remain_live_after_extracting_another_organization() {
     let mut changed = organization("beta");
     changed.icons.get_mut("signal").unwrap().radius = 18.0;
     changed.projects[0].label = "Updated Beta".into();
-    fs::write(
-        fixture.0.join("config/beta.toml"),
-        toml::to_string(&changed).unwrap(),
-    )
-    .unwrap();
+    write(
+        &fixture.0.join("config/beta.toml"),
+        &organization_files(&changed),
+    );
     let refreshed = fixture.command(
         &fixture.0.join("extracted"),
         &[
@@ -333,12 +386,8 @@ fn local_import_updates_remain_live_after_extracting_another_organization() {
     );
     success(&refreshed);
     let updated = fixture.state(&fixture.0.join("extracted"));
-    let exported: OrganizationManifest =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/organization.toml")).unwrap())
-            .unwrap();
-    let consumer: Config =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/profile.toml")).unwrap())
-            .unwrap();
+    let exported = exported_organization(&fixture);
+    let (consumer, _) = read_profile(&fixture.0.join("extracted/profile.toml"));
 
     // Assert
     assert_eq!(actual.icons, expected.icons);
@@ -386,12 +435,11 @@ fn personal_project_reuses_imported_icon_through_generation_and_extraction() {
             path: "alpha.toml".into(),
         },
     });
-    let fixture = Fixture::new(&config);
-    fs::write(
-        fixture.0.join("config/alpha.toml"),
-        toml::to_string(&organization("alpha")).unwrap(),
-    )
-    .unwrap();
+    let fixture = Fixture::importing(&config, &[organization("alpha")]);
+    write(
+        &fixture.0.join("config/alpha.toml"),
+        &organization_files(&organization("alpha")),
+    );
     let personal_id = format!("project:{}", config.projects[0].id);
 
     // Act
@@ -459,9 +507,8 @@ fn personal_project_reuses_imported_icon_through_generation_and_extraction() {
 #[test]
 fn authored_reference_to_unselected_import_is_rejected() {
     // Arrange
-    let mut config = config();
-    config.projects[0].icon = Some("unselected/signal".into());
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::new(&icons_config());
+    fixture.edit("icon = \"signal\"", "icon = \"unselected/signal\"");
 
     // Act
     let generated = fixture.generate();
@@ -475,19 +522,19 @@ fn authored_reference_to_unselected_import_is_rejected() {
 fn missing_icon_in_selected_manifest_is_rejected_after_composition() {
     // Arrange
     let mut config = config();
-    config.projects[0].icon = Some("alpha/absent".into());
+    config.projects[0].icon = Some("alpha/signal".into());
     config.imports.push(OrganizationImport {
         id: "alpha".into(),
         source: OrganizationSource::Local {
             path: "alpha.toml".into(),
         },
     });
-    let fixture = Fixture::new(&config);
-    fs::write(
-        fixture.0.join("config/alpha.toml"),
-        toml::to_string(&organization("alpha")).unwrap(),
-    )
-    .unwrap();
+    let fixture = Fixture::importing(&config, &[organization("alpha")]);
+    write(
+        &fixture.0.join("config/alpha.toml"),
+        &organization_files(&organization("alpha")),
+    );
+    fixture.edit("icon = \"alpha/signal\"", "icon = \"alpha/absent\"");
 
     // Act
     let generated = fixture.generate();
@@ -511,9 +558,7 @@ fn extraction_copies_foreign_icon_with_collision_safe_local_alias() {
     let mut local = icon();
     local.radius = 17.0;
     config.icons.insert("beta-signal".into(), local.clone());
-    config
-        .icons
-        .insert("sample-labs/imported-icon-1".into(), local.clone());
+    config.icons.insert("imported-icon-1".into(), local.clone());
     let mut selected = config
         .projects
         .iter_mut()
@@ -522,12 +567,12 @@ fn extraction_copies_foreign_icon_with_collision_safe_local_alias() {
     borrowed.icon = Some("beta/signal".into());
     let borrowed_id = borrowed.id.clone();
     selected.next().unwrap().icon = Some("beta-signal".into());
-    let fixture = Fixture::new(&config);
-    fs::write(
-        fixture.0.join("config/beta.toml"),
-        toml::to_string(&organization("beta")).unwrap(),
-    )
-    .unwrap();
+    selected.next().unwrap().icon = Some("imported-icon-1".into());
+    let fixture = Fixture::importing(&config, &[organization("beta")]);
+    write(
+        &fixture.0.join("config/beta.toml"),
+        &organization_files(&organization("beta")),
+    );
 
     // Act
     let extracted = fixture.command(
@@ -556,9 +601,7 @@ fn extraction_copies_foreign_icon_with_collision_safe_local_alias() {
         ],
     );
     success(&regenerated);
-    let manifest: OrganizationManifest =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/organization.toml")).unwrap())
-            .unwrap();
+    let manifest = exported_organization(&fixture);
     let state = fixture.state(&fixture.0.join("extracted"));
 
     // Assert
@@ -600,11 +643,10 @@ fn extraction_rejects_authored_domain_import_collision_before_writes() {
     });
     let missing = Fixture::new(&config);
     let present = Fixture::new(&config);
-    fs::write(
-        present.0.join("config/collision.toml"),
-        toml::to_string(&organization("sample-labs")).unwrap(),
-    )
-    .unwrap();
+    write(
+        &present.0.join("config/collision.toml"),
+        &organization_files(&organization("sample-labs")),
+    );
 
     // Act
     let results = [&missing, &present].map(|fixture| {
@@ -647,17 +689,10 @@ fn captured_remote_input() -> (Config, serde_json::Value) {
         id: "alpha".into(),
         source: source.clone(),
     });
-    let manifest = toml::to_string(&organization("alpha")).unwrap();
+    let files = organization_files(&organization("alpha"));
     let capture = serde_json::json!({
         "schema_version": 1,
-        "imports": [{
-            "id": "alpha",
-            "source": source,
-            "commit": commit,
-            "repository": "example-labs/.github",
-            "digest": sourcefield_io::sha256_bytes(manifest.as_bytes()),
-            "manifest": manifest,
-        }],
+        "imports": [captured("alpha", &source, &files)],
     });
 
     (config, capture)
@@ -667,7 +702,11 @@ fn captured_remote_input() -> (Config, serde_json::Value) {
 fn captured_remote_icon_extracts_offline_and_regenerates_with_saved_layout() {
     // Arrange
     let (config, capture) = captured_remote_input();
-    let fixture = Fixture::new(&config);
+    let fixture = Fixture::importing(&config, &[organization("alpha")]);
+    // Without authored places, projects stay where the last generation put them.
+    let profile = fixture.0.join("config/profile.toml");
+    let text = fs::read_to_string(&profile).unwrap();
+    fs::write(&profile, text.split_once("[[layout.hubs]]").unwrap().0).unwrap();
     let capture_bytes = serde_json::to_vec(&capture).unwrap();
     fs::create_dir(fixture.0.join("assets")).unwrap();
     fs::write(fixture.0.join("assets/import-capture.json"), &capture_bytes).unwrap();
@@ -709,12 +748,8 @@ fn captured_remote_icon_extracts_offline_and_regenerates_with_saved_layout() {
     );
     success(&regenerated);
     let state = fixture.state(&fixture.0.join("extracted"));
-    let manifest: OrganizationManifest =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/organization.toml")).unwrap())
-            .unwrap();
-    let consumer: Config =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/profile.toml")).unwrap())
-            .unwrap();
+    let manifest = exported_organization(&fixture);
+    let (consumer, _) = read_profile(&fixture.0.join("extracted/profile.toml"));
 
     // Assert
     assert_eq!(manifest.icons.get("signal"), Some(&icon()));
@@ -755,7 +790,7 @@ fn remote_capture_failures_reject_extraction_before_writes() {
         (Some(repository_mismatch), "captured repository differs"),
     ]
     .map(|(capture, diagnostic)| {
-        let fixture = Fixture::new(&config);
+        let fixture = Fixture::importing(&config, &[organization("alpha")]);
         let before = capture.map(|capture| serde_json::to_vec(&capture).unwrap());
 
         if let Some(bytes) = &before {
@@ -841,14 +876,8 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
     // Arrange
     let (mut config, mut capture) = captured_remote_input();
     let remote_source = config.imports[0].source.clone();
-    let remote_manifest = capture["imports"][0]["manifest"]
-        .as_str()
-        .unwrap()
-        .replace("id = \"alpha\"", "id = \"beta\"");
-    capture["imports"][0]["id"] = "beta".into();
-    capture["imports"][0]["manifest"] = remote_manifest.clone().into();
-    capture["imports"][0]["digest"] =
-        sourcefield_io::sha256_bytes(remote_manifest.as_bytes()).into();
+    let remote_files = organization_files(&organization("beta"));
+    capture["imports"][0] = captured("beta", &remote_source, &remote_files);
     config.imports[0].id = "beta".into();
     config.imports.push(OrganizationImport {
         id: "alpha".into(),
@@ -864,37 +893,40 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
     });
     let mut alpha = organization("alpha");
     alpha.icons.insert("unused-icon".into(), icon());
-    alpha.technologies[0].id = "canonical-rust".into();
-    alpha.projects[0].implemented_with = vec!["canonical-rust".into()];
     let mut component = self::config().projects[0].components[0].clone();
     component.integrates.clear();
-    component.targets = vec!["canonical-rust".into()];
+    component.targets = vec!["rust".into()];
     alpha.projects[0].components.push(component);
-    let template: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+    let template: OrganizationManifest = toml::from_str(include_str!(
+        "../../sourcefield-core/fixtures/earlier/organization.toml"
+    ))
+    .unwrap();
     let mut publication = template.publications[0].clone();
-    publication.technologies = vec!["canonical-rust".into()];
+    publication.technologies = vec!["rust".into()];
     alpha.publications.push(publication);
     let mut technology = alpha.technologies[0].clone();
-    technology.id = "personal-rust".into();
+    technology.affinities.clear();
     config.technologies.push(technology);
-    config
-        .shared_technologies
-        .insert("alpha/canonical-rust".into(), "personal-rust".into());
-    config
-        .shared_technologies
-        .insert("beta/rust".into(), "personal-rust".into());
-    let alpha_bytes = format!(
-        "{}\n# Preserve canonical bytes.\n",
-        toml::to_string(&alpha).unwrap()
+
+    for id in ["alpha", "beta", "gamma"] {
+        config
+            .shared_technologies
+            .insert(format!("{id}/rust"), "rust".into());
+    }
+
+    let mut alpha_files = organization_files(&alpha);
+    alpha_files.text += "\n# Preserve canonical bytes.\n";
+    let organizations = [organization("beta"), alpha, organization("gamma")];
+    let fixture = Fixture::importing(&config, &organizations);
+    // Without authored places, projects stay where the last generation put them.
+    let profile = fixture.0.join("config/profile.toml");
+    let text = fs::read_to_string(&profile).unwrap();
+    fs::write(&profile, text.split_once("[[layout.hubs]]").unwrap().0).unwrap();
+    write(&fixture.0.join("config/alpha.toml"), &alpha_files);
+    write(
+        &fixture.0.join("config/gamma.toml"),
+        &organization_files(&organization("gamma")),
     );
-    let fixture = Fixture::new(&config);
-    fs::write(fixture.0.join("config/alpha.toml"), &alpha_bytes).unwrap();
-    fs::write(
-        fixture.0.join("config/gamma.toml"),
-        toml::to_string(&organization("gamma")).unwrap(),
-    )
-    .unwrap();
     fs::create_dir_all(fixture.0.join("evidence/profile")).unwrap();
     fs::write(
         fixture.0.join("evidence/profile/import-capture.json"),
@@ -913,12 +945,13 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
     .unwrap();
     fs::create_dir(fixture.0.join("assets")).unwrap();
     let mut default_capture = capture.clone();
-    let mut default_manifest: OrganizationManifest = toml::from_str(&remote_manifest).unwrap();
+    let mut default_manifest = organization("beta");
     default_manifest.icons.get_mut("signal").unwrap().radius = 12.0;
-    let default_manifest = toml::to_string(&default_manifest).unwrap();
-    default_capture["imports"][0]["manifest"] = default_manifest.clone().into();
-    default_capture["imports"][0]["digest"] =
-        sourcefield_io::sha256_bytes(default_manifest.as_bytes()).into();
+    default_capture["imports"][0] = captured(
+        "beta",
+        &remote_source,
+        &organization_files(&default_manifest),
+    );
     fs::write(
         fixture.0.join("assets/import-capture.json"),
         serde_json::to_vec(&default_capture).unwrap(),
@@ -939,9 +972,10 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
     // Act
     let extracted = extract_with_assets(&fixture, "alpha", "evidence/profile");
     success(&extracted);
-    let consumer: Config =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/profile.toml")).unwrap())
-            .unwrap();
+    let consumer = sourcefield_core::load_profile(fixture.0.join("extracted/profile.toml"))
+        .unwrap()
+        .settings()
+        .clone();
     let exported_capture: serde_json::Value = serde_json::from_slice(
         &fs::read(
             fixture
@@ -987,10 +1021,9 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
         serde_json::to_value(&consumer.imports[0].source).unwrap(),
         serde_json::to_value(remote_source).unwrap()
     );
-    assert_eq!(consumer.shared_technologies, config.shared_technologies);
     assert_eq!(
         fs::read_to_string(fixture.0.join("extracted/organization.toml")).unwrap(),
-        alpha_bytes
+        alpha_files.text
     );
     assert_eq!(exported_capture["imports"][0], capture["imports"][0]);
     assert!(
@@ -1005,7 +1038,7 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
         state
             .nodes
             .iter()
-            .filter(|node| node.id == "technology:personal-rust")
+            .filter(|node| node.id == "technology:rust")
             .count(),
         1
     );
@@ -1027,18 +1060,14 @@ fn custom_assets_preserve_remote_source_capture_order_and_shared_identity() {
     }
 
     assert!(
-        state
-            .edges
-            .iter()
-            .any(|edge| edge.from == "technology:personal-rust"
-                && edge.to.starts_with("component:alpha/database:"))
+        state.edges.iter().any(|edge| edge.from == "technology:rust"
+            && edge.to.starts_with("component:alpha/database:"))
     );
     assert!(
         state
             .edges
             .iter()
-            .any(|edge| edge.from == "technology:personal-rust"
-                && edge.to == "publication:alpha/database")
+            .any(|edge| edge.from == "technology:rust" && edge.to == "publication:alpha/database")
     );
 }
 
@@ -1053,7 +1082,7 @@ fn custom_assets_failures_reject_extraction_before_destination_creation() {
         "outside-root",
     ]
     .map(|case| {
-        let fixture = Fixture::new(&config);
+        let fixture = Fixture::importing(&config, &[organization("alpha")]);
         fs::create_dir(fixture.0.join("assets")).unwrap();
         fs::write(
             fixture.0.join("assets/import-capture.json"),
@@ -1110,7 +1139,7 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
     // Arrange
     let mut config = config();
     let mut technology = config.technologies[0].clone();
-    technology.id = "personal-rust".into();
+    technology.id = "canonical-rust".into();
     technology.affinities = vec!["sample-labs".into()];
     config.technologies.push(technology.clone());
     let project = config
@@ -1118,7 +1147,7 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
         .iter_mut()
         .find(|project| project.domain == "sample-labs")
         .unwrap();
-    project.implemented_with.push("personal-rust".into());
+    project.implemented_with.push("canonical-rust".into());
     project.icon = Some("beta/signal".into());
     let selected_id = project.id.clone();
     let personal = config
@@ -1135,7 +1164,7 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
     });
     config
         .shared_technologies
-        .insert("beta/canonical-rust".into(), "personal-rust".into());
+        .insert("beta/canonical-rust".into(), "canonical-rust".into());
     let mut beta = organization("beta");
     technology.id = "canonical-rust".into();
     technology.affinities = vec!["beta".into()];
@@ -1145,27 +1174,22 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
     component.integrates.clear();
     component.targets = vec!["canonical-rust".into()];
     beta.projects[0].components = vec![component];
-    let fixture = Fixture::new(&config);
-    fs::create_dir_all(fixture.0.join("config/nested")).unwrap();
-    fs::write(
-        fixture.0.join("config/nested/profile.toml"),
-        toml::to_string(&config).unwrap(),
-    )
-    .unwrap();
-    fs::create_dir_all(fixture.0.join("sources/one")).unwrap();
-    fs::create_dir_all(fixture.0.join("sources/two")).unwrap();
-    fs::write(
-        fixture.0.join("sources/one/organization.toml"),
-        toml::to_string(&beta).unwrap(),
-    )
-    .unwrap();
+    let fixture = Fixture::importing(&config, std::slice::from_ref(&beta));
+    write_profile(
+        &fixture.0.join("config/nested/profile.toml"),
+        &config,
+        std::slice::from_ref(&beta),
+    );
+    write(
+        &fixture.0.join("sources/one/organization.toml"),
+        &organization_files(&beta),
+    );
     beta.icons.get_mut("signal").unwrap().radius = 20.0;
     beta.projects[0].label = "Live Beta Update".into();
-    fs::write(
-        fixture.0.join("sources/two/organization.toml"),
-        toml::to_string(&beta).unwrap(),
-    )
-    .unwrap();
+    write(
+        &fixture.0.join("sources/two/organization.toml"),
+        &organization_files(&beta),
+    );
     std::os::unix::fs::symlink("sources/one", fixture.0.join("canonical")).unwrap();
 
     // Act
@@ -1190,22 +1214,21 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
     let refreshed = regenerate_extracted(&fixture, "assets", false);
     success(&refreshed);
     let after = fixture.state(&fixture.0.join("extracted"));
-    let consumer: Config =
-        toml::from_str(&fs::read_to_string(fixture.0.join("extracted/profile.toml")).unwrap())
-            .unwrap();
+    let path = fixture.0.join("extracted/profile.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    let (consumer, _) = read_profile(&path);
 
     // Assert
+    // The profile keeps the binding without claiming the technology for an owner.
+    assert!(
+        text.lines()
+            .any(|line| line == "canonical-rust = { shared = false }"),
+        "{text}"
+    );
     assert_eq!(
         consumer.shared_technologies.get("beta/canonical-rust"),
-        Some(&"personal-rust".to_string())
+        Some(&"canonical-rust".to_string())
     );
-    let retained = consumer
-        .technologies
-        .iter()
-        .find(|technology| technology.id == "personal-rust")
-        .unwrap();
-
-    assert!(retained.affinities.is_empty());
     assert_eq!(before.icons["beta/signal"].radius, 16.0);
     assert_eq!(after.icons["beta/signal"].radius, 20.0);
     assert_eq!(after.icons["sample-labs/beta-signal"].radius, 16.0);
@@ -1223,7 +1246,7 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
         after
             .nodes
             .iter()
-            .filter(|node| node.id == "technology:personal-rust")
+            .filter(|node| node.id == "technology:canonical-rust")
             .count(),
         1
     );
@@ -1231,14 +1254,14 @@ fn inline_extraction_keeps_symlinked_import_live_and_binding_only_technology() {
         after
             .edges
             .iter()
-            .any(|edge| edge.from == "technology:personal-rust"
+            .any(|edge| edge.from == "technology:canonical-rust"
                 && edge.to == "project:beta/database")
     );
     assert!(
         after
             .edges
             .iter()
-            .any(|edge| edge.from == "technology:personal-rust"
+            .any(|edge| edge.from == "technology:canonical-rust"
                 && edge.to.starts_with("component:beta/database:"))
     );
     assert!(
@@ -1343,6 +1366,25 @@ fn extracted_shared_icon_copies_respect_aggregate_budget_before_writes() {
         .find(|project| project.domain != "sample-labs")
         .unwrap()
         .icon = Some("icon-0".into());
+    let owner = config
+        .domains
+        .iter()
+        .find(|domain| domain.id != "sample-labs")
+        .unwrap()
+        .id
+        .clone();
+    // Only icons in use count, so every other one belongs to a repository.
+    config.repositories = (1..sourcefield_core::MAX_ICON_DEFINITIONS)
+        .map(|index| sourcefield_core::RepositoryConfig {
+            id: format!("tool-{index}"),
+            domain: owner.clone(),
+            repository: format!("sample-user/tool-{index}"),
+            summary: "A tool".into(),
+            icon: Some(format!("icon-{index}")),
+            image: None,
+            used_by: Vec::new(),
+        })
+        .collect();
     let fixture = Fixture::new(&config);
 
     // Act
@@ -1350,6 +1392,11 @@ fn extracted_shared_icon_copies_respect_aggregate_budget_before_writes() {
 
     // Assert
     assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("icon catalog"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     assert!(!fixture.0.join("extracted").exists());
 }
 

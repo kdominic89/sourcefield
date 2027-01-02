@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    ConnectionRole, LayoutAssignments, OrganizationManifest, Visibility, compose_organizations,
+    Config, ConnectionRole, LayoutAssignments, OrganizationManifest, Visibility,
+    compose_organizations,
 };
 use std::collections::BTreeMap;
 
@@ -931,20 +932,19 @@ fn versions_select_the_format() {
         &NoIconFiles,
     ));
     let earlier = parse_profile(
-        include_str!("../../../../config/profile.toml"),
+        include_str!("../../fixtures/earlier/profile.toml"),
         &NoIconFiles,
-    )
-    .unwrap();
+    );
+    let organization = parse_organization_files(
+        include_str!("../../fixtures/earlier/organization.toml"),
+        &NoIconFiles,
+    );
 
     // Assert
     assert!(newer.contains("version"), "{newer}");
-    assert!(earlier.into_complete().is_some());
-    assert!(
-        parse_profile(PROFILE, &NoIconFiles)
-            .unwrap()
-            .into_complete()
-            .is_none()
-    );
+    for message in [message(earlier), message(organization)] {
+        assert!(message.contains("sourcefield config upgrade"), "{message}");
+    }
 }
 
 const ORGANIZATION_REPOSITORY: &str = r#"
@@ -1049,26 +1049,4 @@ fn mistakes_in_repositories_are_explained() {
         let text = message(result);
         assert!(text.contains(expected), "{text}");
     }
-}
-
-#[test]
-fn the_earlier_format_may_still_name_the_removed_history_settings() {
-    let earlier = include_str!("../../../../config/profile.toml");
-    let current = "schema_version = 3\n[profile]\nname = \"Example\"\n[collection]\n";
-    let settings = "history_limit = 24\nhistory_daily_days = 90\n";
-    let with_settings = earlier.replacen("[collection]\n", &format!("[collection]\n{settings}"), 1);
-
-    let expected = parse_profile(earlier, &NoIconFiles).unwrap();
-    let parsed = parse_profile(&with_settings, &NoIconFiles).unwrap();
-    let rejected = parse_profile(&format!("{current}{settings}"), &NoIconFiles)
-        .err()
-        .unwrap()
-        .to_string();
-
-    assert_ne!(with_settings, earlier);
-    assert_eq!(
-        serde_json::to_value(parsed.settings()).unwrap(),
-        serde_json::to_value(expected.settings()).unwrap()
-    );
-    assert!(rejected.contains("history_daily_days"), "{rejected}");
 }

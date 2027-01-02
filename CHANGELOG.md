@@ -6,8 +6,14 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ## Unreleased
 
+Run `sourcefield config upgrade` once in every repository with a profile or an organization file.
+Start with the organization if another repository holds it. Generation reads only the new format.
+See [the instructions](docs/operations.md#convert-earlier-configuration-files).
+
 ### Added
 
+- Convert configuration files of earlier versions with `sourcefield config upgrade`. It compares the
+  result with the original before it writes anything and stops if something would be lost.
 - Write profiles and organizations in a shorter format, `schema_version = 3`. Names, owners,
   package links, technology labels and release lines follow from the other entries or from a
   built-in catalog of more than 1,700 technologies and can still be set individually.
@@ -26,6 +32,9 @@ records actual publication and its date. Unassigned future changes belong under 
 
 ### Changed
 
+- Read only `schema_version = 3`. Files with version 1 or 2 stop with the command that converts them.
+- Write the files of `sourcefield extract-organization` in the new format with SVG icons.
+- Use one order of projects for the page and the README table.
 - Store the history in one file, `docs/history/history.jsonl`. It starts with a complete state, and
   each run adds only what changed. The first run converts the earlier files after restoring and
   comparing every state. Remove `history_limit` and `history_daily_days`, because every state stays.

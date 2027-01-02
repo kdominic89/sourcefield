@@ -1,7 +1,8 @@
 use super::*;
 
 fn config() -> Config {
-    toml::from_str(include_str!("../../../config/profile.toml")).expect("checked-in configuration")
+    toml::from_str(include_str!("../fixtures/earlier/profile.toml"))
+        .expect("checked-in configuration")
 }
 
 fn snapshot() -> Snapshot {

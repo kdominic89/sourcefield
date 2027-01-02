@@ -5,7 +5,7 @@ use crate::{Snapshot, build_state, validate_config, validate_state};
 
 /// Start with two real layout policies and a catalog authored in TOML.
 fn profile() -> Config {
-    let source = include_str!("../../../../config/profile.toml");
+    let source = include_str!("../../fixtures/earlier/profile.toml");
     let mut config: Config = toml::from_str(source).unwrap();
 
     // Give the larger hub caption its own space in the legacy example.

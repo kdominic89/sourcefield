@@ -678,7 +678,7 @@ class ConfigurationPolicyTests(unittest.TestCase):
             root = Path(temporary)
             (root / "config").mkdir()
             (root / "config/profile.toml").write_text(
-                "schema_version = 1\n[render]\nwidth = 1800\nheight = 1680\n"
+                'schema_version = 3\n[profile]\norganization = "example"\n[readme]\nheight = 1680\n'
             )
 
             config = validator.validate_config(root)

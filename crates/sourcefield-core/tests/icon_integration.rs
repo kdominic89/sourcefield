@@ -1,12 +1,13 @@
 //! Shared icon catalog integration across authored configuration, graph state, and imports.
 
 use sourcefield_core::{
-    Config, IconDefinition, LayoutAssignments, NodeKind, OrganizationManifest, Snapshot,
-    build_state, compose_organizations, parse_organization, validate_config, validate_state,
+    Config, IconDefinition, LayoutAssignments, NoIconFiles, NodeKind, OrganizationManifest,
+    Snapshot, build_state, compose_organizations, parse_organization, parse_profile,
+    validate_config, validate_state,
 };
 
 fn config() -> Config {
-    toml::from_str(include_str!("../../../config/profile.toml")).unwrap()
+    toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap()
 }
 
 fn icon() -> IconDefinition {
@@ -30,7 +31,7 @@ fn empty_config() -> Config {
 
 fn organization(id: &str) -> OrganizationManifest {
     let mut manifest: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+        toml::from_str(include_str!("../fixtures/earlier/organization.toml")).unwrap();
     manifest.id = id.into();
     manifest.publications.clear();
     manifest.icons.insert("signal".into(), icon());
@@ -483,34 +484,26 @@ fn repeated_icon_references_cannot_bypass_rendered_usage_budget() {
     }));
 }
 
-/// Exercise public authored parsing without relying on a persistent checkout fixture.
-fn load_namespace_config(config: &Config) -> Result<Config, sourcefield_core::ConfigError> {
-    static NEXT_FILE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let suffix = NEXT_FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "sourcefield-icon-namespace-{}-{suffix}.toml",
-        std::process::id(),
-    ));
+/// Let one personal project borrow an icon of an import, as its owner would write it.
+fn load_namespace_config(namespace: &str, local: &str) -> Result<Config, String> {
+    let text = include_str!("../../../config/profile.toml")
+        .replacen(
+            "id = \"agent-tools\"\n",
+            &format!("id = \"agent-tools\"\nicon = \"{namespace}/{local}\"\n"),
+            1,
+        )
+        .replacen(
+            "[[owners]]",
+            &format!(
+                "[[imports]]\nid = \"{namespace}\"\npath = \"organization.toml\"\n\n[[owners]]"
+            ),
+            1,
+        );
 
-    std::fs::write(&path, toml::to_string(config).unwrap()).unwrap();
-    let result = sourcefield_core::load_config(&path);
-    std::fs::remove_file(path).unwrap();
-
-    result
-}
-
-/// Defer one personal project's icon until its selected organization is composed.
-fn namespace_config(namespace: &str, local: &str) -> Config {
-    let mut config = config();
-    config.projects[0].icon = Some(format!("{namespace}/{local}"));
-    config.imports.push(sourcefield_core::OrganizationImport {
-        id: namespace.into(),
-        source: sourcefield_core::OrganizationSource::Local {
-            path: "organization.toml".into(),
-        },
-    });
-
-    config
+    parse_profile(&text, &NoIconFiles)
+        .and_then(|profile| profile.resolve(&mut []))
+        .map(|(config, _)| config)
+        .map_err(|error| error.to_string())
 }
 
 /// Preserve the full pre-icon organization-ID contract, including long and punctuation-led IDs.
@@ -526,15 +519,11 @@ fn legacy_namespaces() -> Vec<String> {
 fn namespace_authored_parser_defers_legacy_organization_ids_without_normalization() {
     // Arrange
     let namespaces = legacy_namespaces();
-    let configs = namespaces
-        .iter()
-        .map(|name| namespace_config(name, "signal"))
-        .collect::<Vec<_>>();
 
     // Act
-    let results = configs
+    let results = namespaces
         .iter()
-        .map(load_namespace_config)
+        .map(|name| load_namespace_config(name, "signal"))
         .collect::<Vec<_>>();
 
     // Assert
@@ -630,7 +619,6 @@ fn namespace_invalid_parts_fail_in_authored_parsing_and_standalone_state() {
     ];
 
     let baseline = build_state(&config(), &Snapshot::default(), "same-time").unwrap();
-    let configs = cases.map(|(namespace, local, _)| namespace_config(namespace, local));
     let states = cases.map(|(namespace, local, _)| {
         let mut state = baseline.clone();
         let reference = format!("{namespace}/{local}");
@@ -646,17 +634,14 @@ fn namespace_invalid_parts_fail_in_authored_parsing_and_standalone_state() {
     });
 
     // Act
-    let authored = configs
-        .iter()
-        .map(load_namespace_config)
-        .collect::<Vec<_>>();
+    let authored = cases.map(|(namespace, local, _)| load_namespace_config(namespace, local));
     let standalone = states.iter().map(validate_state).collect::<Vec<_>>();
 
     // Assert
     for ((authored, standalone), (_, _, expected)) in
         authored.into_iter().zip(standalone).zip(cases)
     {
-        let authored = authored.unwrap_err().to_string();
+        let authored = authored.unwrap_err();
         let standalone = standalone.unwrap_err().to_string();
 
         assert!(

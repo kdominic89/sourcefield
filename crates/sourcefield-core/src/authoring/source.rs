@@ -71,6 +71,8 @@ pub(super) struct Source<'a> {
     pub(super) derived_icons: BTreeSet<String>,
     pub(super) record: Recorder,
     pub(super) uses: Vec<TechnologyUse>,
+    /// Organizations whose icons the file may name as `organization/icon`.
+    pub(super) imports: BTreeSet<String>,
 }
 
 impl<'a> Source<'a> {
@@ -82,6 +84,7 @@ impl<'a> Source<'a> {
             derived_icons: BTreeSet::new(),
             record: Recorder::default(),
             uses: Vec::new(),
+            imports: BTreeSet::new(),
         }
     }
 
@@ -120,6 +123,14 @@ impl<'a> Source<'a> {
     /// Load an icon that the configuration names, which therefore has to exist.
     pub(super) fn icon(&mut self, name: &toml::Spanned<String>) -> Result<String, ConfigError> {
         let id = name.get_ref();
+        let borrowed = id
+            .split_once('/')
+            .is_some_and(|(scope, _)| self.imports.contains(scope));
+
+        // An icon of an import is checked as soon as the import is loaded.
+        if borrowed {
+            return Ok(id.clone());
+        }
 
         if id.starts_with("builtin:") {
             if crate::resolve_icon(&self.icons, id).is_none() {

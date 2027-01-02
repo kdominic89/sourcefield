@@ -234,6 +234,30 @@ package. Missing or incorrect trust material can cause HTTPS collection/import f
 and maintain the OS trust bundle rather than disabling certificate verification. macOS and Windows
 use their platform trust stores. Offline generation does not require a certificate store.
 
+## Convert earlier configuration files
+
+Generation reads only `schema_version = 3`. Convert a file with version 1 or 2 once:
+
+```sh
+sourcefield config upgrade --config config/profile.toml
+```
+
+The command converts the profile and the local organization files that it imports, and writes their
+icons as SVG files into the `icons` directory beside them. An organization file can also be converted
+on its own. All files change together or not at all, and a second run changes nothing.
+
+If a profile imports an organization from another repository, convert that repository first. The
+command reads the organization from the last capture and never uses the network. `--assets` names the
+directory with the capture.
+
+Before writing, the command reads its own result and compares it with the original. Content that the
+current format cannot express stops it with the path of the entry. Comments are not carried over.
+Notes name the intended differences: a technology that several owners use becomes one entry, and the
+page and the README table share one order. Icons that packages derive from their project get new
+names but keep their drawing.
+
+Run a live refresh afterwards. Saved output belongs to the earlier format and cannot be replayed.
+
 ## One-time migration
 
 Use `sourcefield migrate --source OLD --destination NEW --variant personal` or `organization`.
@@ -296,8 +320,8 @@ Use `sourcefield extract-organization --config PATH --organization ID --destinat
 to extract one organization into canonical content. Add `--assets PATH` when its existing capture
 and layout are outside the default `assets` directory; this path is relative to `--root`, as for
 `generate`. The destination must be new. Extraction reads local manifests and existing remote captures
-offline, validates the complete composition, and emits `profile.toml` and `organization.toml` while
-retaining consumer-owned positions, radii and weights.
+offline, validates the complete composition, and emits `profile.toml` and `organization.toml` with an
+`icons` directory while retaining consumer-owned positions, radii and weights.
 
 Only the selected organization becomes the new local `organization.toml` import. Other imports
 retain their order, source declarations and shared technology bindings. Retained relative local

@@ -64,7 +64,7 @@ TREE_TYPES = {
         ".template",
     },
     "runtime": {".html", ".css", ".js", ".json", ".svg", ".webmanifest"},
-    "examples": {".toml", ".json", ".md"},
+    "examples": {".toml", ".json", ".md", ".svg"},
 }
 
 EXCLUDED = {

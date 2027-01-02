@@ -1,14 +1,14 @@
 //! Reader for the configuration format that people write.
 //!
 //! Every value appears once in the files. The rest follows from it, from the technology catalog or
-//! from defaults, and ends up in the same [`Config`] and [`crate::OrganizationManifest`] as before.
+//! from defaults, and ends up in [`crate::Config`] and [`crate::OrganizationManifest`].
 
 use std::fs;
 use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{Config, ConfigError, ValidationError};
+use crate::{ConfigError, ValidationError};
 
 mod catalog;
 mod files;
@@ -22,11 +22,18 @@ mod source;
 mod technologies;
 #[cfg(test)]
 mod tests;
+mod upgrade;
+mod write;
 
 pub use organization::AuthoredOrganization;
 pub use origins::{EffectiveValue, Origin};
 pub use profile::AuthoredProfile;
 pub use source::{IconDirectory, IconFiles, NoIconFiles};
+pub use upgrade::{
+    ImportedContent, ImportedFile, WrittenProfile, earlier_imports, is_earlier_format,
+    is_organization_file, upgrade_organization, upgrade_profile, write_configuration,
+};
+pub use write::AuthoredFiles;
 
 /// Version number of this format. Versions 1 and 2 belong to the earlier one.
 pub const AUTHORING_SCHEMA_VERSION: u32 = 3;
@@ -48,13 +55,7 @@ pub fn parse_profile(text: &str, files: &dyn IconFiles) -> Result<AuthoredProfil
         return profile::read(text, files);
     }
 
-    let config: Config = match without_retired_settings(text)? {
-        Some(table) => table.try_into()?,
-        None => toml::from_str(text)?,
-    };
-    crate::validate::validate_authored_config(&config)?;
-
-    Ok(config.into())
+    Err(ConfigError::EarlierFormat)
 }
 
 /// Read organization content from text, with separate access to its icon files.
@@ -66,24 +67,7 @@ pub fn parse_organization_files(
         return organization::read(text, files);
     }
 
-    Ok(AuthoredOrganization {
-        manifest: crate::parse_organization(text)?,
-        values: Vec::new(),
-    })
-}
-
-/// Drop settings of the earlier format that no longer have an effect, if the file has any.
-fn without_retired_settings(text: &str) -> Result<Option<toml::Table>, ConfigError> {
-    let mut table: toml::Table = toml::from_str(text)?;
-    let Some(collection) = table
-        .get_mut("collection")
-        .and_then(toml::Value::as_table_mut)
-    else {
-        return Ok(None);
-    };
-    let retired = ["history_limit", "history_daily_days"].map(|key| collection.remove(key));
-
-    Ok(retired.iter().any(Option::is_some).then_some(table))
+    Err(ConfigError::EarlierFormat)
 }
 
 /// Look only at the version, so a file of another format is not judged by the wrong rules.

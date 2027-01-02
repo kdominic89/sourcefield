@@ -1,4 +1,4 @@
-"""Present authored files of every supported format in the shape of the resolved configuration."""
+"""Present authored files in the shape of the resolved configuration."""
 
 from __future__ import annotations
 
@@ -33,8 +33,7 @@ def _import(entry: dict, organization: str) -> dict:
 
 def profile_view(authored: dict) -> dict:
     """Return the authored facts that the resolved configuration must repeat."""
-    if authored.get("schema_version") != CURRENT:
-        return authored
+    require(authored.get("schema_version") == CURRENT, "unsupported configuration format")
 
     readme = authored["readme"]
     owners = [authored["owner"]] if "owner" in authored else authored.get("owners", [])
@@ -54,7 +53,6 @@ def profile_view(authored: dict) -> dict:
 
 def organization_view(authored: dict) -> dict:
     """Return the identity and distributions of an organization file."""
-    if authored.get("schema_version") != CURRENT:
-        return authored
+    require(authored.get("schema_version") == CURRENT, "unsupported configuration format")
 
     return {**_distributions(authored), "id": authored["organization"]["id"]}

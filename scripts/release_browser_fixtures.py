@@ -21,36 +21,34 @@ from fixture_support import write_readme
 from sourcefield_tools.presentation import validate_presentation
 
 ICON_KEYS = ("builtin:sourcefield", "builtin:database-safe", "browser-probe")
-ICON_CATALOG = """
-[icons.browser-probe]
-radius = 64
-
-[[icons.browser-probe.elements]]
-geometry = { shape = "rect", origin = [-48, -48], size = [96, 96], corner_radius = 3 }
-fill = "recess"
-stroke = "mint"
-stroke_width = 1
-
-[[icons.browser-probe.elements]]
-geometry = { shape = "circle", center = [0, 0], radius = 8 }
-fill = "amber"
-stroke = "none"
-motion = { kind = "signal", phase = 1 }
-
-[[icons.browser-probe.elements]]
-geometry = { shape = "ellipse", center = [0, 0], radii = [16, 6] }
-fill = "none"
-stroke = "purple"
-
-[[icons.browser-probe.elements]]
-geometry = { shape = "path", commands = [{ command = "move", to = [-20, 0] }, { command = "line", to = [20, 0] }] }
-fill = "none"
-stroke = "blue"
+PROBE_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="-80 -80 160 160" data-radius="64">
+  <rect x="-48" y="-48" width="96" height="96" rx="3" fill="#090f1c" data-theme-fill="recess"
+    stroke="#4de7c2" data-theme-stroke="mint"/>
+  <circle r="8" fill="#ffbd7a" data-theme-fill="amber" data-signal="1"/>
+  <ellipse rx="16" ry="6" fill="none" stroke="#a898ff" data-theme-stroke="purple"/>
+  <path d="M-20 0L20 0" fill="none" stroke="#7acfff" data-theme-stroke="blue"/>
+</svg>
+"""
+HUB_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="-80 -80 160 160" data-radius="64">
+  <g data-motion="orbit 58 reverse">
+    <circle r="58" fill="none" stroke="#4de7c2" data-theme-stroke="mint"/>
+  </g>
+  <g data-motion="pulse 6 -0.5">
+    <circle r="12" fill="#a898ff" data-theme-fill="purple"/>
+  </g>
+</svg>
 """
 
 
+def write_icon(config: Path, name: str, text: str) -> None:
+    """Put an icon file where the generator looks for it, next to the copied configuration."""
+    path = config.parent / "icons" / f"{name}.svg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def icon_fixture(source: Path, destination: Path, *, organization: bool = False) -> Path:
-    """Copy a synthetic config and its local imports, adding bounded catalog coverage."""
+    """Copy a synthetic config and its local imports, adding bounded icon coverage."""
     text = source.read_text(encoding="utf-8")
     data = tomllib.loads(text)
     projects = data.get("projects", [])
@@ -58,12 +56,10 @@ def icon_fixture(source: Path, destination: Path, *, organization: bool = False)
 
     if imports:
         for imported in imports:
-            location = imported["source"]
-
-            if location["kind"] != "local":
+            if "repository" in imported:
                 raise ValueError("browser fixtures require local organization imports")
 
-            relative = Path(location["path"])
+            relative = Path(imported["path"])
 
             if relative.is_absolute() or ".." in relative.parts:
                 raise ValueError("browser fixture imports must stay beside the copied config")
@@ -74,60 +70,42 @@ def icon_fixture(source: Path, destination: Path, *, organization: bool = False)
             text += f"""
 [[projects]]
 id = "browser-icon-{index}"
-label = "Browser icon {index}"
-surface_label = "Icon {index}"
-visibility = "private-abstract"
-status = "active"
-visual = "project"
-summary = "Isolated release-browser catalog fixture."
-show_in_readme = true
+name = "Icon {index}"
+full_name = "Browser icon {index}"
+summary = "Isolated release-browser icon fixture."
 """
     elif len(projects) < len(ICON_KEYS):
         raise ValueError("browser fixture requires three projects or local organization imports")
 
-    project_index = 0
+    if any("icon" in project for project in projects[:len(ICON_KEYS)]):
+        raise ValueError("browser fixture source already contains an icon selector")
 
-    def add_icon(match: re.Match[str]) -> str:
-        """Assign exactly the three fixture selectors without rewriting authored geometry."""
-        nonlocal project_index
-        block = match.group(0)
+    parts = text.split("[[projects]]\n")
 
-        if project_index < len(ICON_KEYS):
-            if re.search(r"^icon\s*=", block, flags=re.MULTILINE):
-                raise ValueError("browser fixture source already contains an icon selector")
+    # Assign exactly the three fixture selectors without rewriting anything else.
+    for index, name in enumerate(ICON_KEYS[:len(parts) - 1], start=1):
+        parts[index] = f'icon = "{name}"\n{parts[index]}'
 
-            block = block.replace("[[projects]]", f'[[projects]]\nicon = "{ICON_KEYS[project_index]}"', 1)
+    if len(parts) > 1:
+        if projects and "integrates" in projects[0]:
+            raise ValueError("browser fixture source already contains a relationship with a purpose")
 
         # The first project explains one technology, so the browser has a purpose to show.
-        if project_index == 0 and data.get("technologies"):
-            block = block.rstrip("\n") + f"""
+        parts[1] = 'integrates = [{ for = "Browser fixture purpose", with = ["docker"] }]\n' + parts[1]
 
-[[projects.connections]]
-technology = "{data["technologies"][0]["id"]}"
-role = "integrates"
-purpose = "Browser fixture purpose"
-
-"""
-
-        project_index += 1
-        return block
-
-    text = re.sub(r"(?m)^\[\[projects\]\][\s\S]*?(?=^\[|\Z)", add_icon, text)
+    text = "[[projects]]\n".join(parts)
 
     # Lead with the last project, whose authored position cannot satisfy the order by accident.
     if projects and "presentation" in data:
         lead = f'[presentation]\nfeatured = ["project:{projects[-1]["id"]}"]'
-        text = re.sub(r"(?m)^\[presentation\]$", lambda _: lead, text, count=1)
-
-    if project_index:
-        if "icons" in data:
-            raise ValueError("browser fixture source already contains an icon catalog")
-
-        text += ICON_CATALOG
+        text = text.replace("[presentation]", lead, 1)
 
     tomllib.loads(text)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(text, encoding="utf-8")
+
+    if len(parts) > 1:
+        write_icon(destination, "browser-probe", PROBE_ICON)
 
     return destination
 
@@ -149,47 +127,53 @@ def publication_fixture(source: Path, destination: Path, layout: str) -> Path:
         raise ValueError("browser publication layout must be compact or detailed")
 
     original = tomllib.loads(source.read_text(encoding="utf-8"))
-    domains = original.get("domains", [])
-    families = original.get("publications", [])
+    table = "[owner]" if "owner" in original else "[[owners]]"
+    hub = original.get("owner") or next(iter(original.get("owners", [])), None)
+    projects = original.get("projects", [])
+    packages = next((item["packages"] for item in projects if "packages" in item), {})
+    places = {item["id"]: item for item in original.get("layout", {}).get("hubs", [])}
 
-    if not domains or not families or not families[0].get("packages"):
-        raise ValueError("publication fixture needs a local domain and a published family")
+    if hub is None or not packages.get("known"):
+        raise ValueError("publication fixture needs an owner and a published family")
 
-    hub = domains[0]
-    project = next((item for item in original.get("projects", []) if item["domain"] == hub["id"]), None)
-
-    if project is None:
+    if not any(item.get("owner", hub["id"]) == hub["id"] for item in projects):
         raise ValueError("publication fixture needs a project owned by its hub")
 
-    if "family_info" in families[0] or "icon" in hub or "curves" in original.get("presentation", {}):
+    place = places.get(hub["id"], {})
+
+    if "icon" in hub or "badges" in packages or any("curve" in slot for slot in place.get("slots", [])):
         raise ValueError("publication fixture would overwrite authored presentation")
 
     icon_fixture(source, destination)
     text = destination.read_text(encoding="utf-8")
-    text = text.replace("[[domains]]", '[[domains]]\nicon = "browser-hub"', 1)
-    text = text.replace("[presentation]", f'[presentation]\npublication_layout = "{layout}"', 1)
+    text = text.replace(table, f'{table}\nicon = "browser-hub"', 1)
+    text = re.sub(r'(?m)^publication_layout = ".*"$', f'publication_layout = "{layout}"', text, count=1)
     # The remaining machines name no symbol, so the page has to choose the default for them.
-    text = text.replace("[[presentation.hardware]]", '[[presentation.hardware]]\nicon = "server"', 1)
-    published = families[0]["packages"][0]["id"]
+    text = text.replace("hardware = [\n  { ", 'hardware = [\n  { icon = "server", ', 1)
+    published = packages["known"][0]["id"]
     planned = f"{published}.BrowserPlanned"
 
     # Cover both badge boundaries with the same long label. Only layered icons have a hit circle.
-    organization = original.get("profile", {}).get("variant") == "organization"
+    organization = original["profile"]["variant"] == "organization"
     neighbor = "builtin:database-safe" if organization else "browser-hub"
+    badges = f"""[projects.packages]
+badges = [
+  {{ label = "MySQL 8.0.36 (2024-01-16)", package = {json.dumps(published)}, icon = "browser-hub" }},
+  {{ label = "Planned", package = {json.dumps(planned)}, icon = {json.dumps(neighbor)} }},
+]"""
+    entry = f"""known = [
+  {{ id = {json.dumps(planned)}, name = "Planned adapter", summary = "Synthetic future adapter.", planned = true }},"""
+    text = text.replace("[projects.packages]", badges, 1).replace("known = [", entry, 1)
 
-    family = (
-        'family_info = { badges = [{ label = "MySQL 8.0.36 (2024-01-16)", package = ' + json.dumps(published)
-        + ', icon = "browser-hub" }, { label = "Planned", package = ' + json.dumps(planned)
-        + ', icon = ' + json.dumps(neighbor) + ' }], planned = [{ id = ' + json.dumps(planned)
-        + ', label = "Planned adapter", summary = "Synthetic future adapter." }] }\n'
-    )
-    text = text.replace("[[publications]]\n", "[[publications]]\n" + family, 1)
-    start, end = hub["anchor"], project["anchor"]
+    # The first slot of the hub belongs to its first project.
+    slot = place["slots"][0]
+    project = next(item for item in projects if item.get("owner", hub["id"]) == hub["id"])
+    start, end = place["at"], slot["at"]
     dx, dy = end[0] - start[0], end[1] - start[1]
     distance = math.hypot(dx, dy)
     # Move the handles sideways so collapsing an authored curve to a straight line is observable.
-    source_radius = original.get("layout", {}).get("radii", {}).get(f"domain:{hub['id']}", 61)
-    target_radius = project["radius"]
+    source_radius = place.get("size", 61)
+    target_radius = project["size"]
     gap = distance - source_radius - target_radius
 
     if gap <= 0:
@@ -202,22 +186,15 @@ def publication_fixture(source: Path, destination: Path, layout: str) -> Path:
         [start[0] + (dx * first - dy * bend) / distance, start[1] + (dy * first + dx * bend) / distance],
         [end[0] - (dx * last + dy * bend) / distance, end[1] - (dy * last - dx * bend) / distance],
     ]
+    written = f"{{ at = {json.dumps(end)} }}"
 
-    text += '\n[presentation.curves]\n' + json.dumps(f"project:{project['id']}") + ' = ' + json.dumps(controls) + '\n'
-    text += """
-[icons.browser-hub]
-radius = 64
+    if written not in text:
+        raise ValueError("publication fixture cannot find the slot of its project")
 
-[[icons.browser-hub.layers]]
-motion = { kind = "orbit", seconds = 58, reverse = true }
-elements = [{ geometry = { shape = "circle", center = [0, 0], radius = 58 }, fill = "none", stroke = "mint" }]
-
-[[icons.browser-hub.layers]]
-motion = { kind = "pulse", seconds = 6, delay = -0.5 }
-elements = [{ geometry = { shape = "circle", center = [0, 0], radius = 12 }, fill = "purple", stroke = "none" }]
-"""
+    text = text.replace(written, f"{{ at = {json.dumps(end)}, curve = {json.dumps(controls)} }}", 1)
     tomllib.loads(text)
     destination.write_text(text, encoding="utf-8")
+    write_icon(destination, "browser-hub", HUB_ICON)
 
     return destination
 
@@ -226,22 +203,26 @@ def release_snapshot_fixture(source: Path, config: Path, destination: Path) -> P
     """Exercise two release policies using only observed public repositories and owned packages."""
     snapshot = json.loads(source.read_text(encoding="utf-8"))
     profile = tomllib.loads(config.read_text(encoding="utf-8"))
-    projects = {project["id"]: project for project in profile["projects"]}
+    owners = [profile["owner"]] if "owner" in profile else profile["owners"]
+    accounts = {owner["id"]: owner.get("account", profile["profile"]["username"]) for owner in owners}
+    families = [project for project in profile["projects"] if "packages" in project]
     repositories = {repository["full_name"] for repository in snapshot["repositories"]}
     packages = {package["id"].lower(): package for package in snapshot["packages"]}
     releases = {}
 
-    for index, family in enumerate(profile["publications"][:2]):
-        project = projects[family["id"]]
-        repository = project.get("repository", "")
-        owner = repository.split("/")[0]
+    for index, project in enumerate(families[:2]):
+        owner = accounts[project.get("owner", owners[0]["id"])]
+        repository = f'{owner}/{project.get("repository", "")}'
 
-        if project["visibility"] != "public" or repository not in repositories:
+        if repository not in repositories:
             raise ValueError("release fixture requires an observed public repository")
 
         versions = {}
 
-        for package in family["packages"]:
+        for package in project["packages"]["known"]:
+            if package.get("planned"):
+                continue
+
             identifier = package["id"].lower()
             observed = packages.get(identifier)
 
@@ -262,10 +243,7 @@ def release_snapshot_fixture(source: Path, config: Path, destination: Path) -> P
     snapshot["release_lines"] = releases
     destination.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
     text = config.read_text(encoding="utf-8")
-    text = text.replace("family_info = { badges", "family_info = { release_policy = true, badges", 1)
-    blocks = text.split("[[publications]]")
-    blocks[2] = "\nfamily_info = { release_policy = true }" + blocks[2]
-    config.write_text("[[publications]]".join(blocks), encoding="utf-8")
+    config.write_text(text.replace("release_lines = false", "release_lines = true", 2), encoding="utf-8")
 
     return destination
 

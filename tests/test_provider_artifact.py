@@ -70,12 +70,12 @@ class DistributionChecks(unittest.TestCase):
     """Check policy before consuming state or rendering links."""
 
     def test_explicit_config_version(self):
-        """Version two admits a new provider and still enforces the canvas minimum."""
+        """A profile with a new provider keeps it in the resolved view."""
         # Arrange
         with temporary_workspace() as root:
             config = root / "profile.toml"
             config.write_text(
-                'schema_version = 2\n[render]\nwidth = 1800\nheight = 1680\n'
+                'schema_version = 3\n[profile]\norganization = "example"\n[readme]\nheight = 1680\n'
                 '[[distributions]]\nid = "demo"\nprovider = "npm"\nlabel = "Tools"\n'
                 'domain = "example"\nfamily = "demo"\n[[distributions.members]]\nname = "demo"\n'
             )
@@ -109,22 +109,20 @@ class DistributionChecks(unittest.TestCase):
                 "path": "config/organization.toml",
             }}])
 
-    def test_reject_legacy_declaration(self):
-        """Schema one cannot silently interpret distributions as NuGet."""
-        # Arrange
-        with temporary_workspace() as root:
-            config = root / "profile.toml"
-            config.write_text(
-                'schema_version = 1\n[render]\nwidth = 1800\nheight = 1680\n'
-                '[[distributions]]\nid = "demo"\nprovider = "npm"\n'
-            )
+    def test_earlier_formats_are_rejected(self):
+        """Only the current format has the tables that the checks rely on."""
+        for version in (1, 2, 4):
+            with self.subTest(version=version), temporary_workspace() as root:
+                # Arrange
+                config = root / "profile.toml"
+                config.write_text(f"schema_version = {version}\n[render]\nwidth = 1800\nheight = 1680\n")
 
-            # Act
-            with self.assertRaises(AssertionError) as caught:
-                validator.validate_config(root, config)
+                # Act
+                with self.assertRaises(AssertionError) as caught:
+                    validator.validate_config(root, config)
 
-            # Assert
-            self.assertIn("schema", str(caught.exception))
+                # Assert
+                self.assertIn("unsupported configuration format", str(caught.exception))
 
     def test_canonical_examples(self):
         """Share the exact expected browser destinations across independent readers."""
@@ -530,7 +528,7 @@ def generation(root: Path) -> tuple:
     """Author a six-role fixture independently, including a distinct retained legacy capture."""
     path = root / "profile.toml"
     path.write_text(
-        'schema_version = 2\n[[distributions]]\nid = "demo"\nprovider = "npm"\nlabel = "Tools"\n'
+        'schema_version = 3\n[[distributions]]\nid = "demo"\nprovider = "npm"\nlabel = "Tools"\n'
         'domain = "example"\nfamily = "demo"\n[[distributions.members]]\nname = "@example/lib"\n'
         'label = "Lib"\nselectors = ["latest", "next"]\n'
     )
@@ -574,7 +572,7 @@ class CaptureChecks(unittest.TestCase):
 
     def icon_capture(self, kind: str) -> tuple[dict, dict]:
         """Authored import and matching capture with one icon file."""
-        manifest, icon = 'schema_version = 1\nid = "example"\n', "<svg/>"
+        manifest, icon = 'schema_version = 3\n[organization]\nid = "example"\n', "<svg/>"
         source = {"kind": "local", "path": "organization.toml"}
         item = {"id": "example", "source": source, "manifest": manifest,
                 "digest": hashlib.sha256(manifest.encode()).hexdigest(),

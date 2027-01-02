@@ -12,11 +12,13 @@ use super::*;
 
 mod attributes;
 mod path;
+mod write;
 
 #[cfg(test)]
 mod tests;
 
 use attributes::Attributes;
+pub use write::write_svg_icon;
 
 /// Largest accepted icon file.
 pub const MAX_SVG_ICON_BYTES: usize = 256 * 1024;

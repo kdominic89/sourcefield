@@ -9,7 +9,7 @@ const ADAPTER: &str = "Sample.EntityFrameworkCore.MySql.Adapter";
 
 fn mixed_family() -> Config {
     let mut config: Config =
-        toml::from_str(include_str!("../../../../config/profile.toml")).unwrap();
+        toml::from_str(include_str!("../../fixtures/earlier/profile.toml")).unwrap();
 
     config.publications[0].family_info = Some(Box::new(PublicationFamily {
         release_policy: false,
@@ -412,7 +412,7 @@ fn family_documentation_parses_as_an_organization_publication() {
         .split_once("```")
         .unwrap()
         .0;
-    let header = include_str!("../../../../examples/organization.toml")
+    let header = include_str!("../../fixtures/earlier/organization.toml")
         .split_once("[[publications]]")
         .unwrap()
         .0;

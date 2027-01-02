@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde::de::{IntoDeserializer, value::MapAccessDeserializer};
 use toml::Spanned;
 
 use crate::{
@@ -153,11 +154,40 @@ pub(super) struct OrganizationEntry {
 }
 
 /// The counted inventory alone, or every text of the caption.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug)]
 pub(super) enum CaptionEntry {
     Source(RepositoryCaptionSource),
     Full(RepositoryCaptionConfig),
+}
+
+impl<'de> Deserialize<'de> for CaptionEntry {
+    /// Choose by the kind of value, so a mistake is explained for the variant that was meant.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = CaptionEntry;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("the counted inventory or a table with every text")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                RepositoryCaptionSource::deserialize(value.into_deserializer())
+                    .map(CaptionEntry::Source)
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                RepositoryCaptionConfig::deserialize(MapAccessDeserializer::new(map))
+                    .map(CaptionEntry::Full)
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 impl CaptionEntry {

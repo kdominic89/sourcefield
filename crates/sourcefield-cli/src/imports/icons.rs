@@ -40,6 +40,14 @@ impl CapturedIcon {
     }
 }
 
+/// Capture local icon files, which have no Git identity yet.
+pub(super) fn capture(files: &BTreeMap<String, String>) -> CapturedIcons {
+    files
+        .iter()
+        .map(|(name, text)| (name.clone(), CapturedIcon::new(text.clone(), None)))
+        .collect()
+}
+
 /// Serve icon files from a capture instead of the file system.
 pub(super) struct SavedIcons<'a>(pub(super) &'a CapturedIcons);
 

@@ -14,21 +14,14 @@ and provides the legacy glyph when `icon` is absent. An explicit unknown icon is
 
 ## Add your own motif
 
-Copy [the complete catalog example](../examples/icons.toml) into the top level of your profile or
-canonical organization manifest, then add `icon = "orbit"` to a project. No generator rebuild or
-new Rust branch is needed. Definitions are inline authored data; there is no extra file loader.
-TOML tables remain open until the next table heading, so keep catalog tables separate from project
-fields. A minimal catalog is:
+Copy [the example file](../examples/icons/orbit.svg) into an `icons` directory beside your profile
+or organization manifest, then add `icon = "orbit"` to a project. A project without `icon` uses the
+file with the same name as its ID. A minimal file is:
 
-```toml
-[icons.rings]
-radius = 28.0
-
-[[icons.rings.elements]]
-geometry = { shape = "circle", center = [0.0, 0.0], radius = 12.0 }
-fill = "surface"
-stroke = "accent"
-stroke_width = 1.5
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-35 -35 70 70" data-radius="28">
+  <circle r="12" fill="#0d1425" data-theme-fill="surface" stroke="currentColor" stroke-width="1.5"/>
+</svg>
 ```
 
 Reference `rings` from any number of projects in that configuration. State stores the definition
@@ -221,5 +214,5 @@ cargo run --locked -p sourcefield-cli --example icon_catalog -- --output /absolu
 ```
 
 The example writes dark, light and static SVGs plus validated configuration/state. It does not
-modify a consumer repository or collect network data. Its tests keep the authored TOML example
-executable as the contract evolves.
+modify a consumer repository or collect network data. Its tests keep the example file
+readable as the contract evolves.

@@ -1,7 +1,8 @@
 use crate::*;
 
 fn base() -> Config {
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     config.domains.clear();
     config.projects.clear();
     config.publications.clear();
@@ -13,7 +14,7 @@ fn base() -> Config {
 
 fn organization(id: &str) -> OrganizationManifest {
     let mut value: OrganizationManifest =
-        toml::from_str(include_str!("../../../examples/organization.toml")).unwrap();
+        toml::from_str(include_str!("../fixtures/earlier/organization.toml")).unwrap();
 
     value.id = id.into();
     value.owner = format!("{id}-owner");
@@ -188,7 +189,7 @@ fn manifest_rejects_unknown_fields() {
     // Arrange
     let text = format!(
         "misspelled = true\n{}",
-        include_str!("../../../examples/organization.toml")
+        include_str!("../fixtures/earlier/organization.toml")
     );
 
     // Act
@@ -201,7 +202,7 @@ fn manifest_rejects_unknown_fields() {
 #[test]
 fn manifest_rejects_unsupported_schema() {
     // Arrange
-    let text = include_str!("../../../examples/organization.toml").replacen(
+    let text = include_str!("../fixtures/earlier/organization.toml").replacen(
         "schema_version = 1",
         "schema_version = 99",
         1,
@@ -220,7 +221,7 @@ fn manifest_rejects_unsupported_schema() {
 #[test]
 fn old_config_version_key_requires_explicit_migration() {
     // Arrange
-    let text = include_str!("../../../config/profile.toml").replacen(
+    let text = include_str!("../fixtures/earlier/profile.toml").replacen(
         "schema_version = 1",
         "version = 1",
         1,
@@ -303,7 +304,8 @@ fn selected_public_repository_survives_scoping() {
 #[test]
 fn managed_project_readme_escapes_untrusted_prose() {
     // Arrange
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     config.projects[0].label = "<script>[injected]".into();
     config.projects[0].show_in_readme = true;
 
@@ -348,7 +350,7 @@ fn canonical_maintainer_reaches_organization_profile_and_identity() {
 #[test]
 fn excessive_graph_nodes_are_rejected_before_runtime() {
     // Arrange
-    let config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let config: Config = toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     let mut state = build_state(&config, &Snapshot::default(), "test").unwrap();
     state.nodes.resize(513, state.nodes[0].clone());
 
@@ -364,7 +366,8 @@ fn excessive_graph_nodes_are_rejected_before_runtime() {
 #[test]
 fn unrelated_owner_failure_does_not_restore_another_owners_cache() {
     // Arrange
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     config.publications[0].owner = Some("selected-owner".into());
     let cache = Snapshot {
         mode: SnapshotMode::Live,
@@ -396,7 +399,8 @@ fn unrelated_owner_failure_does_not_restore_another_owners_cache() {
 #[test]
 fn publication_growth_shifts_following_rows_without_moving_projects() {
     // Arrange
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     config.publications.truncate(2);
     config.publications[1].anchor[1] += 700.0;
     config.publications[0].discovery_prefixes = vec!["Future.Library".into()];
@@ -621,7 +625,7 @@ fn cross_organization_project_overlap_is_rejected() {
 #[test]
 fn inline_composition_preserves_approved_canvas_height() {
     // Arrange
-    let config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let config: Config = toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
 
     // Act
     let (composed, _) = compose_organizations(&config, &[], &LayoutAssignments::new()).unwrap();
@@ -650,7 +654,7 @@ fn snapshots_require_explicit_schema_version() {
 #[test]
 fn prepared_graph_matches_convenience_projection() {
     // Arrange
-    let config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let config: Config = toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     let snapshot = Snapshot::default();
     let expected = build_state(&config, &snapshot, "same-time").unwrap();
     let prepared = prepare_profile(&config, &snapshot).unwrap();
@@ -668,7 +672,8 @@ fn prepared_graph_matches_convenience_projection() {
 #[test]
 fn surface_label_wider_than_canvas_is_rejected() {
     // Arrange
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     config.projects[0].surface_label = "W".repeat(200);
 
     // Act
@@ -683,7 +688,8 @@ fn surface_label_wider_than_canvas_is_rejected() {
 #[test]
 fn overlapping_surface_labels_are_rejected_when_circles_do_not_overlap() {
     // Arrange
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     config.projects.truncate(2);
     config.publications.clear();
     config.projects[0].anchor = [300.0, 300.0];
@@ -1196,7 +1202,8 @@ fn automatic_grid_uses_the_center_for_titles_that_cannot_fit_the_outer_columns()
 #[test]
 fn invalid_inline_weight_override_identifies_the_project_and_weight_bounds() {
     // Arrange
-    let mut config: Config = toml::from_str(include_str!("../../../config/profile.toml")).unwrap();
+    let mut config: Config =
+        toml::from_str(include_str!("../fixtures/earlier/profile.toml")).unwrap();
     let key = format!("project:{}", config.projects[0].id);
 
     config.layout.weights.insert(key.clone(), -0.5);

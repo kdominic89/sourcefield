@@ -34,6 +34,12 @@ pub enum ConfigError {
         /// Reason, with the line in the icon file if there is one.
         source: crate::ValidationError,
     },
+    /// The file has the format that earlier releases used.
+    #[error(
+        "this file uses the earlier configuration format; run `sourcefield config upgrade` once \
+         in the repository that contains it"
+    )]
+    EarlierFormat,
     /// The file is not a valid typed TOML configuration.
     #[error("failed to parse TOML configuration: {0}")]
     Parse(#[from] toml::de::Error),
@@ -41,12 +47,11 @@ pub enum ConfigError {
 
 /// Read a complete configuration, including the icon files beside it.
 ///
-/// Parsing rejects invalid public text and references. A file in the current format with imports
-/// is complete only together with them, so it needs [`crate::load_profile`] instead.
+/// Parsing rejects invalid public text and references. A file with imports is complete only
+/// together with them, so it needs [`crate::load_profile`] instead.
 pub fn load_config(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
-    let (mut config, _) = crate::load_profile(path)?.resolve(&mut [])?;
-
-    crate::organizations::place_remaining(&mut config, &Default::default())?;
+    let (config, _) = crate::load_profile(path)?.resolve(&mut [])?;
+    let (config, _) = crate::compose_organizations(&config, &[], &Default::default())?;
 
     Ok(config)
 }

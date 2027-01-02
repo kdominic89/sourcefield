@@ -14,9 +14,10 @@ const ORDERS = {
     packages: (left, right) => right.packages.length - left.packages.length,
 };
 /** Large cards need enough small ones below them. */
-const MIN_FOR_LEADS = 10;
+const MIN_FOR_LEADS = 8;
 const MAX_LEADS = 3;
 const ROW = 4;
+const WIDE_ROW = 5;
 
 /** Name the owner of an entry in its color. */
 export function ownerTag(view, item) {
@@ -30,13 +31,14 @@ export function ownerTag(view, item) {
  * Choose and order the projects for the cards.
  * @param {object[]} projects Projects in profile order.
  * @param {{domain: string|null, query: string, order: string, featured: string[]}} options Choices of the reader.
- * @returns {{list: object[], leads: number}} Projects to show, and how many of the first ones get a large card.
+ * @returns {{list: object[], leads: number, row: number}} Projects to show, how many of the first ones get a large
+ * card, and how many small ones share a row on a wide screen.
  */
 export function arrangeProjects(projects, { domain = null, query = '', order = 'curated', featured = [] }) {
     const text = query.trim().toLowerCase();
     const list = filterEntries(projects, domain, text);
 
-    if (ORDERS[order]) return { list: list.toSorted(ORDERS[order]), leads: 0 };
+    if (ORDERS[order]) return { list: list.toSorted(ORDERS[order]), leads: 0, row: ROW };
 
     const leads = featured.map(id => list.find(project => project.id === id)).filter(Boolean);
     const rest = list.filter(project => !leads.includes(project));
@@ -45,7 +47,10 @@ export function arrangeProjects(projects, { domain = null, query = '', order = '
     // A third large card fills the row when the last one would otherwise hold a single project.
     if (large === 2 && leads.length === 2 && rest.length % ROW === 1) large = 3;
 
-    return { list: [...leads, ...rest], leads: large };
+    // Five small cards fill one row below three large ones instead of leaving the last one alone.
+    const row = large === MAX_LEADS && list.length - large === WIDE_ROW ? WIDE_ROW : ROW;
+
+    return { list: [...leads, ...rest], leads: large, row };
 }
 
 /** Keep entries of one owner that mention a lowercase text. */
@@ -100,12 +105,13 @@ export class Projects {
     draw() {
         const { view } = this;
         const filter = { domain: view.domain, query: this.query.value, order: this.order.value };
-        const { list, leads } = arrangeProjects(view.model.owners.filter(owner => owner.kind === 'project'),
+        const { list, leads, row } = arrangeProjects(view.model.owners.filter(owner => owner.kind === 'project'),
             { ...filter, featured: view.state.presentation?.featured });
         const more = arrangeRepositories(view.model.repositories, filter);
         const cards = this.root.querySelector('#cards');
 
         cards.classList.toggle('three', leads === MAX_LEADS);
+        cards.classList.toggle('five', row === WIDE_ROW);
         cards.replaceChildren(...list.map((project, index) => this.card(project, index < leads)),
             ...(list.length || more.length ? [] : [this.emptyNote()]));
         this.root.querySelector('#more').hidden = !more.length;

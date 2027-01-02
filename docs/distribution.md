@@ -184,6 +184,7 @@ unsafe member paths and inconsistent digests stop publication before draft creat
 The publisher verifies checksums and build
 provenance, creates a draft without a Git tag, uploads all files and checks their exact remote
 inventory and SHA-256 digests. Publishing the complete draft creates the tag at that same commit.
+GitHub attests the published release shortly afterwards, so the final check waits up to five minutes.
 A failed build or upload does not reserve a version tag. A failed upload can leave a resumable draft.
 
 A rerun keeps the original commit. Resume a failed upload only against its matching draft and full

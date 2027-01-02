@@ -306,6 +306,7 @@ class ReleasePublicationTests(unittest.TestCase):
                 patch.dict("os.environ", {"SOURCEFIELD_IMMUTABLE_RELEASES": "true"}),
                 patch.object(release_publish.subprocess, "run",
                              side_effect=publication_transport(root, state)) as run,
+                patch.object(release_publish.time, "sleep") as sleep,
             ):
                 # Act
                 with self.assertRaises(subprocess.CalledProcessError):
@@ -317,6 +318,39 @@ class ReleasePublicationTests(unittest.TestCase):
                 self.assertTrue(state["tag"])
                 self.assertFalse(state["draft"])
                 self.assertEqual(sum(call.args[0][1:3] == ["release", "edit"] for call in run.call_args_list), 1)
+                self.assertEqual(sleep.call_count, release_publish.RELEASE_ATTESTATION_ATTEMPTS - 1)
+
+    def test_publication_waits_for_a_delayed_release_attestation(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = make_assets(root)
+            state = {}
+            transport = publication_transport(root, state)
+            pending = iter([1, 1])
+
+            def delayed(command, **options):
+                if command[1:3] == ["release", "verify"] and next(pending, None) is not None:
+                    raise subprocess.CalledProcessError(1, command)
+
+                return transport(command, **options)
+
+            with (
+                patch.dict("os.environ", {"SOURCEFIELD_IMMUTABLE_RELEASES": "true"}),
+                patch.object(release_publish.subprocess, "run", side_effect=delayed) as run,
+                patch.object(release_publish.time, "sleep") as sleep,
+            ):
+                # Act
+                release_publish.publish(
+                    root / "assets", lock["repository"], lock["source_commit"], lock["release"]
+                )
+
+                # Assert
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(sum(command[1:3] == ["release", "verify"] for command in commands), 3)
+                self.assertEqual(sum(command[1:3] == ["release", "edit"] for command in commands), 1)
+                self.assertTrue(any(command[1:3] == ["release", "verify-asset"] for command in commands))
+                self.assertEqual(sleep.call_count, 2)
 
     def test_modified_local_archive_prevents_release_creation(self):
         # Arrange

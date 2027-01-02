@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from sourcefield_tools.release import (
@@ -17,6 +18,9 @@ from sourcefield_tools.release import (
     verify_provenance,
 )
 from sourcefield_tools.release_archives import LOCK, Inventory, verified_candidate
+
+RELEASE_ATTESTATION_ATTEMPTS = 31
+RELEASE_ATTESTATION_DELAY_SECONDS = 10
 
 
 def existing_release(repository: str, release: str) -> dict | None:
@@ -94,6 +98,22 @@ def verify_inventory(expected: Inventory, existing: dict) -> None:
         raise ValueError("uploaded release assets differ from the complete verified candidate")
 
 
+def verify_release_attestation(repository: str, release: str) -> None:
+    """Wait up to five minutes for a valid release attestation, then report the last failure."""
+    # GitHub creates this attestation after publication, so the first lookup can find none.
+    command = ["gh", "release", "verify", release, "--repo", repository]
+    for attempt in range(1, RELEASE_ATTESTATION_ATTEMPTS + 1):
+        try:
+            subprocess.run(command, check=True)
+
+            return
+        except subprocess.CalledProcessError:
+            if attempt == RELEASE_ATTESTATION_ATTEMPTS:
+                raise
+
+        time.sleep(RELEASE_ATTESTATION_DELAY_SECONDS)
+
+
 def verify_published(directory: Path, lock: ReleaseLock, expected: Inventory | None = None) -> None:
     """Confirm the final immutable release and every uploaded asset without changing it."""
     existing = existing_release(lock["repository"], lock["release"])
@@ -111,9 +131,7 @@ def verify_published(directory: Path, lock: ReleaseLock, expected: Inventory | N
     if resolved.stdout.strip() != lock["source_commit"]:
         raise ValueError("release tag does not resolve to the attested source commit")
 
-    subprocess.run(
-        ["gh", "release", "verify", lock["release"], "--repo", lock["repository"]], check=True
-    )
+    verify_release_attestation(lock["repository"], lock["release"])
 
     for target, asset in lock["assets"].items():
         verify_asset(lock, directory / asset["name"], target)

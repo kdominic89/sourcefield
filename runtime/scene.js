@@ -125,7 +125,7 @@ export class Scene {
         this.clusters = new Map();
         this.size = { width: 1, height: 1 };
         this.density = 1;
-        this.camera = { target: [0, 0, 0], yaw: 0, pitch: .9, distance: 30 };
+        this.camera = { target: [0, 0, 0], yaw: 0, pitch: .9, distance: 30, shift: [0, 0] };
         this.goal = this.camera;
         this.user = { yaw: 0, pitch: 0, x: 0, y: 0 };
         this.zoom = 1;
@@ -849,6 +849,7 @@ export class Scene {
                 goal.yaw + user.yaw + Math.sin(this.time * .13) * .13 * sway * (1 - this.far), 4.2 * pace),
             pitch: move(camera.pitch, pitch, 4.2 * pace),
             distance: move(camera.distance, goal.distance / this.zoom, 4.2 * pace),
+            shift: travel(camera.shift, goal.shift, 4.2 * pace),
         };
         this.mix = move(this.mix, field ? (view.focus && !level ? .8 : 1) : 0, 2.2);
         this.axes = basis(this.camera);

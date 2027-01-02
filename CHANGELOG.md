@@ -4,6 +4,19 @@ Changes are grouped by their intended version. A version heading does not establ
 assets or deployment exist. [GitHub Releases](https://github.com/kdominic89/sourcefield/releases)
 records actual publication and its date. Unassigned future changes belong under Unreleased.
 
+## 0.4.1
+
+Replaces 0.4.0 without changes to the configuration.
+
+### Fixed
+
+- Turn the field around the hub of the selected owner, or around the middle between all of them.
+  The hub used to wander while the field turned, most of all in immersive mode.
+- Keep names and artwork of the field apart on phones, also after opening an owner.
+- Keep the text of project cards outside the artwork on phones and narrow tablets.
+- Show the short name of a project on organization pages too. Projects without a `prefix` had their
+  complete name there and the short one on personal pages.
+
 ## 0.4.0
 
 Run `sourcefield config upgrade` once in every repository with a profile or an organization file.

@@ -19,6 +19,9 @@ const MAX_LEADS = 3;
 const ROW = 4;
 const WIDE_ROW = 5;
 
+/** Join technologies so that a line breaks between them and never inside a name. */
+const stackText = names => names.map(name => name.replaceAll(' ', '\u00a0')).join('\u00a0/ ');
+
 /** Name the owner of an entry in its color. */
 export function ownerTag(view, item) {
     const domain = (item.parent ?? item).domain;
@@ -142,7 +145,7 @@ export class Projects {
         h('h3', { class: 'card-name' },
             h('button', { type: 'button', data: { open: project.id } }, project.name)),
         h('span', { class: 'card-text' }, project.text),
-        project.display_stack?.length > 0 && h('span', { class: 'stack' }, project.display_stack.join(' / ')),
+        project.display_stack?.length > 0 && h('span', { class: 'stack' }, stackText(project.display_stack)),
         h('span', { class: 'facts' }, projectFacts(project)));
     }
 

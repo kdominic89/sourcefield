@@ -15,6 +15,10 @@ const UNIT = 1 / 70;
 const LARGE = 12;
 /** Least distance in pixels between entries of a ring that show their names. */
 const NAME_ROOM = 48;
+/** Hubs are placed around this point, so a single hub stands exactly on it. */
+const CENTER = [0, 0, 0];
+/** Distance of a name from its artwork, its height and the air around it in pixels. */
+const [NAME_TOP, NAME_HEIGHT, HUB_NAME_HEIGHT, NAME_AIR] = [4, 17, 24, 3];
 /** Rows below this height in pixels use smaller artwork. */
 const TIGHT = 25;
 
@@ -66,8 +70,8 @@ class Plan {
         });
     }
 
-    fit(free, yaw = 0, pitch = 0, boxes = this.boxes) {
-        this.camera = fit(boxes, yaw, pitch, free, this.size);
+    fit(free, yaw = 0, pitch = 0, { boxes = this.boxes, pivot = null } = {}) {
+        this.camera = fit(boxes, yaw, pitch, free, this.size, pivot);
     }
 }
 
@@ -79,8 +83,12 @@ function iconScale({ view: { width, height, insets }, narrow }) {
         clamp(Math.min(width / 1400, free / 570), .56, 1.2);
 }
 
+/** Shapes of the rings that a phone tries: size of the artwork, distance of the hubs, width and height curve. */
+const PHONE_SHAPES = [1, .92, .84, .76, .68, .6].flatMap(artwork => [.9, 1, 1.15, 1.3].flatMap(gap =>
+    [.85, 1, 1.2, 1.45, 1.7].flatMap(stretch => [.3, .5, .7, 1].map(curve => ({ artwork, gap, stretch, curve })))));
+
 /** Hubs with their projects clockwise on a ring. More than two hubs continue in further rows. */
-function placeField(plan) {
+function arrangeField(plan, shape) {
     const { model, view, narrow } = plan;
     const domains = model.domains.filter(domain => plan.shows(domain.domain));
     const free = Math.max(1, view.height - view.insets.top - view.insets.bottom);
@@ -88,12 +96,16 @@ function placeField(plan) {
         clamp(Math.round(Math.sqrt(domains.length * view.width / free)), 2, domains.length);
     const lines = Math.ceil(domains.length / Math.max(1, columns));
     const radius = narrow ? 3.1 : 4.25;
-    const gap = narrow ? 4.15 : 5.85;
-    const stretch = narrow ? clamp((view.width - 130) / free * 2.25, 1.35, 2.7) : 1.1;
-    const artwork = plan.scale * Math.min(1, 2 / Math.max(narrow ? lines : columns, narrow ? 1 : 2 * lines - 1));
+    const gap = (narrow ? 4.15 : 5.85) * shape.gap;
+    const stretch = (narrow ? clamp((view.width - 130) / free * 2.25, 1.35, 2.7) : 1.1) * shape.stretch;
+    const artwork = shape.artwork * plan.scale *
+        Math.min(1, 2 / Math.max(narrow ? lines : columns, narrow ? 1 : 2 * lines - 1));
     const rings = [];
 
     plan.artwork = artwork;
+    plan.items.clear();
+    plan.boxes = [];
+    plan.hubs = [];
     domains.forEach((domain, index) => {
         const inLine = Math.min(columns, domains.length - Math.floor(index / columns) * columns);
         const center = [(index % columns - (inLine - 1) / 2) * 2 * gap, 0,
@@ -114,7 +126,7 @@ function placeField(plan) {
             const base = (start - position / count * TURN + 2 * TURN) % TURN;
             const angle = !narrow && index && Math.abs(base - Math.PI) < .2 ? base + .08 : base;
             const depth = Math.sin(angle);
-            const spread = narrow ? Math.sign(depth) * Math.abs(depth) ** .7 : depth;
+            const spread = narrow ? Math.sign(depth) * Math.abs(depth) ** shape.curve : depth;
 
             plan.place(owner.id, [
                 center[0] + Math.cos(angle) * radius * stretch, Math.sin(angle * 2 + index) * .22,
@@ -123,10 +135,63 @@ function placeField(plan) {
         });
     });
 
-    plan.fit(view.insets, 0, narrow ? 1.02 : .98);
+    plan.fit(view.insets, 0, narrow ? 1.02 : .98, { pivot: CENTER });
 
+    return { rings, radius };
+}
+
+/** Measure in pixels how far artwork and names cover each other. An open hub hides the names of its projects. */
+function crowding({ items, camera, size, view }, near = null) {
+    const axes = basis(camera);
+    const placed = [...items].filter(([id]) => !near || near.has(id)).map(([id, item]) => {
+        const [x, y, , depth] = project(item.point, camera, axes, size);
+        const half = item.size * clamp(camera.distance / depth, .5, 2.2) / 2;
+        const label = view.labels.get(id) ?? 40;
+        const hub = id.startsWith('domain:');
+        const artwork = [x - half, x + half, y - half, y + half];
+
+        return near && !hub ? [artwork] : [artwork,
+            [x - label, x + label, y + half + NAME_TOP, y + half + NAME_TOP + (hub ? HUB_NAME_HEIGHT : NAME_HEIGHT)]];
+    });
+    let sum = 0;
+
+    placed.forEach((first, index) => {
+        for (const second of placed.slice(index + 1)) {
+            for (const [left, right, top, bottom] of first) {
+                for (const other of second) {
+                    const width = Math.min(right, other[1]) - Math.max(left, other[0]) + NAME_AIR;
+                    const height = Math.min(bottom, other[3]) - Math.max(top, other[2]) + NAME_AIR;
+                    if (width > 0 && height > 0) sum += Math.min(width, height);
+                }
+            }
+        }
+    });
+
+    return sum;
+}
+
+/** Place the field. A phone has little room, so it takes the largest shape that leaves every name readable. */
+function placeField(plan) {
+    const usual = { artwork: 1, gap: 1, stretch: 1, curve: .7 };
+    let shape = usual;
+
+    if (plan.narrow) {
+        let least = Infinity;
+
+        for (const candidate of [usual, ...PHONE_SHAPES]) {
+            const loss = (1 - candidate.artwork) * 12;
+            // Later shapes have smaller artwork, so none of them can win any more.
+            if (loss >= least - .5) break;
+
+            arrangeField(plan, candidate);
+            const covered = crowding(plan) + loss;
+            if (covered < least - .5) [least, shape] = [covered, candidate];
+        }
+    }
+
+    const { rings, radius } = arrangeField(plan, shape);
     // A crowded ring keeps its artwork apart instead of stacking it.
-    const pixels = FOCAL * view.height / 2 / plan.camera.distance;
+    const pixels = FOCAL * plan.view.height / 2 / plan.camera.distance;
 
     for (const { owners, count } of rings) {
         const room = Math.max(12, TURN * radius * pixels / Math.max(1, count) * .72);
@@ -529,8 +594,6 @@ function focusOwner(plan, owner) {
     const [yaw, pitch, world] = [view.form === 'field' ? .18 : 0, view.form === 'field' ? .5 : 0, 2.1];
     const scale = radius / world;
     const axes = basis({ yaw, pitch });
-    const x = (box.left + width / 2 - view.width / 2) / scale;
-    const y = (view.height / 2 - box.top - height / 2) / scale;
     const shift = (point, right, up) => point.map((value, axis) =>
         value + axes.right[axis] * right + axes.up[axis] * up);
     const members = owner.satellites;
@@ -540,7 +603,10 @@ function focusOwner(plan, owner) {
 
     for (const other of plan.items.values()) other.dim = 0;
 
-    plan.camera = { target: shift(item.point, -x, -y), yaw, pitch, distance: FOCAL * view.height / 2 / scale };
+    plan.camera = {
+        target: item.point, yaw, pitch, distance: FOCAL * view.height / 2 / scale, shift: [
+            box.left + width / 2 - view.width / 2, box.top + height / 2 - view.height / 2],
+    };
     plan.items.set(owner.id, {
         point: item.point, mode: 'below', dim: 1,
         size: Math.min(radius * (double ? .5 : .95), narrow ? (double ? 52 : 76) : double ? 132 : 190),
@@ -560,6 +626,40 @@ function focusOwner(plan, owner) {
             size: Math.min(narrow ? (double ? 28 : 32) : double ? 46 : 54, Math.max(10, room)),
         });
     }));
+}
+
+/** The details leave a phone a low strip. Widen the ring of the open hub and shrink its artwork until both fit. */
+function openHub(plan, entry, near, free) {
+    const members = [...plan.items].filter(([id]) => near.has(id)).map(([id, item]) => ({ id, item, ...item }));
+    const center = plan.items.get(entry.id).point;
+    let least = Infinity;
+    let best;
+
+    const arrange = ({ artwork, stretch }) => {
+        const boxes = members.map(({ id, item, point, size }) => {
+            const half = size * artwork / 2;
+
+            item.size = size * artwork;
+            item.point = [center[0] + (point[0] - center[0]) * stretch, point[1], point[2]];
+
+            return { point: item.point, top: half + 4, left: half + 4, right: half + 4,
+                bottom: half + (id === entry.id ? 28 : 4) };
+        });
+
+        plan.fit(free, plan.camera.yaw, plan.camera.pitch, { boxes, pivot: center });
+    };
+
+    for (const artwork of [1, .9, .8, .7, .6, .5]) {
+        for (const stretch of [1, 1.25, 1.5, 1.8, 2.2, 2.6]) {
+            arrange({ artwork, stretch });
+            const covered = crowding(plan, near);
+            if (covered < least - .5) [least, best] = [covered, { artwork, stretch }];
+        }
+
+        if (least <= 0) break;
+    }
+
+    arrange(best);
 }
 
 /** Keep one domain or technology and its neighbors bright. */
@@ -583,8 +683,15 @@ function highlight(plan, entry) {
     const steep = domain && !narrow && view.form === 'field' &&
         view.width - box.left - box.right < (view.height - box.top - box.bottom) * 1.35;
 
+    if (domain && narrow && view.form === 'field') {
+        openHub(plan, entry, near, free);
+        return;
+    }
+
     plan.fit(free, plan.camera.yaw, steep ? 1.3 : plan.camera.pitch,
-        domain ? plan.boxes.filter(({ id }) => near.has(id)) : plan.boxes);
+        domain && view.form === 'field' ? {
+            boxes: plan.boxes.filter(({ id }) => near.has(id)), pivot: plan.items.get(entry.id).point,
+        } : { boxes: domain ? plan.boxes.filter(({ id }) => near.has(id)) : plan.boxes });
 }
 
 /** List visible connections. The color key names an entry or a role that owns the color. */

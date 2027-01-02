@@ -15,11 +15,13 @@ precision highp float;`;
 const CAMERA = `
 uniform vec3 uTarget, uRight, uUp, uBack;
 uniform vec4 uView; // distance, focal length, aspect ratio, height
+uniform vec2 uShift; // middle of the picture, as a part of half the stage
 
 vec4 view(vec3 point) {
     vec3 offset = point - uTarget;
     float depth = uView.x - dot(offset, uBack);
-    return vec4(dot(offset, uRight) * uView.y / uView.z, dot(offset, uUp) * uView.y, depth * .5 - .5, depth);
+    vec2 place = vec2(dot(offset, uRight) / uView.z, dot(offset, uUp)) * uView.y + uShift * depth;
+    return vec4(place, depth * .5 - .5, depth);
 }`;
 const LEAN = `
 vec3 lean(vec3 v, vec2 tilt) {
